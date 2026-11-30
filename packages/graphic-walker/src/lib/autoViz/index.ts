@@ -85,7 +85,15 @@ function scaffoldChart(allFields: IViewField[]): IChart {
  */
 export function recommend(options: IRecommendOptions): IAutoVizResult {
     const { fields, base, allFields, geoFeatureReady = false } = options;
-    const features = extractFeatures(fields, geoFeatureReady);
+    let effectiveFields = fields;
+    if (fields.length > 0 && !fields.some((f) => f.analyticType === 'measure')) {
+        const targetAllFields = allFields ?? fields;
+        const meaField = targetAllFields.find((f) => f.fid === MEA_VAL_ID) ?? targetAllFields.find((f) => f.analyticType === 'measure');
+        if (meaField && !effectiveFields.some((f) => f.fid === meaField.fid)) {
+            effectiveFields = [...effectiveFields, meaField];
+        }
+    }
+    const features = extractFeatures(effectiveFields, geoFeatureReady);
     const baseChart = base ?? scaffoldChart(allFields ?? fields);
     const coldStart = features.fields.length === 0 && (allFields ?? []).some((f) => f.fid !== MEA_KEY_ID && f.fid !== MEA_VAL_ID);
     const unavailable = (rule: IAutoVizRule, reason: IAutoVizDisableReason): IAutoVizItem => ({
