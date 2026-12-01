@@ -17,7 +17,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/hover-card'
 import Spinner from '../spinner';
 
 interface DataTableProps {
-    /** page limit */
+    /** Default rows per page. */
     size?: number;
     metas: IMutField[];
     computation: IComputationFunction;
@@ -228,7 +228,10 @@ const DataTable = forwardRef(
             hidePaginationAtOnepage,
             hideProfiling,
         } = props;
-        const [pageIndex, setPageIndex] = useState(0);
+        const defaultPageSize = Number.isSafeInteger(size) && size > 0 ? size : 10;
+        const [pageSize, setPageSize] = useState(defaultPageSize);
+        const [rowOffset, setRowOffset] = useState(0);
+        useEffect(() => setPageSize(defaultPageSize), [defaultPageSize]);
         const { t } = useTranslation();
         const computationFunction = computation;
 
@@ -239,7 +242,7 @@ const DataTable = forwardRef(
             }));
         }, [t]);
 
-        const [rows, setRows] = useState<IRow[]>([]);
+        const [{ rows, offset: loadedOffset }, setPageData] = useState<{ rows: IRow[]; offset: number }>({ rows: [], offset: 0 });
         const [dataLoading, setDataLoading] = useState(false);
         const taskIdRef = useRef(0);
 
@@ -308,44 +311,44 @@ const DataTable = forwardRef(
             };
         }, [filterRules, computation]);
 
+        const lastPageIndex = Math.max(0, Math.ceil(total / pageSize) - 1);
+        const pageIndex = Math.min(Math.floor(rowOffset / pageSize), lastPageIndex);
+        const from = pageIndex * pageSize;
+
+        // Keep the first row of the current page as the anchor for the next size change.
+        useEffect(() => {
+            if (rowOffset !== from) setRowOffset(from);
+        }, [rowOffset, from]);
+
         // a new filter or sort order starts from the first page
         useEffect(() => {
-            setPageIndex(0);
+            setRowOffset(0);
         }, [filterRules, sorting]);
-
-        const from = pageIndex * size;
-        const to = Math.min((pageIndex + 1) * size - 1, total - 1);
-
-        useEffect(() => {
-            if (from > total) {
-                setPageIndex(0);
-            }
-        }, [from, total]);
 
         useEffect(() => {
             setDataLoading(true);
             const taskId = ++taskIdRef.current;
-            dataReadRaw(computationFunction, size, pageIndex, {
+            dataReadRaw(computationFunction, pageSize, pageIndex, {
                 sorting: disableSorting ? undefined : sorting,
                 filters: filterRules,
             })
                 .then((data) => {
                     if (taskId === taskIdRef.current) {
                         setDataLoading(false);
-                        setRows(data);
+                        setPageData({ rows: data, offset: from });
                     }
                 })
                 .catch((err) => {
                     if (taskId === taskIdRef.current) {
                         console.error(err);
                         setDataLoading(false);
-                        setRows([]);
+                        setPageData({ rows: [], offset: from });
                     }
                 });
             return () => {
                 taskIdRef.current++;
             };
-        }, [computationFunction, pageIndex, size, sorting, filterRules, disableSorting]);
+        }, [computationFunction, pageIndex, pageSize, from, sorting, filterRules, disableSorting]);
 
         // Each column is profiled against every filter except its own, so a filtered column keeps showing its whole
         // distribution with the selection highlighted. Functions are reused while a column's filters are unchanged,
@@ -435,7 +438,8 @@ const DataTable = forwardRef(
             });
         }, []);
 
-        const showFooter = !(hidePaginationAtOnepage && total <= size);
+        // Keep the size selector reachable when a larger user-selected size fits the entire table.
+        const showFooter = total > 0 && (!hidePaginationAtOnepage || total > Math.min(defaultPageSize, pageSize));
         const headerRowCount = headers.length + (hideProfiling ? 0 : 1);
 
         return (
@@ -572,11 +576,11 @@ const DataTable = forwardRef(
                                 </tr>
                             )}
                         </thead>
-                        <tbody className={cn('transition-opacity', dataLoading && rows.length > 0 && 'opacity-60')}>
+                        <tbody aria-busy={dataLoading} className={cn('transition-opacity', dataLoading && rows.length > 0 && 'opacity-60')}>
                             {rows.map((row, index) => (
                                 <tr className="hover:bg-muted/50" key={index}>
                                     <td className="border-b border-border/60 pr-2.5 text-right text-[11.5px] tabular-nums text-muted-foreground/70">
-                                        {formatCount(from + index + 1)}
+                                        {formatCount(loadedOffset + index + 1)}
                                     </td>
                                     {metas.map((field) => {
                                         const value = fieldValue({ field, item: row, displayOffset });
@@ -611,30 +615,29 @@ const DataTable = forwardRef(
                     )}
                 </div>
                 {showFooter && (
-                    <div className="flex h-12 shrink-0 items-center justify-between gap-4 border-t pl-4 pr-3">
-                        <span className="whitespace-nowrap text-muted-foreground">
-                            {total > 0 && (
-                                <Trans
-                                    i18nKey="data_table.range"
-                                    values={{ from: formatCount(from + 1), to: formatCount(to + 1), total: formatCount(total) }}
-                                    components={{ b: strong }}
-                                />
-                            )}
-                        </span>
+                    <div className="shrink-0 border-t pl-4 pr-3">
                         <Pagination
                             total={total}
-                            pageSize={size}
+                            defaultPageSize={defaultPageSize}
+                            pageSize={pageSize}
                             pageIndex={pageIndex}
-                            onNext={() => {
-                                setPageIndex(Math.min(Math.ceil(total / size) - 1, pageIndex + 1));
-                            }}
-                            onPrev={() => {
-                                setPageIndex(Math.max(0, pageIndex - 1));
-                            }}
-                            onPageChange={(index) => {
-                                setPageIndex(Math.max(0, Math.min(Math.ceil(total / size) - 1, index)));
-                            }}
-                        />
+                            onPageChange={(index) => setRowOffset(index * pageSize)}
+                            onPageSizeChange={setPageSize}
+                        >
+                            <span className="mr-auto whitespace-nowrap text-muted-foreground">
+                                {rows.length > 0 && loadedOffset < total && (
+                                    <Trans
+                                        i18nKey="data_table.range"
+                                        values={{
+                                            from: formatCount(loadedOffset + 1),
+                                            to: formatCount(Math.min(loadedOffset + rows.length, total)),
+                                            total: formatCount(total),
+                                        }}
+                                        components={{ b: strong }}
+                                    />
+                                )}
+                            </span>
+                        </Pagination>
                     </div>
                 )}
                 {!disableFilter && (

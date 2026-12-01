@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { GraphicRenderer, GraphicWalker } from '../../src/root';
+import { GraphicRenderer, GraphicWalker, TableWalker } from '../../src/root';
 import { DataSourceSegmentComponent } from '../../src/dataSource';
 import { ShadowDom } from '../../src/shadow-dom';
 import { portalContainerContext } from '../../src/store/theme';
@@ -190,6 +190,8 @@ if (mode === 'data-source') {
     );
 } else if (mode === 'primitives') {
     createRoot(rootElement).render(<PrimitiveHarness />);
+} else if (mode === 'table') {
+    createRoot(rootElement).render(<TableWalker fields={fields} data={data} pageSize={7} hideProfiling />);
 } else if (mode === 'renderer') {
     createRoot(rootElement).render(
         <GraphicRenderer
