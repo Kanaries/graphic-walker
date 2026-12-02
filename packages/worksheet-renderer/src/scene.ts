@@ -3,7 +3,7 @@ import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, s
 import { position } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
-import { branchFields, valueAxis } from './compiler';
+import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { stackMode } from './model';
 import { fitText, leafRange, metrics, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, positionValue } from './time';
@@ -178,7 +178,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const read = (f: FieldInstance, value: unknown): string => f.display === 'continuous' && f.scale === 'time' ? format.time(fieldTime(f, value))
             : f.display === 'continuous' && typeof value === 'number' ? format.number(value) : memberLabel(f, value as Value);
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value)}`;
-        const lengthAxis = valueAxis(xField, yField);
+        const lengthAxis = valueAxis(spec.mark, xField, yField);
         const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea;
         // A line runs along x unless x is the only value axis. An area runs across its value axis.
         const alongY = isArea ? lengthAxis === 'x' : xContinuous && !yContinuous;
@@ -275,7 +275,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (range && pointLike && !inside(range, x, y)) continue;
             const selection: Selection = { id, paneId: pane.id, rowPath: rowLeaf.path, columnPath: columnLeaf.path,
                 predicates: keys.map(f => ({ field: f.field, value: record[f.field] as Value })), values: mark.box ? { ...record, ...mark.box } : record };
-            const extra: Partial<Primitive> = { selection, tooltip: described.map(f => describe(f, record[resultKey(f)])).join('\n') };
+            const extra: Partial<Primitive> = { selection, tooltip: described.map(f => {
+                const value = record[resultKey(f)];
+                return mark.stackTotal !== undefined && f.field === yField!.field && !f.aggregate
+                    ? `${words.recordValue(f.label)}: ${read(f, value)}` : describe(f, value);
+            }).join('\n') };
+            if (mark.stackTotal !== undefined) extra.tooltip += `\n${words.stackTotal}: ${format.number(mark.stackTotal)}`;
             if (mark.share !== undefined) extra.tooltip += `\n${words.share}: ${format.share(mark.share)}`;
             const fade = alpha * (selecting && !selected ? dimmed : 1);
             if (fade < 1) extra.opacity = fade;
@@ -335,7 +340,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const round = ink.barRadius ?? 0;
                 // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a
                 // neighbour's. A bar on its own is labelled past its end, or just inside the end when there is no room.
-                const piled = Boolean(stackMode(model.plan)) && seriesFields.length > 0;
+                const piled = mark.stackTotal !== undefined || (Boolean(stackMode(model.plan)) && seriesFields.length > 0);
                 const forward = mark.end >= mark.start;
                 if (lengthAxis === 'x') {
                     const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end), thickness = thick(yContinuous ? barAt(rowLeaf) : Math.max(1, rowLeaf.size * metrics.barFill), rowLeaf.size);
@@ -440,6 +445,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         }
         headerX += width;
     });
+    // Each row has one axis title shared by all its column branches.
+    const stackPositions = spec.mark === 'bar' && stackMode(model.plan) ? model.plan.columns.map(column => column.position) : undefined;
     for (let i = r0; i < r1; i++) {
         const leaf = rows.leaves[i];
         if (!leaf.scale) continue;
@@ -450,7 +457,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             text('rowHeader', left - 7, y + 3.5, tickLabel(leaf, index), { align: 'right', fontSize: 10, fill: ink.muted });
         });
         const y0 = Math.max(sy(leaf.offset), top), y1 = Math.min(sy(leaf.offset + leaf.size), axisY);
-        const title = leaf.branch.position!.label;
+        const yField = leaf.branch.position!;
+        const title = stackPositions?.every(x => isRawNumericBar(spec.mark, x, yField))
+            ? words.stackedBy(yField.label, [...new Set(stackPositions.map(x => x!.label))].join(', ')) : yField.label;
         if (y1 - y0 > 40) text('rowHeader', left - frame.yAxisWidth + 11, (y0 + y1) / 2, fitText(title, y1 - y0 - 8, 10, 600), { angle: 270, align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
     }
     rect('rowHeader', left - 1, top, 1, axisY - top, ink.line);

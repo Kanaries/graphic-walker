@@ -1,6 +1,9 @@
 /** The words the sheet writes itself. A host replaces them to match its language. */
 export interface Words {
     share: string;
+    stackedBy: (value: string, position: string) => string;
+    recordValue: (field: string) => string;
+    stackTotal: string;
     upperWhisker: string; upperQuartile: string; median: string; lowerQuartile: string; lowerWhisker: string;
     records: string;
     /** The ends of a legend whose range differs from pane to pane. */
@@ -51,6 +54,7 @@ export interface Format {
     words: Words;
 }
 export const englishWords: Words = {
+    stackedBy: (value, position) => `Stacked ${value} by ${position}`, recordValue: field => `${field} (record)`, stackTotal: 'Sum of records at this position',
     share: 'Share', upperWhisker: 'Upper whisker', upperQuartile: 'Upper quartile', median: 'Median', lowerQuartile: 'Lower quartile', lowerWhisker: 'Lower whisker',
     records: 'Records', low: 'Low', high: 'High', missing: '(null)', more: count => `+${count} more`, empty: 'No data matches these filters.',
 };

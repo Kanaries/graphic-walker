@@ -8,10 +8,12 @@ import { getVegaTimeFormatRules } from '../../vis/temporalFormat';
 // the editor may report 'zh' as well as 'zh-CN'. Other languages read English.
 const words: Record<string, Partial<Words>> = {
     zh: {
+        stackedBy: (value, position) => `${value}（按${position}堆叠）`, recordValue: field => `${field}（本条记录）`, stackTotal: '此位置的记录合计',
         share: '占比', upperWhisker: '上须', upperQuartile: '上四分位数', median: '中位数', lowerQuartile: '下四分位数', lowerWhisker: '下须',
         records: '记录数', more: (count) => `另有 ${count} 项`, empty: '没有符合筛选条件的数据',
     },
     ja: {
+        stackedBy: (value, position) => `${value}（${position}別の積み上げ）`, recordValue: field => `${field}（このレコード）`, stackTotal: 'この位置のレコードの合計',
         share: '割合', upperWhisker: '上ひげ', upperQuartile: '第3四分位数', median: '中央値', lowerQuartile: '第1四分位数', lowerWhisker: '下ひげ',
         records: 'レコード数', more: (count) => `他 ${count} 件`, empty: 'フィルターに一致するデータがありません',
     },

@@ -37,11 +37,19 @@ export function compileAxis(expr: AxisExpr, instances: WorksheetSpec['instances'
 export function branchFields(branch: AxisBranch): FieldInstance[] {
     return branch.position ? [...branch.facets, branch.position] : branch.facets;
 }
+
+const isRawNumber = (field?: FieldInstance) => field?.display === 'continuous' && field.scale !== 'time' && !field.aggregate;
+
+export function isRawNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): boolean {
+    return mark === 'bar' && isRawNumber(x) && isRawNumber(y);
+}
+
 /**
- * The axis that carries a bar's length. With two continuous fields it is the aggregated
- * one; the other is a position along which bars are placed, such as a date.
+ * Two raw numeric axes place vertical bars at X. When one continuous axis is
+ * aggregated, that axis supplies the length and the other supplies the position.
  */
-export function valueAxis(x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
+export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
+    if (isRawNumericBar(mark, x, y)) return 'y';
     const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
     if (xContinuous && yContinuous) return y!.aggregate && !x!.aggregate ? 'y' : 'x';
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
@@ -90,7 +98,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     const bindings: Binding[] = [];
     for (const row of rows) for (const column of columns) {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
-        if ((spec.mark === 'bar' || spec.mark === 'area') && (!continuous.length || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
+        const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
+        if (!rawBar && (spec.mark === 'bar' || spec.mark === 'area') && (!continuous.length || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
             throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }
         if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
@@ -99,9 +108,9 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         }
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
-        // A box over an unaggregated field summarises source rows, so equal rows must not be merged.
-        const raw = spec.mark === 'boxplot' && !continuous[0]!.aggregate;
-        const id = JSON.stringify(groupBy);
+        // Each source row contributes its own bar segment or observation to a box.
+        const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
+        const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
         let task = tasks.get(id);
         if (!task) {
             task = { id, groupBy, measures: [], raw, payload: { workflow: [] } };

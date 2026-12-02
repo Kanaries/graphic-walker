@@ -3,7 +3,7 @@ import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, scaleAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { logTicks, position } from './warp';
 import { memberLabel, positionValue, timeScale } from './time';
-import { branchFields, valueAxis } from './compiler';
+import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec } from './types';
 
@@ -35,7 +35,7 @@ const quantile = (sorted: number[], p: number) => {
 function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: Map<string, number>): PaneMark[] {
     const x = columnBranch.position;
     const y = rowBranch.position;
-    const axis = valueAxis(x, y);
+    const axis = valueAxis(plan.spec.mark, x, y);
     const measure = axis === 'x' ? x : axis === 'y' ? y : undefined;
     // Bars placed along a continuous field stack per position, not per pane.
     const other = axis === 'x' ? y : x;
@@ -50,7 +50,20 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         }
         return 0;
     });
-    const place = (item: CellItem) => ({ record: item.record, row: rowIndex.get(item.row)!, column: columnIndex.get(item.column)! });
+    // The tooltip reports the sum of the original values even when the stack is normalized or centered.
+    const mode = stackMode(plan);
+    const rawBar = isRawNumericBar(plan.spec.mark, x, y);
+    const sumsByX = mode && rawBar ? new Map<number, number>() : undefined;
+    if (sumsByX) {
+        for (const { record } of items) {
+            const at = positionValue(x!, record), value = positionValue(y!, record);
+            if (Number.isFinite(at) && Number.isFinite(value)) sumsByX.set(at, (sumsByX.get(at) ?? 0) + value);
+        }
+    }
+    const place = (item: CellItem) => ({
+        record: item.record, row: rowIndex.get(item.row)!, column: columnIndex.get(item.column)!,
+        ...(sumsByX ? { stackTotal: sumsByX.get(positionValue(x!, item.record)) } : {}),
+    });
     if (plan.spec.mark === 'arc') {
         // One pie per cell. A slice is its share of the cell's total; a record without a positive value gets none.
         const angle = plan.spec.angle ? plan.spec.instances[plan.spec.angle] : undefined;
@@ -94,10 +107,12 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         }
         return marks;
     }
-    const mode = stackMode(plan);
     // Marks pile up where they share a member, or a position along a continuous field.
     const pile = (item: CellItem) => (axis === 'x' ? item.row : item.column) + (along ? `|${positionValue(along, item.record)}` : '');
-    const valueOf = (item: CellItem) => measure ? positionValue(measure, item.record) : 0;
+    const valueOf = (item: CellItem) => {
+        if (rawBar && !Number.isFinite(positionValue(x!, item.record))) return NaN;
+        return measure ? positionValue(measure, item.record) : 0;
+    };
     if (mode === 'normalize' || mode === 'center') {
         // Both pile magnitudes in one direction, so a negative value takes room like a positive one.
         const sums = new Map<string, number>();
@@ -164,7 +179,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const log = !time && options?.type === 'log';
         // A value axis starts from zero. A date axis has no zero worth showing, and a log axis has no zero at all.
         const extent = extents.get(key) ?? (time || log || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
-        const carriesValue = valueAxis(pane.column.branch.position, pane.row.branch.position) === axis;
+        const carriesValue = valueAxis(plan.spec.mark, pane.column.branch.position, pane.row.branch.position) === axis;
         const distinct = bars && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
