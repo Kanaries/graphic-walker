@@ -160,7 +160,7 @@ export interface QueryPayload {
     /** Number of result rows to return, counted after every step. */
     limit?: number;
 }
-/** 'raw' returns the listed fields of every source row, duplicates included. Only box plots of an unaggregated field ask for it. */
+/** 'raw' returns the listed fields of every source row, duplicates included. Raw numeric bars and unaggregated box plots need every observation. */
 export type ViewQuery =
     | { op: 'aggregate'; groupBy: string[]; measures: { field: string; agg: Aggregate; asFieldKey: string }[] }
     | { op: 'raw'; fields: string[] };
@@ -284,6 +284,8 @@ export interface PaneMark {
      */
     start: number;
     end: number;
+    /** Sum of the raw Y values at this X position in this pane. */
+    stackTotal?: number;
     /** Under a normalized stack: the mark's share of its pile, between 0 and 1. */
     share?: number;
     /** Set on the one mark that stands for a whole box. Its record holds the dimensions and the median. */
