@@ -336,6 +336,7 @@ export interface IGWProps {
 	data?: IRow[];
 	fields?: IMutField[];
 	spec?: Specification;
+	chart?: IChart[] | IVisSpec[];
 	i18nLang?: string;
 	i18nResources?: { [lang: string]: Record<string, string | any> };
 	keepAlive?: boolean | string;
@@ -363,6 +364,20 @@ Array of fields(columns) of the data. Provide this prop with `data` prop togethe
 #### ~~`spec`: optional _{ [`Specification`](./packages/graphic-walker/src/interfaces.ts) }_~~
 
 Visualization specification. This is an internal prop, you should not provide this prop directly. If you want to control the visualization specification, you can use [`storeRef`](#storeref) prop. To describe charts programmatically, prefer [TerseSpec + `normalize()`](#tersespec-write-charts-by-hand-) with the `chart` prop.
+
+#### `chart`: optional _{ `IChart[] | IVisSpec[]` }_
+
+Pass a nonempty array of chart definitions to load when the editor opens. Supply the `data` and `fields` that match those charts.
+
+To reuse charts from the editor, open **Export Code**, select **Graphic-Walker**, and pass the exported array directly to `chart`. If you have a single chart object, wrap it in an array.
+
+```tsx
+import { GraphicWalker, type IChart, type IMutField, type IRow } from '@kanaries/graphic-walker';
+
+function SavedChart({ data, fields, savedChart }: { data: IRow[]; fields: IMutField[]; savedChart: IChart }) {
+    return <GraphicWalker data={data} fields={fields} chart={[savedChart]} />;
+}
+```
 
 #### `i18nLang`: optional _{ `string = 'en-US'` }_
 
