@@ -1,25 +1,25 @@
-import { IRow } from "../../interfaces";
-import { IBinQuery } from "../../interfaces";
+import { IBinQuery, IRow } from '../../interfaces';
 
-export function bin (dataSource: IRow[], query: IBinQuery): IRow[] {
-    const { binBy, newBinCol, binSize } = query;
-    let _min = Infinity;
-    let _max = -Infinity;
-    for (let i = 0; i < dataSource.length; i++) {
-        let val = dataSource[i][binBy];
-        if (val > _max) _max = val;
-        if (val < _min) _min = val;
+export function getBins(values: readonly (number | null | undefined)[], binSize: number): ([number, number] | null)[] {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const value of values) {
+        if (value == null) continue;
+        if (value < min) min = value;
+        if (value > max) max = value;
     }
-    const step = (_max - _min) / binSize;
-    // const beaStep = Math.max(-Math.round(Math.log10(_max - _min)) + 2, 0)
-    return dataSource.map((r) => {
-        let bIndex = Math.floor((r[binBy] - _min) / step);
-        if (bIndex === binSize) bIndex = binSize - 1;
-        return {
-            ...r,
-            [newBinCol]: [bIndex * step + _min, (bIndex + 1) * step + _min],
-            
-            // [binFid]: Number(((bIndex * step + _min)).toFixed(beaStep)),
-        };
+    const step = (max - min) / binSize;
+    return values.map((value) => {
+        if (value == null) return null;
+        let index = Math.floor((value - min) / step);
+        if (index === binSize) index = binSize - 1;
+        if (Number.isNaN(index)) index = 0;
+        return [Number(index * step + min), Number((index + 1) * step + min)];
     });
+}
+
+export function bin(dataSource: IRow[], query: IBinQuery): IRow[] {
+    const { binBy, newBinCol, binSize } = query;
+    const bins = getBins(dataSource.map((row) => row[binBy]), binSize);
+    return dataSource.map((row, index) => ({ ...row, [newBinCol]: bins[index] }));
 }

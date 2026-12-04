@@ -102,9 +102,9 @@ Expression parameters can be fields, constants, literal values, nested expressio
 
 ### `bin`
 
-`bin(field, num = 10)` computes `_min` and `_max` over all values of `field`, then `step = (_max - _min) / num`. Each row receives `[lower, upper]`, where `bIndex = floor((value - _min) / step)`, clamped so the maximum value falls into the last bin. Bins are left-closed and right-open except the final bin, which includes `_max`.
+`bin(field, num = 10)` computes `_min` and `_max` over the non-nullish values of `field`, then `step = (_max - _min) / num`. Each non-nullish value receives `[lower, upper]`, where `bIndex = floor((value - _min) / step)`, clamped so the maximum value falls into the last bin. Bins are left-closed and right-open except the final bin, which includes `_max`. Each nullish value receives `null`.
 
-If all values are equal or the bin index is `NaN`, the bin index is `0`. Nullish or non-numeric values are not valid inputs.
+If all non-nullish values are equal or the bin index is `NaN`, the bin index is `0`. Non-nullish inputs must be numeric.
 
 ### `binCount`
 
