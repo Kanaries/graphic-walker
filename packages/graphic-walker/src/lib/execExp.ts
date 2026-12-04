@@ -1,4 +1,5 @@
 import { IExpParameter, IExpression, IPaintMap, IPaintMapV2, IRow } from '../interfaces';
+import { getBins } from './op/bin';
 import dateTimeDrill from './op/dateTimeDrill';
 import dateTimeFeature from './op/dateTimeFeature';
 import { calcPaintMap, calcPaintMapV2 } from './paint';
@@ -59,26 +60,9 @@ export async function execExpression(exp: IExpression, dataFrame: IDataFrame): P
 
 function bin(resKey: string, params: IExpParameter[], data: IDataFrame, binSize: number | undefined = 10): IDataFrame {
     const { value: fieldKey } = params[0];
-    const fieldValues = data[fieldKey] as number[];
-    let _min = Infinity;
-    let _max = -Infinity;
-    for (let i = 0; i < fieldValues.length; i++) {
-        let val = fieldValues[i];
-        if (val > _max) _max = val;
-        if (val < _min) _min = val;
-    }
-    const step = (_max - _min) / binSize;
-    const newValues = fieldValues.map((v: number) => {
-        let bIndex = Math.floor((v - _min) / step);
-        if (bIndex === binSize) bIndex = binSize - 1;
-        if (Number.isNaN(bIndex)) {
-            bIndex = 0;
-        }
-        return [Number((bIndex * step + _min)), Number(((bIndex + 1) * step + _min))];
-    });
     return {
         ...data,
-        [resKey]: newValues,
+        [resKey]: getBins(data[fieldKey], binSize),
     };
 }
 
