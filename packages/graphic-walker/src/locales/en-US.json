@@ -355,6 +355,8 @@
                     "config": "Config",
                     "export_chart": "Export",
                     "export_chart_as": "Export as {{type}}",
+                    "export_chart_copied": "Chart copied to the clipboard.",
+                    "export_chart_copy_failed": "Could not copy the chart to the clipboard.",
                     "export_code": "Export Code",
                     "geojson": "Geography Configuration",
                     "painter": "Open Painter",
