@@ -348,6 +348,8 @@
                     "config": "設定",
                     "export_chart": "エクスポート",
                     "export_chart_as": "{{type}}としてエクスポート",
+                    "export_chart_copied": "グラフをクリップボードにコピーしました。",
+                    "export_chart_copy_failed": "グラフをクリップボードにコピーできませんでした。",
                     "export_code": "コードをエクスポート",
                     "geojson": "地理情報設定",
                     "painter": "データキャンバスを開く",

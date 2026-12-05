@@ -354,6 +354,8 @@
                     "config": "配置",
                     "export_chart": "导出",
                     "export_chart_as": "导出 {{type}}",
+                    "export_chart_copied": "图表已复制到剪贴板。",
+                    "export_chart_copy_failed": "无法将图表复制到剪贴板。",
                     "export_code": "导出代码",
                     "geojson": "地理信息配置",
                     "painter": "打开数据绘板",
