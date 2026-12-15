@@ -209,6 +209,20 @@ const YourChart: React.FC<IYourChartProps> = props => {
 export default YourChart;
 ```
 
+### Resetting charts for a new dataset
+
+`TableWalker` keeps its charts when the `data` or `fields` prop changes. To start with a fresh chart list after an upload or a new query, give the component a React `key` that identifies the dataset. Keep the key stable for updates to the same dataset.
+
+```tsx
+import { TableWalker, type ILocalTableProps } from '@kanaries/graphic-walker';
+
+function DatasetTable({ datasetId, ...tableProps }: ILocalTableProps & { datasetId: string }) {
+    return <TableWalker {...tableProps} key={datasetId} keepAlive={false} />;
+}
+```
+
+A changed key mounts a new table and chart store. `keepAlive={false}` ensures the new component starts without charts from a previous mount. Use a new identifier for each replacement dataset, even if two uploads have the same filename.
+
 ### TerseSpec: write charts by hand 🆕
 
 Charts in Graphic Walker are stored in a canonical spec format (`IChart`) that is verbose and machine-oriented: fields carry generated ids, and every channel, pool and layout knob is explicit. **TerseSpec** is a hand-writable authoring grammar on top of it — you reference fields by *name*, and `normalize()` expands the terse spec into a full canonical chart that any component accepts:
