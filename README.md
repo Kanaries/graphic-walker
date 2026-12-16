@@ -61,6 +61,10 @@ Switch to a line chart, put **hour** on X, and add **workingday** to **Color**. 
 
 ![Hourly registered bike rentals as two lines, with the axes and color configuration visible in the editor](https://github.com/user-attachments/assets/c1b50291-bf29-49c1-ba1d-7a819d440f1f)
 
+### Compare groups side by side
+
+In a new chart, select **month**, **workingday**, and **registered** in the field list. Open **Auto Viz** and choose **Grouped Bar**. Put **month** before **workingday** on **X-Axis** and set the aggregation for **registered** on **Y-Axis** to **mean**. The grouped chart uses **workingday** for **Color** and shows a separate bar for each day type within each month.
+
 ### Compare multiple measures
 
 Add **casual** alongside **registered** on Y to give each measure its own panel. This area view shows both measures by hour, stacked by day type. Each measure uses its own numeric range, so check the axes when comparing magnitudes between panels.
