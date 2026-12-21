@@ -17,14 +17,19 @@ const aggregatorMap = {
     distinctCount,
 };
 
-const KEY_JOINER = '___';
+function groupValueKey(value: unknown): unknown {
+    if (value == null) return null;
+    if (Array.isArray(value)) return ['array', value.map(groupValueKey)];
+    if (value instanceof Date) return ['date', String(value.getTime())];
+    return [typeof value, String(value)];
+}
 
 export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
     const { groupBy, measures } = query;
     const ans: Map<string, IRow> = new Map();
     const groups: Map<string, IRow[]> = new Map();
     for (let row of data) {
-        const gk = groupBy.map((k) => row[k]).join(KEY_JOINER);
+        const gk = JSON.stringify(groupBy.map((k) => groupValueKey(row[k])));
 
         if (!groups.has(gk)) {
             groups.set(gk, []);
