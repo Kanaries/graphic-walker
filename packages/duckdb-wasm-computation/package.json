@@ -19,7 +19,7 @@
         "@kanaries/graphic-walker": "0.6.0",
         "@kanaries/gw-dsl-parser": "^0.1.48-rc3",
         "apache-arrow": "^17.0.0",
-        "nanoid": "^5.0.1",
+        "nanoid": "^5.1.16",
         "typescript": "^5.2.2"
     }
 }

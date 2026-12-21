@@ -1,4 +1,4 @@
-import { compile } from 'vega-lite';
+import { execFileSync } from 'node:child_process';
 import type { IRow, IViewField } from '../../interfaces';
 import { getTestComputation } from './testUtils';
 import { explainMarkAll } from './engine';
@@ -52,20 +52,27 @@ it('all evidence chart specs over the golden dataset compile as valid vega-lite'
     // the planted dataset must exercise all three spec builders
     // (histogram, scatter, bullet composition)
     expect(specs.length).toBeGreaterThanOrEqual(3);
-    const warnings: string[] = [];
-    for (const spec of specs) {
-        const compiled = compile(spec as never, {
-            logger: {
-                level: () => 0,
-                warn: (...args: unknown[]) => warnings.push(args.join(' ')),
-                info: () => undefined,
-                debug: () => undefined,
-                error: (...args: unknown[]) => {
-                    throw new Error(`vega-lite error: ${args.join(' ')}`);
-                },
-            } as never,
-        });
-        expect(compiled.spec).toBeDefined();
-    }
-    expect(warnings).toEqual([]);
+    // Vega-Lite publishes an ES module. Compile with Node's ESM loader while
+    // the rest of the Jest suite continues to use its existing module format.
+    const compiler = [
+        "import assert from 'node:assert/strict';",
+        "import { readFileSync } from 'node:fs';",
+        "import { compile } from 'vega-lite';",
+        "const specs = JSON.parse(readFileSync(0, 'utf8'));",
+        "const warnings = [];",
+        "const logger = {",
+        "    level: () => 0,",
+        "    warn: (...args) => warnings.push(args.join(' ')),",
+        "    info: () => undefined,",
+        "    debug: () => undefined,",
+        "    error: (...args) => { throw new Error(args.join(' ')); },",
+        "};",
+        "for (const spec of specs) assert.ok(compile(spec, { logger }).spec);",
+        "process.stdout.write(JSON.stringify(warnings));",
+    ].join('\n');
+    const warnings = execFileSync(process.execPath, ['--input-type=module', '--eval', compiler], {
+        input: JSON.stringify(specs),
+        encoding: 'utf8',
+    });
+    expect(JSON.parse(warnings)).toEqual([]);
 });
