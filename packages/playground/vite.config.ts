@@ -84,6 +84,11 @@ export default defineConfig({
         examples: "examples.html",
         gallery: "gallery.html",
       },
+      output: {
+        // The DuckDB binaries are more than 50 MB as data URLs. Rendered together with other code, they take
+        // the build past Node's 2 GB heap limit on CI.
+        manualChunks: (id) => (id.endsWith(".wasm.js") ? path.basename(id, ".js") : undefined),
+      },
     },
   },
   server: {
