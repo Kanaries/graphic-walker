@@ -14,9 +14,9 @@ export default function ColorPanel(props: { display: ColorDisplay; field: IField
                     <div className="font-medium max-w-[160px] overflow-hidden text-ellipsis whitespace-nowrap">{fieldName}</div>
                     {display.colors.slice(0, MAX_COLORS).map(({ name, color }) => {
                         return (
-                            <div className="flex space-x-1 items-center" key={name}>
+                            <div className="flex space-x-1 items-center" key={`${name}`}>
                                 <div className="w-3 h-3" style={{ backgroundColor: color }}></div>
-                                <div>{name}</div>
+                                <div>{`${name}`}</div>
                             </div>
                         );
                     })}

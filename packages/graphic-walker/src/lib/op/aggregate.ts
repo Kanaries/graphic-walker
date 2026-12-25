@@ -17,14 +17,21 @@ const aggregatorMap = {
     distinctCount,
 };
 
-const KEY_JOINER = '___';
+/** Rows belong to one group when this is equal: missing values are alike, but differ from an empty text. */
+function groupKeyOf(value: unknown): string {
+    if (value === null || value === undefined) return 'null';
+    if (typeof value === 'object') return JSON.stringify(value);
+    return `${typeof value}:${value}`;
+}
 
 export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
     const { groupBy, measures } = query;
     const ans: Map<string, IRow> = new Map();
     const groups: Map<string, IRow[]> = new Map();
+    const [onlyKey] = groupBy;
+    const keyOf = groupBy.length === 1 ? (row: IRow) => groupKeyOf(row[onlyKey]) : (row: IRow) => JSON.stringify(groupBy.map((k) => groupKeyOf(row[k])));
     for (let row of data) {
-        const gk = groupBy.map((k) => row[k]).join(KEY_JOINER);
+        const gk = keyOf(row);
 
         if (!groups.has(gk)) {
             groups.set(gk, []);
@@ -52,11 +59,13 @@ export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
                 aggRow[aggMeaKey] = result;
             } else {
                 const newDate = newOffsetDate(mea.offset);
-                const values: number[] = subGroup
+                const values: (number | null)[] = subGroup
                     .map((r) => r[mea.field])
                     .map((x) => {
                         if (mea.format !== undefined) {
-                            return newDate(x).getTime();
+                            // a missing or unreadable date has no time
+                            const time = newDate(x as string | null)?.getTime();
+                            return time === undefined || Number.isNaN(time) ? null : time;
                         }
                         return x;
                     });

@@ -3,12 +3,19 @@ import { parseCmpFunction } from '../utils';
 
 const cmp = parseCmpFunction('');
 
-function compareMulti(a: (number | string)[], b: (number | string)[]): number {
-    if (a.length < b.length) return -compareMulti(b, a);
+type Key = number | string | null | undefined;
+
+/** Missing values come last in both directions, so that "top 5" never starts with groups that have no value. */
+function compareMulti(a: Key[], b: Key[], direction: 1 | -1): number {
     for (let i = 0; i < a.length; i++) {
-        if (!b[i]) return 1;
-        const c = cmp(a[i], b[i]);
-        if (c !== 0) return c;
+        const [x, y] = [a[i], b[i]];
+        if (x === null || x === undefined || y === null || y === undefined) {
+            const c = Number(x === null || x === undefined) - Number(y === null || y === undefined);
+            if (c !== 0) return c;
+            continue;
+        }
+        const c = cmp(x, y);
+        if (c !== 0) return direction * c;
     }
     return 0;
 }
@@ -20,6 +27,6 @@ export function sortBy(data: IRow[], viewMeasures: string[], sort: 'ascending' |
             data: x,
             value: viewMeasures.map((f) => x[f]),
         }))
-        .sort((a, b) => sortM * compareMulti(a.value, b.value))
+        .sort((a, b) => compareMulti(a.value, b.value, sortM))
         .map((x) => x.data);
 }

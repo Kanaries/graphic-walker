@@ -5,6 +5,7 @@ import { channelAggregate } from './aggregate';
 import { IEncodeProps, channelEncode, encodeFid } from './encode';
 import { channelStack } from './stack';
 import { addTooltipEncode } from './tooltip';
+import { addMissingTextEncode, keepBarsWithoutValue } from './missing';
 import { getTimeFormat } from '../../lib/inferMeta';
 import { unexceptedUTCParsedPatternFormats } from '../../lib/op/offset';
 import { addBinStep } from './bin';
@@ -16,6 +17,10 @@ export interface SingleViewProps extends IEncodeProps {
     hideLegend?: boolean;
     dataSource: readonly IRow[];
 }
+
+const MARK_OPACITY = 0.96;
+
+const isPresent = (value: unknown) => value !== null && value !== undefined && value !== '';
 
 function formatOffset(offset: number) {
     if (offset === 0) return '';
@@ -71,12 +76,19 @@ export function getSingleView(props: SingleViewProps) {
         markType = autoMark(types, defaultAggregated);
     }
 
-    const transform = fields
+    // aggregated dates in the details are stored under another key, and are not shifted
+    const temporalDetails = (details ?? []).filter((f) => !(defaultAggregated && f.analyticType === 'measure'));
+    const transform = [...fields, ...temporalDetails]
         .filter((f) => f.semanticType === 'temporal')
+        // the transform replaces the value, so a field on two channels must be shifted once
+        .filter((f, i, all) => all.findIndex((other) => other.fid === f.fid) === i)
         .map((f) => {
             let offsetTime = (displayOffset ?? new Date().getTimezoneOffset()) * -60000;
             const fid = encodeFid(f.fid);
-            const sample = dataSource[0]?.[f.fid];
+            const sample = dataSource.find((row) => isPresent(row[f.fid]))?.[f.fid];
+            if (sample === undefined) {
+                return null;
+            }
             if (sample) {
                 const format = getTimeFormat(sample);
                 if (format !== 'timestamp') {
@@ -89,7 +101,7 @@ export function getSingleView(props: SingleViewProps) {
                         return null;
                     }
                     return {
-                        calculate: `datum[${JSON.stringify(fid)}]!==null?(toDate(datum[${JSON.stringify(fid)}])${formatOffset(offsetTime)}):null`,
+                        calculate: `isValid(toDate(datum[${JSON.stringify(fid)}]))?(toDate(datum[${JSON.stringify(fid)}])${formatOffset(offsetTime)}):null`,
                         as: fid,
                     };
                 }
@@ -98,7 +110,7 @@ export function getSingleView(props: SingleViewProps) {
                 return null;
             }
             return {
-                calculate: `datum[${JSON.stringify(fid)}]!==null?(datum[${JSON.stringify(fid)}]${formatOffset(offsetTime)}):null`,
+                calculate: `isValid(datum[${JSON.stringify(fid)}])?(datum[${JSON.stringify(fid)}]${formatOffset(offsetTime)}):null`,
                 as: fid,
             };
         })
@@ -129,11 +141,15 @@ export function getSingleView(props: SingleViewProps) {
     addBinStep(encoding, dataSource);
     addTooltipEncode(encoding, details, defaultAggregated);
     channelStack(encoding, stack);
-    const mark = {
+    addMissingTextEncode(encoding);
+    const mark: Record<string, unknown> = {
         type: markType,
-        opacity: 0.96,
+        opacity: MARK_OPACITY,
         tooltip: { content: 'data' },
     };
+    if (markType === 'bar' && keepBarsWithoutValue(encoding, dataSource, MARK_OPACITY)) {
+        mark.invalid = null;
+    }
     return {
         config,
         transform,

@@ -204,7 +204,8 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function _unstable_encodeRuleValue(value: any) {
-    if (typeof value === 'object') {
+    // null stays null, so that it is not mistaken for the text "null"
+    if (typeof value === 'object' && value !== null) {
         return JSON.stringify(value);
     }
     return value;

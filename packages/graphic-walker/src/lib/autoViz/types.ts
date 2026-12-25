@@ -48,7 +48,9 @@ export type IAutoVizDisableReason =
 export interface IFieldFeatures {
     /** selected fields, fold virtual fields (gw_mea_key / gw_mea_val) excluded */
     fields: IViewField[];
+    /** without coordinates when lonLat is set */
     dimensions: IViewField[];
+    /** with the coordinates when lonLat is set, whatever their analyticType */
     measures: IViewField[];
     nDim: number;
     nMea: number;

@@ -8,7 +8,7 @@ import { getHeaderKey, getHeaders } from './headers';
 import { PureFilterEditDialog } from '../../fields/filterField/filterEditDialog';
 import { ComputationContext } from '../../store';
 import { parsedOffsetDate } from '../../lib/op/offset';
-import { _unstable_encodeRuleValue, cn, formatDate } from '../../utils';
+import { _unstable_encodeRuleValue, cn, formatDate, isNotEmpty } from '../../utils';
 import { FieldProfiling, formatNumber } from './profiling';
 import { ColumnHeader, type ISortDirection } from './columnHeader';
 import { addFilterForQuery, createFilter } from '../../utils/workflow';
@@ -92,6 +92,12 @@ function useFilters(metas: IMutField[]) {
         [metas]
     );
     const clearFilters = useCallback(() => setFilters([]), []);
+    useEffect(() => {
+        // A rule is written for one type of values; after the type of a field changed it would match nothing.
+        const typeOf = new Map(metas.map((x) => [x.fid, x.semanticType]));
+        const outdated = (x: IFilterField) => typeOf.has(x.fid) && typeOf.get(x.fid) !== x.semanticType;
+        setFilters((fs) => (fs.some(outdated) ? fs.filter((x) => !outdated(x)) : fs));
+    }, [metas]);
     return { filters, options, editingFilterIdx, onSelectFilter, onWriteFilter, onClose, setFieldRule, clearFilters };
 }
 
@@ -595,7 +601,11 @@ const DataTable = forwardRef(
                                                     sorting?.fid === field.fid && 'bg-foreground/[0.025]'
                                                 )}
                                             >
-                                                <TruncateDector value={value} />
+                                                {isNotEmpty(row[field.fid]) ? (
+                                                    <TruncateDector value={value} />
+                                                ) : (
+                                                    <span className="text-muted-foreground/60">null</span>
+                                                )}
                                             </td>
                                         );
                                     })}

@@ -1,12 +1,12 @@
-import type { IViewField } from '../../../interfaces';
-import { COUNT_FIELD_ID } from '../../../constants';
 import { getMeaAggKey } from '../../../utils';
-import { marksWithMeasuresQuery } from '../queries';
+import { numberOrNull } from '../queries';
 import {
     MIN_SCORE,
     PERMUTATION_P_THRESHOLD,
     baseFeatures,
     buildMarksTable,
+    candidateMeasures,
+    marksQuery,
     modelStrength,
     scatterSpec,
     scoreCandidate,
@@ -14,7 +14,7 @@ import {
     seedFromString,
     targetMeasure,
 } from './modelCommon';
-import type { IExplainContext, IExplainer, IExplanation } from '../types';
+import type { IExplainer, IExplanation } from '../types';
 
 /**
  * C-class explainer: contributing measures.
@@ -28,11 +28,6 @@ import type { IExplainContext, IExplainer, IExplanation } from '../types';
  */
 
 const MAX_RESULTS = 5;
-
-function candidateMeasures(ctx: IExplainContext): IViewField[] {
-    const inView = new Set(ctx.viewMeasures.map((m) => m.fid));
-    return ctx.allFields.filter((f) => f.analyticType === 'measure' && !inView.has(f.fid) && f.fid !== COUNT_FIELD_ID && f.aggName !== 'expr' && !f.computed);
-}
 
 export const contributingMeasureExplainer: IExplainer = {
     type: 'contributing-measure',
@@ -51,26 +46,22 @@ export const contributingMeasureExplainer: IExplainer = {
     },
 
     plan(ctx) {
-        return [marksWithMeasuresQuery(ctx, candidateMeasures(ctx).map((m) => m.fid))];
+        return [marksQuery(ctx)];
     },
 
     analyze(ctx, results) {
         const rows = results[0];
         if (!rows || rows.length === 0) return [];
         const target = targetMeasure(ctx)!;
-        const table = buildMarksTable(ctx, rows, target);
-        if (!table) return [];
-        const baseX = baseFeatures(ctx, table);
         const explanations: IExplanation[] = [];
 
         for (const candidate of candidateMeasures(ctx)) {
-            const sumKey = getMeaAggKey(candidate.fid, 'sum');
-            // per-mark mean of the candidate measure (marks table holds one row per mark here)
-            const values = table.rowsByMark.map((markRows, i) => {
-                const total = markRows.reduce((acc, r) => acc + (Number(r[sumKey]) || 0), 0);
-                return table.counts[i] > 0 ? total / table.counts[i] : 0;
-            });
+            const meanKey = getMeaAggKey(candidate.fid, 'mean');
+            const table = buildMarksTable(ctx, rows, target, (row) => numberOrNull(row[meanKey]) !== null);
+            if (!table) continue;
+            const values = table.rows.map((row) => Number(row[meanKey]));
             if (new Set(values).size < 2) continue; // constant → no signal
+            const baseX = baseFeatures(ctx, table);
             const candX = secondOrderFeatures(values);
             const scored = scoreCandidate(baseX, candX, table.y, table.selectedIndex, seedFromString(`measure:${candidate.fid}`));
             if (!scored || scored.score < MIN_SCORE || scored.pValue >= PERMUTATION_P_THRESHOLD) continue;

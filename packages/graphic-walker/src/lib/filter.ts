@@ -1,4 +1,4 @@
-import { _unstable_encodeRuleValue } from '@/utils';
+import { _unstable_encodeRuleValue, isNotEmpty } from '@/utils';
 import { IRow, IFilterFiledSimple } from '../interfaces';
 import { newOffsetDate } from './op/offset';
 
@@ -17,12 +17,14 @@ const toFilterFunc = (filter: IFilterFiledSimple): ((row: IRow) => boolean) => {
             return (which) => !set.has(_unstable_encodeRuleValue(which[fid]));
         }
         case 'range': {
-            return (which) => (rule.value[0] ?? -Infinity) <= which[fid] && which[fid] <= (rule.value[1] ?? Infinity);
+            // A missing value is in no range; compared as it is, it would count as 0.
+            return (which) => isNotEmpty(which[fid]) && (rule.value[0] ?? -Infinity) <= which[fid] && which[fid] <= (rule.value[1] ?? Infinity);
         }
         case 'temporal range': {
             return (which) => {
+                if (!isNotEmpty(which[fid])) return false;
                 try {
-                    const time = rule.offset ? newOffsetDate(rule.offset)(which[fid]).getTime() : new Date(which[fid]).getTime();
+                    const time = isNotEmpty(rule.offset) ? newOffsetDate(rule.offset)(which[fid]).getTime() : new Date(which[fid]).getTime();
                     return (rule.value[0] ?? -Infinity) <= time && time <= (rule.value[1] ?? Infinity);
                 } catch (error) {
                     console.error(error);
@@ -33,7 +35,7 @@ const toFilterFunc = (filter: IFilterFiledSimple): ((row: IRow) => boolean) => {
         case 'regexp': {
             try {
                 const regexp = new RegExp(rule.value, rule.caseSensitive ? '' : 'i');
-                return (which) => regexp.test(which[fid]);
+                return (which) => isNotEmpty(which[fid]) && regexp.test(which[fid]);
             } catch (error) {
                 console.error(error);
                 return () => false;

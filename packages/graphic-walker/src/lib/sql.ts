@@ -2,6 +2,7 @@ import * as parser from 'pgsql-ast-parser';
 import { IMutField, IRow, ISemanticType } from '../interfaces';
 import { sum, mean, median, stdev, variance, max, min, countTruly, distinctCount } from './op/stat';
 import { dataframe2Dataset } from './execExp';
+import { isNotEmpty } from '../utils';
 
 const aggregatorMap = {
     sum,
@@ -648,7 +649,8 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                         throw new Error(`there is no field named ${i.name}`);
                     }
                     if (i.name === '*') {
-                        return datas.map((r) => r[Object.keys(r)[0]]);
+                        // stands for the rows themselves: a column could have missing values, which count() leaves out
+                        return datas.map(() => 1);
                     }
 
                     return datas.map((r) => r[i.name]);
@@ -657,7 +659,7 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                         throw new Error(`there is no field named ${i.name}`);
                     }
                     if (i.name === '*') {
-                        return datas[Object.keys(datas)[0]];
+                        return datas[Object.keys(datas)[0]].map(() => 1);
                     }
                     return datas[i.name];
                 }
@@ -667,6 +669,9 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
             case 'string':
             case 'boolean': {
                 return i.value;
+            }
+            case 'null': {
+                return null;
             }
             case 'binary': {
                 let op: (x: any, y: any) => any;
@@ -725,18 +730,29 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                     default:
                         throw new Error(`unsupport op ${i.op}, calculating ${parser.toSql.expr(i)}`);
                 }
+                if (i.op !== 'AND' && i.op !== 'OR') {
+                    // Nothing is known about a missing value, not even that it is less than 5. JavaScript would take it for 0.
+                    const known = op;
+                    op = (x, y) => (isNotEmpty(x) && isNotEmpty(y) ? known(x, y) : null);
+                }
                 return performOp(op, exec(i.left), exec(i.right));
             }
             case 'unary': {
                 switch (i.op) {
                     case '+': {
-                        return fmap((a) => +a, exec(i.operand));
+                        return fmap(exec(i.operand), (a) => (isNotEmpty(a) ? +a : null));
                     }
                     case '-': {
-                        return fmap((a) => -a, exec(i.operand));
+                        return fmap(exec(i.operand), (a) => (isNotEmpty(a) ? -a : null));
                     }
                     case 'NOT': {
-                        return fmap((a) => !a, exec(i.operand));
+                        return fmap(exec(i.operand), (a) => (isNotEmpty(a) ? !a : null));
+                    }
+                    case 'IS NULL': {
+                        return fmap(exec(i.operand), (a) => !isNotEmpty(a));
+                    }
+                    case 'IS NOT NULL': {
+                        return fmap(exec(i.operand), (a) => isNotEmpty(a));
                     }
                     default: {
                         throw new Error(`unsupport unary ${i.op}, calculating ${parser.toSql.expr(i)}`);
@@ -746,6 +762,8 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
             case 'call': {
                 if (i.function.name in aggregatorMap) {
                     return aggregatorMap[i.function.name](exec(i.args[0]));
+                } else if (i.function.name === 'coalesce' && i.args.length > 0) {
+                    return i.args.map(exec).reduce((a, b) => performOp((x, y) => (isNotEmpty(x) ? x : y), a, b));
                 } else {
                     throw new Error(`unsupport function ${i.function.name}, calculating ${parser.toSql.expr(i)}`);
                 }

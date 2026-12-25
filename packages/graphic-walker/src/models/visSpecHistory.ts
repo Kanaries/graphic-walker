@@ -68,7 +68,8 @@ export type PropsMap = {
     [Methods.setConfig]: KVTuple<IVisualConfigNew>;
     [Methods.removeField]: [keyof DraggableFieldState, number];
     [Methods.reorderField]: [keyof DraggableFieldState, number, number];
-    [Methods.moveField]: [normalKeys, number, normalKeys, number, number | null];
+    // the aggregator is for a field without one that becomes a measure; timelines saved before it was recorded leave it out
+    [Methods.moveField]: [normalKeys, number, normalKeys, number, number | null, IAggregator?];
     [Methods.cloneField]: [normalKeys, number, normalKeys, number, string, number | null];
     [Methods.createBinlogField]: [normalKeys, number, 'bin' | 'binCount' | 'log10' | 'log2' | 'log', string, number];
     [Methods.appendFilter]: [number, normalKeys, number, null];
@@ -113,13 +114,13 @@ const actions: {
                 return x;
             })
         ),
-    [Methods.moveField]: (data, from, findex, to, tindex, limit) => {
+    [Methods.moveField]: (data, from, findex, to, tindex, limit, aggName) => {
         const oriField = data.encodings[from][findex];
         const field =
             to === 'dimensions'
                 ? mutPath(oriField, 'analyticType', () => 'dimension')
                 : to === 'measures'
-                ? mutPath(oriField, 'analyticType', () => 'measure')
+                ? { ...oriField, analyticType: 'measure' as const, ...(aggName && !oriField.aggName ? { aggName } : {}) }
                 : oriField;
         return mutPath(data, 'encodings', (e) => ({
             ...e,
@@ -559,9 +560,33 @@ type VisPerformers = {
     [K in keyof typeof Methods]: (data: VisSpecWithHistory, ...args: PropsMap[(typeof Methods)[K]]) => VisSpecWithHistory;
 };
 
-export const performers: VisPerformers = Object.fromEntries(
-    (Object.keys(Methods) as (keyof typeof Methods)[]).map((k) => [k, (data: any, ...args: any[]) => perform(data, [Methods[k], ...args] as any)])
-) as unknown as VisPerformers;
+/** The aggregator a dimension gets when it becomes a measure; without one its chart would query raw rows. */
+function defaultAggregatorOf(field: IViewField): IAggregator | undefined {
+    // a bin is a [start, end] pair
+    if (field.expression?.op === 'bin' || field.expression?.op === 'binCount') return undefined;
+    switch (field.semanticType) {
+        case 'quantitative':
+        case 'ordinal':
+            return 'sum';
+        case 'nominal':
+            // numeric ids and 0/1 flags look the same as text here, and text cannot be summed
+            return 'count';
+        default:
+            return undefined;
+    }
+}
+
+export const performers: VisPerformers = {
+    ...(Object.fromEntries(
+        (Object.keys(Methods) as (keyof typeof Methods)[]).map((k) => [k, (data: any, ...args: any[]) => perform(data, [Methods[k], ...args] as any)])
+    ) as unknown as VisPerformers),
+    // The default is chosen here and recorded in the action, not in the reducer: saved timelines go through the reducer and must replay as they were.
+    moveField: (data, from, findex, to, tindex, limit, aggName) => {
+        const field = data.now.encodings[from][findex];
+        const agg = aggName ?? (from === 'dimensions' && to === 'measures' && !field.aggName ? defaultAggregatorOf(field) : undefined);
+        return perform(data, agg ? [Methods.moveField, from, findex, to, tindex, limit, agg] : [Methods.moveField, from, findex, to, tindex, limit]);
+    },
+};
 
 function emptyChart(visId: string, name: string, defaultConfig?: IDefaultConfig): IChart {
     return {
@@ -589,6 +614,7 @@ export function newChart(fields: IMutField[], name: string, visId?: string, defa
                     semanticType: f.semanticType,
                     analyticType: f.analyticType,
                     offset: f.offset,
+                    ...(f.geoRole === undefined ? {} : { geoRole: f.geoRole }),
                 })
             )
             .concat(extraDimensions),
@@ -603,6 +629,7 @@ export function newChart(fields: IMutField[], name: string, visId?: string, defa
                     semanticType: f.semanticType,
                     aggName: 'sum',
                     offset: f.offset,
+                    ...(f.geoRole === undefined ? {} : { geoRole: f.geoRole }),
                 })
             )
             .concat(extraMeasures),

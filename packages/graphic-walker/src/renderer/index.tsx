@@ -24,7 +24,7 @@ import { download } from '../utils/save';
 import { useChartIndexControl } from '../utils/chartIndexControl';
 import { LEAFLET_DEFAULT_HEIGHT, LEAFLET_DEFAULT_WIDTH } from '../components/leafletRenderer';
 import { emptyEncodings, emptyVisualConfig } from '../utils/save';
-import { getMeaAggKey, getMeaAggName } from '../utils';
+import { getMeaAggKey, getMeaAggName, isNotEmpty } from '../utils';
 import { COUNT_FIELD_ID } from '../constants';
 import { GWGlobalConfig } from '../vis/theme';
 import { GLOBAL_CONFIG } from '../config';
@@ -164,9 +164,12 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps>(function (props, r
                 if (selectedTemporalFields.length > 0) {
                     const displayOffset = visualConfig.timezoneDisplayOffset ?? new Date().getTimezoneOffset();
                     selectedTemporalFields.forEach((f) => {
+                        // a mark without a date stands for the rows without a date
+                        if (!isNotEmpty(selectedMarkObject[f.fid])) return;
                         const offset = f.offset ?? new Date().getTimezoneOffset();
                         const set = new Set(viewData.map((x) => x[f.fid] as string | number));
                         selectedMarkObject[f.fid] = Array.from(set).find((x) => {
+                            if (!isNotEmpty(x)) return false;
                             const format = getTimeFormat(x);
                             let offsetTime = displayOffset * -60000;
                             if (format !== 'timestamp') {
