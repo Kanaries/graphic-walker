@@ -1,9 +1,25 @@
 import path from 'node:path';
+import { vectorFromArray } from 'apache-arrow';
 import { arrowToJSON } from '../../duckdb-wasm-computation/src/result';
 import { transformData } from '../../duckdb-wasm-computation/src/result';
 import { cleanupComputation, createInitializer, createListenerRegistry, loadJSONTable } from '../../duckdb-wasm-computation/src/runtime';
 import { correctOpenRangeSQL } from '../../duckdb-wasm-computation/src/compile.cjs';
 import { createDuckDBMemoryProvider } from '../../duckdb-wasm-computation/src/provider';
+
+async function openDatabase() {
+    const duckdb = require('@duckdb/duckdb-wasm/blocking');
+    const dist = path.dirname(require.resolve('@duckdb/duckdb-wasm'));
+    const database = await duckdb.createDuckDB(
+        {
+            mvp: { mainModule: path.resolve(dist, 'duckdb-mvp.wasm') },
+            eh: { mainModule: path.resolve(dist, 'duckdb-eh.wasm') },
+        },
+        new duckdb.VoidLogger(),
+        duckdb.NODE_RUNTIME,
+    );
+    await database.instantiate(() => {});
+    return database;
+}
 
 describe('DuckDB browser adapter regressions', () => {
     test('result conversion preserves null, dates, arrays, and plain objects', () => {
@@ -14,14 +30,44 @@ describe('DuckDB browser adapter regressions', () => {
         expect(arrowToJSON([1, null, { nested: true }])).toEqual([1, null, { nested: true }]);
         expect(arrowToJSON({ label: 'value' })).toEqual({ label: 'value' });
         expect(arrowToJSON(9_007_199_254_740_993n)).toBe('9007199254740993');
+        expect(arrowToJSON(vectorFromArray([1, null]))).toEqual([1, null]);
+    });
 
-        const ArrowVector = class Vector {
-            *[Symbol.iterator]() {
-                yield 1;
-                yield null;
-            }
-        };
-        expect(arrowToJSON(new ArrowVector())).toEqual([1, null]);
+    /** Renames the classes of the given values the way a minifier does, until the returned function is called. */
+    function minifyClassNames(values: object[]) {
+        const constructors = [...new Set(values.map((value) => value.constructor))];
+        const names = constructors.map((constructor) => constructor.name);
+        const rename = (constructor: Function, value: string) => Object.defineProperty(constructor, 'name', { value, configurable: true });
+        constructors.forEach((constructor) => rename(constructor, 'a'));
+        return () => constructors.forEach((constructor, i) => rename(constructor, names[i]));
+    }
+
+    test('result conversion does not depend on Arrow class names, which minifiers rename', async () => {
+        const database = await openDatabase();
+        const connection = database.connect();
+        let restoreClassNames = () => {};
+        try {
+            const table = connection.query(`
+                SELECT
+                    sum(1) AS total,
+                    sum(-qty) AS negative,
+                    sum(9007199254740993::BIGINT) AS unsafe,
+                    12.34::DECIMAL(10, 2) AS decimal_value,
+                    ARRAY[min(price), max(price)] AS bin,
+                    [sum(qty)] AS sums
+                FROM (VALUES (1, 1.5::DOUBLE), (2, 10::DOUBLE)) AS t(qty, price)
+            `);
+            const row = table.toArray()[0].toJSON();
+            restoreClassNames = minifyClassNames([row.total, row.bin]);
+            expect([row.total.constructor.name, row.bin.constructor.name]).toEqual(['a', 'a']);
+
+            expect(transformData(table)).toEqual([
+                { total: 2, negative: -3, unsafe: '18014398509481986', decimal_value: 12.34, bin: [1.5, 10], sums: [3] },
+            ]);
+        } finally {
+            restoreClassNames();
+            connection.close();
+        }
     });
 
     test('concurrent initialization callers await the same setup', async () => {
@@ -147,17 +193,7 @@ describe('DuckDB browser adapter regressions', () => {
     });
 
     test('result conversion handles a real DuckDB Arrow table', async () => {
-        const duckdb = require('@duckdb/duckdb-wasm/blocking');
-        const dist = path.dirname(require.resolve('@duckdb/duckdb-wasm'));
-        const database = await duckdb.createDuckDB(
-            {
-                mvp: { mainModule: path.resolve(dist, 'duckdb-mvp.wasm') },
-                eh: { mainModule: path.resolve(dist, 'duckdb-eh.wasm') },
-            },
-            new duckdb.VoidLogger(),
-            duckdb.NODE_RUNTIME,
-        );
-        await database.instantiate(() => {});
+        const database = await openDatabase();
         const connection = database.connect();
         try {
             const table = connection.query(
