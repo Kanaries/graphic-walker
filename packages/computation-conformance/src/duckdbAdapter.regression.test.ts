@@ -213,6 +213,14 @@ describe('DuckDB browser adapter regressions', () => {
         ]);
     });
 
+    test('integers whose sum a number cannot hold exactly are loaded as doubles, so that sums stay numbers', () => {
+        const rows = Array.from({ length: 2000 }, (_, i) => ({ big: 5e12 + i, small: i }));
+        expect(getJSONColumns(rows)).toMatchObject([
+            { name: 'big', sqlType: 'double' },
+            { name: 'small', sqlType: 'int64' },
+        ]);
+    });
+
     test('types are left to detection when a schema cannot describe the rows', async () => {
         expect(getJSONColumns([])).toBeUndefined();
         expect(getJSONColumns([{}])).toBeUndefined();
@@ -230,7 +238,7 @@ describe('DuckDB browser adapter regressions', () => {
 
     test('numbers and booleans keep their values', async () => {
         const data = [
-            { int: 2 ** 53 - 1, big: 2 ** 60, huge: 1e300, small: 1, flag: true },
+            { int: 2 ** 52, big: 2 ** 60, huge: 1e300, small: 1, flag: true },
             { int: -5, big: 3, huge: null, small: 0.1, flag: false },
             { int: null, big: 1e20, huge: 2, small: -1e-7, flag: null },
         ];

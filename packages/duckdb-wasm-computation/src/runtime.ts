@@ -64,11 +64,13 @@ interface ColumnContent {
     kinds: Set<'bool' | 'number' | 'text' | 'list' | 'object'>;
     /** Whether a number is not an integer that both a double and a BIGINT hold exactly. */
     inexact: boolean;
+    /** The sum of the numbers without their signs. DuckDB sums a BIGINT column to a HUGEINT, which past 2^53 no longer arrives as a number. */
+    magnitude: number;
     items?: ColumnContent;
     fields: Map<string, ColumnContent>;
 }
 
-const createContent = (): ColumnContent => ({ kinds: new Set(), inexact: false, fields: new Map() });
+const createContent = (): ColumnContent => ({ kinds: new Set(), inexact: false, magnitude: 0, fields: new Map() });
 
 /** Records what JSON.stringify writes for the value; what it drops or writes as null leaves no trace. */
 function addValue(content: ColumnContent, input: any): void {
@@ -82,6 +84,7 @@ function addValue(content: ColumnContent, input: any): void {
         if (!Number.isFinite(value)) return;
         content.kinds.add('number');
         if (!Number.isSafeInteger(value)) content.inexact = true;
+        content.magnitude += Math.abs(value);
     } else if (Array.isArray(value)) {
         content.kinds.add('list');
         const items = (content.items ??= createContent());
@@ -109,11 +112,11 @@ function toNestedType(content: ColumnContent): JSONColumnType {
 }
 
 function toColumnType(content: ColumnContent, emptyType: string): JSONColumnType {
-    const { kinds, inexact, items, fields } = content;
+    const { kinds, inexact, magnitude, items, fields } = content;
     if (kinds.size === 0) return { sqlType: emptyType, nullable: true };
     if (kinds.size === 1) {
         if (kinds.has('bool')) return { sqlType: 'bool', nullable: true };
-        if (kinds.has('number')) return { sqlType: inexact ? 'double' : 'int64', nullable: true };
+        if (kinds.has('number')) return { sqlType: inexact || magnitude > Number.MAX_SAFE_INTEGER ? 'double' : 'int64', nullable: true };
         if (kinds.has('list')) return { sqlType: 'list', nullable: true, valueType: toNestedType(items!) };
         if (kinds.has('object') && fields.size > 0) {
             return { sqlType: 'struct', nullable: true, fields: Array.from(fields, ([name, field]) => ({ name, ...toNestedType(field) })) };
