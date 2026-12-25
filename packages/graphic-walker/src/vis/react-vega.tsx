@@ -10,12 +10,14 @@ import { getVegaTimeFormatRules } from './temporalFormat';
 import canvasSize from 'canvas-size';
 import { Errors, useReporter } from '../utils/reportError';
 import { toVegaSpec } from '../lib/vega';
+import { addMissingTooltipFormat, formatNumberOrNull, formatTimeOrNull } from './spec/tooltip';
 import { useResizeDetector } from 'react-resize-detector';
 import { startTask } from '../utils';
 import { themeContext } from '@/store/theme';
 import { format } from 'd3-format';
 
-expressionFunction('formatBin', (datum: [number, number] | number, formatString?: string) => {
+expressionFunction('formatBin', (datum: [number, number] | number | null | undefined, formatString?: string) => {
+    if (datum === null || datum === undefined) return 'null';
     const formatter = formatString ? format(formatString) : (x) => x;
     // only append on the tooltip field
     if (!Array.isArray(datum)) {
@@ -28,6 +30,14 @@ expressionFunction('formatBin', (datum: [number, number] | number, formatString?
     }
     const beaStep = Math.max(-Math.round(Math.log10(step)) + 2, 0);
     return `[${formatter(Number(min.toFixed(beaStep)))},${formatter(Number(max.toFixed(beaStep)))}]`;
+});
+
+expressionFunction('formatNumberOrNull', function (this: any, value: number | null, specifier?: string) {
+    return formatNumberOrNull(value, specifier, this.context.dataflow.locale());
+});
+
+expressionFunction('formatTimeOrNull', function (this: any, value: Parameters<typeof formatTimeOrNull>[0], timeFormat: Parameters<typeof formatTimeOrNull>[1]) {
+    return formatTimeOrNull(value, timeFormat, this.context.dataflow.locale());
 });
 
 const CanvaContainer = styled.div<{ $rowSize: number; $colSize: number }>`
@@ -309,7 +319,7 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
         renderTaskRefs.current = [];
         if (rowRepeatFields.length <= 1 && colRepeatFields.length <= 1) {
             if (viewPlaceholders.length > 0 && viewPlaceholders[0].current) {
-                const task = embed(viewPlaceholders[0].current, specs[0], {
+                const task = embed(viewPlaceholders[0].current, addMissingTooltipFormat(specs[0], vegaConfig), {
                     renderer: useSvg ? 'svg' : 'canvas',
                     mode: 'vega-lite',
                     actions: showActions,
@@ -403,7 +413,7 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
                     const ans = specs[index];
                     if (node) {
                         const id = index;
-                        const task = embed(node, ans, {
+                        const task = embed(node, addMissingTooltipFormat(ans, vegaConfig), {
                             renderer: useSvg ? 'svg' : 'canvas',
                             mode: 'vega-lite',
                             actions: showActions,

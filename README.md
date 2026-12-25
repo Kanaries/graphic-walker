@@ -47,6 +47,17 @@ Open the **Data** tab to inspect the underlying rows. Column headers summarize c
 
 ![Graphic Walker's data table with category frequencies, numeric histograms, and field types](https://github.com/user-attachments/assets/4980828b-684a-4f39-9b51-853e53fcddd6)
 
+#### How columns are read
+
+Graphic Walker works out the type of each column from its values and name:
+
+- **Missing values.** Blank cells and marks such as `NA`, `N/A`, `NaN`, `null`, `none`, and `-` in number and date columns count as missing. They are not read as 0, and sums and averages skip them.
+- **Numbers.** `1,234`, `$12.5`, and `12%` are read as 1234, 12.5, and 12.
+- **Dates.** `01/02/2024` is read month first, unless the column contains a day above 12 that shows the day comes first. When both readings are possible, the preview says so and lets you switch.
+- **Dimensions.** Years, 0/1 flags, IDs, and coordinates start as dimensions, because adding them up makes no sense. Codes with leading zeros and very long IDs stay text, so no digit is lost.
+
+If a type is wrong, click its icon in the table header of the preview to correct it before importing.
+
 ### Build a chart with drag and drop
 
 In **Visualization**, drag **month** onto **X-Axis** and **registered** onto **Y-Axis**. Set the measure's aggregation to **mean** to compare average hourly rentals across months. The bars show how registered riders' usage changes through the year.
@@ -236,7 +247,7 @@ async function exploreFile(file: File, container: HTMLElement) {
 }
 ```
 
-`openFileDataset` also takes an `encoding` for CSV files, an `onProgress` callback and an abort `signal`. It rejects with an `EngineUnavailableError` if the worker cannot start. Queries on a disposed dataset reject with a `DatasetClosedError`.
+`openFileDataset` also takes an `encoding` for CSV files, an `onProgress` callback and an abort `signal`. It rejects with an `EngineUnavailableError` if the worker cannot start. Queries on a disposed dataset reject with a `DatasetClosedError`. `dataset.notices` lists what is unclear about a column, such as dates that could be month/day or day/month. `dataset.readAs({ [fid]: { semanticType, dateOrder } })` reads the file again with the types you choose and gives a new dataset.
 
 Some limits to know about:
 

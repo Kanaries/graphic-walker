@@ -1,6 +1,7 @@
 import type { IColumnarDataset, IDataQueryPayload } from '../../interfaces';
 import { DatasetClosedError, type EngineClient, type IEngineSource, type ILoadSource } from './client';
 import { gwTableName, type IFileFormat } from './protocol';
+import type { IColumnChoices } from './tableBuilder';
 import type { IIngestedTable } from './types';
 
 /** A result becomes rows on the main thread. More cells than this would freeze the page. */
@@ -41,7 +42,7 @@ export function textLengthOf(dataset: IColumnarDataset): number {
     return textLengths.get(dataset) ?? 0;
 }
 
-function createDataset(client: EngineClient, handle: IDatasetHandle, { rowCount, meta, textLength }: IIngestedTable): IColumnarDataset {
+function createDataset(client: EngineClient, handle: IDatasetHandle, { rowCount, meta, notices, textLength }: IIngestedTable): IColumnarDataset {
     const { source, table } = handle;
     const query = async (payload: IDataQueryPayload, maxResultCells?: number) => {
         if (!source.tables.has(table)) throw new DatasetClosedError();
@@ -53,6 +54,7 @@ function createDataset(client: EngineClient, handle: IDatasetHandle, { rowCount,
     const dataset: IColumnarDataset = {
         rowCount,
         meta,
+        notices,
         computation: (payload) => query(payload, MAX_RESULT_CELLS),
         readRows: async (offset, limit) => (limit > 0 ? query({ workflow: [], offset, limit }) : []),
         dispose: () => client.closeTable(source, table),
@@ -61,16 +63,21 @@ function createDataset(client: EngineClient, handle: IDatasetHandle, { rowCount,
     return dataset;
 }
 
-/** Reads a CSV or JSON file into the engine. The file is kept, to read it again if the engine has to be restarted. */
-export async function openFile(client: EngineClient, file: File | Blob, options: IFileDatasetOptions): Promise<IColumnarDataset> {
+/**
+ * Reads a CSV or JSON file into the engine. The file is kept, to read it again if the engine has to be restarted or the user wants other types.
+ * `choices` has the types that the user has chosen.
+ */
+export async function openFile(client: EngineClient, file: File | Blob, options: IFileDatasetOptions, choices?: IColumnChoices): Promise<IColumnarDataset> {
     const { format, encoding, onProgress, signal } = options;
     const source = client.createSource(false);
     let ingested!: IIngestedTable;
     const load: ILoadSource = async (connection) => {
-        ingested = await connection.request<'openFile'>({ type: 'openFile', table: source.id, file, format, encoding }, { onProgress });
+        ingested = await connection.request<'openFile'>({ type: 'openFile', table: source.id, file, format, encoding, choices }, { onProgress });
     };
     await client.open(source, load, signal);
-    return createDataset(client, { source, table: source.id, load }, ingested);
+    const dataset = createDataset(client, { source, table: source.id, load }, ingested);
+    const readAs: IColumnarDataset['readAs'] = (more, readOptions) => openFile(client, file, { format, encoding, ...readOptions }, { ...choices, ...more });
+    return Object.assign(dataset, { readAs });
 }
 
 /** Reads a file exported by Graphic Walker. `info` is its content without the rows, `datasets` has one entry for each of `info.datasets`. */

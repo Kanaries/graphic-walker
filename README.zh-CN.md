@@ -35,6 +35,16 @@ Graphic Walker 是一个非常规的tableau的开源替代，它可以帮助数�
 
 ![graphic walker dataset upload](https://pub-8e7aa5bf51e049199c78b4bc744533f8.r2.dev/gw-readme-202402%2Fgw-ds-import.png)
 
+**数据列的识别规则**
+
+Graphic Walker 会根据每一列的取值和列名判断它的类型：
+
+- **缺失值**：在数值列和日期列中，空单元格以及 `NA`、`N/A`、`NaN`、`null`、`none`、`-` 等标记都视为缺失。缺失值不会被当作 0，求和与求平均时会跳过。
+- **数值**：`1,234`、`$12.5`、`12%` 分别读取为 1234、12.5、12。
+- **日期**：`01/02/2024` 默认按“月/日/年”读取；如果该列中有大于 12 的日，能看出是日在前，则按“日/月/年”读取。两种读法都成立时，预览页会给出提示，并可一键切换。
+- **维度**：年份、0/1 标记、ID 和经纬度默认作为维度，因为对它们求和没有意义。带前导零的编码和很长的 ID 会保留为文本，不会丢失数字。
+
+如果类型识别有误，可以在导入前点击预览表头中的字段类型图标进行修改。
 
 当数据准备好后，点击确认按钮。进入分析界面。在分析界面的左侧，字段列表中列出来所有的可选字段类型，这些字段都来源于数据源中的列。你可以通过简单的拖拉拽来将他们拖入你想要的视觉通道中（如行、列、颜色、大小等）来通过可视化的方式分析他们。
 
@@ -191,7 +201,7 @@ async function exploreFile(file: File, container: HTMLElement) {
 }
 ```
 
-`openFileDataset` 还支持 `encoding`（CSV 文件的编码）、`onProgress` 回调和用于取消的 `signal`。worker 无法启动时，它会以 `EngineUnavailableError` 拒绝；对已释放的数据集发起查询，会以 `DatasetClosedError` 拒绝。
+`openFileDataset` 还支持 `encoding`（CSV 文件的编码）、`onProgress` 回调和用于取消的 `signal`。worker 无法启动时，它会以 `EngineUnavailableError` 拒绝；对已释放的数据集发起查询，会以 `DatasetClosedError` 拒绝。`dataset.notices` 列出各列中不确定的地方，例如既可能是月/日也可能是日/月的日期。`dataset.readAs({ [fid]: { semanticType, dateOrder } })` 会按你选择的类型重新读取文件，并返回一个新的数据集。
 
 需要注意的限制：
 

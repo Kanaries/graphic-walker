@@ -7,7 +7,8 @@ import { ingestJson } from './ingest';
 function expectedTable(text: string) {
     try {
         const data = JSON.parse(text);
-        return Array.isArray(data) && data.length > 0 ? transData(data) : null;
+        const table = Array.isArray(data) ? transData(data) : null;
+        return table && table.fields.length > 0 ? table : null;
     } catch {
         return null;
     }
@@ -79,6 +80,7 @@ test.each<[string, any[]]>([
     ['null as the first record', [null, { a: 1 }]],
     ['null as a later record', [{ a: 1 }, null]],
     ['no records', []],
+    ['keys that look like user ids, one per record', Array.from({ length: 150 }, (_, i) => ({ v: i, by: { [`user ${i}`]: i } }))],
 ])('%s', async (_name, data) => {
     await expectParity(JSON.stringify(data));
     await expectParity(` \n${JSON.stringify(data, null, '\t')}\r\n `);
@@ -189,6 +191,15 @@ test('random records, and what is left of them after random damage', async () =>
     }
     expect(outcomes.taken).toBeGreaterThan(400);
     expect(outcomes.refused).toBeGreaterThan(400);
+});
+
+test('a file is read again when a late record has another shape', async () => {
+    const data: any[] = Array.from({ length: 5000 }, (_, i) => ({ id: i, at: { x: `${i}` } }));
+    data[4000] = { id: 4000, at: { x: '1', y: 'late' }, note: 'also late' };
+    const { table, chunks, progress } = await ingest(JSON.stringify(data), 5000);
+    expect(table.meta.map(({ name }) => name)).toEqual(['id', 'at.x', 'at.y', 'note']);
+    expectSameTable(table, chunks, transData(data));
+    expect(progress).toEqual([...progress].sort((a, b) => a - b));
 });
 
 test('many records', async () => {

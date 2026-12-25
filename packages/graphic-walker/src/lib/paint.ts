@@ -107,9 +107,10 @@ export function createBitMapForMap(dimensions: IPaintDimension[]) {
  * @param domain domain of the item.
  * @param item value of the item.
  * @param mapWidth width of the map.
- * @returns index of the item in the map.
+ * @returns index of the item in the map, NaN when the item is missing and so lies nowhere in it.
  */
-export function calcIndexInPaintMap(domain: [number, number], item: number, mapWidth: number) {
+export function calcIndexInPaintMap(domain: [number, number], item: number | null | undefined, mapWidth: number) {
+    if (item === null || item === undefined) return NaN;
     if (item >= domain[1]) return mapWidth - 1;
     if (item <= domain[0]) return 0;
     return Math.floor((mapWidth * (item - domain[0])) / (domain[1] - domain[0]));
@@ -164,7 +165,7 @@ export function calcIndexesByDimensions(dimensions: IPaintDimension[]) {
     const getSingleIndex = dimensions.map(({ domain, fid }) => {
         if (domain.type === 'nominal') {
             const indexDict = new Map(domain.value.map((x, i) => [`${x}`, i]));
-            return (data: IRow) => indexDict.get(`${data[fid]}`) ?? 0;
+            return (data: IRow) => indexDict.get(`${data[fid]}`) ?? (data[fid] === null || data[fid] === undefined ? NaN : 0);
         }
         if (domain.type === 'quantitative') {
             return (data: IRow) => calcIndexInPaintMap(domain.value, data[fid], domain.width);
@@ -220,7 +221,7 @@ export async function calcPaintMapV2(data: IRow[], paintMap: IPaintMapV2) {
     for (const { map: raw, dimensions } of facets) {
         const map = await decompressBitMap(raw);
         const index = calcIndexesByDimensions(dimensions);
-        result = data.map(index).map((x, i) => (map[x] !== 0 ? dict[map[x]]?.name : result[i]));
+        result = data.map(index).map((x, i) => (map[x] ? dict[map[x]]?.name : result[i]));
     }
 
     return result;

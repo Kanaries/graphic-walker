@@ -1,6 +1,6 @@
 import type { Expr } from 'pgsql-ast-parser';
 import type { IAggQuery } from '../../interfaces';
-import { newOffsetDate } from '../../lib/op/offset';
+import { toTimes } from '../../lib/op/aggregate';
 import { getMeaAggKey } from '../../utils';
 import { valueAt, type IColumnChunk } from './column';
 import { contentOf, evaluateOuter, evaluateRows, resolveStar, splitAggregates } from './queryExpr';
@@ -28,8 +28,7 @@ interface IInput {
 
 function columnInput({ field, format, offset }: IMeasure): IInput {
     if (format === undefined) return { key: `column ${field}`, reads: [field], load: (frame) => frame.column(field) };
-    const toTime = newOffsetDate(offset);
-    const compute = (values: any[]) => values.map((value) => toTime(value).getTime());
+    const compute = (values: any[]) => toTimes(values, offset);
     return { key: `time ${offset} ${field}`, reads: [field], load: async (frame) => mapVector(await frame.column(field), compute, true) };
 }
 
@@ -89,7 +88,6 @@ class Measures {
     }
 
     private aggregate(name: string, input: IInput): IResult {
-        const { rowsOf } = this;
         switch (name) {
             case 'max':
             case 'min':
@@ -97,17 +95,20 @@ class Measures {
             case 'distinctCount':
                 return this.state(this.firstPass, name, input, () => new DistinctState());
             case 'median':
-                return this.state(this.secondPass, name, input, () => new MedianState(rowsOf));
+                return this.ifFilled(input, (filled) => this.state(this.secondPass, name, input, () => new MedianState(filled)));
             case 'mean':
                 return this.mean(input);
             case 'variance':
                 return this.variance(input);
             case 'stdev': {
                 const variance = this.variance(input);
-                return (group) => Math.sqrt(variance(group));
+                return (group) => {
+                    const value = variance(group);
+                    return value === null ? null : Math.sqrt(value);
+                };
             }
             default:
-                return this.sum(input);
+                return this.ifFilled(input, () => this.sum(input));
         }
     }
 
@@ -119,15 +120,22 @@ class Measures {
         return this.state(this.firstPass, 'filled', input, () => new FilledState());
     }
 
+    /** The result for groups that have a value. The others have none. */
+    private ifFilled(input: IInput, create: (filled: IResult) => IResult): IResult {
+        const filled = this.filled(input);
+        const result = create(filled);
+        return (group) => (filled(group) === 0 ? null : result(group));
+    }
+
     private mean(input: IInput): IResult {
         const sum = this.sum(input);
-        return (group) => sum(group) / this.rowsOf(group);
+        return this.ifFilled(input, (filled) => (group) => sum(group) / filled(group));
     }
 
     private variance(input: IInput): IResult {
         const mean = this.mean(input);
         const squares = this.state(this.secondPass, 'squares', input, () => new SquaresState(mean));
-        return (group) => squares(group) / this.rowsOf(group);
+        return this.ifFilled(input, (filled) => (group) => squares(group) / filled(group));
     }
 
     private state(pass: Map<string, IFed>, kind: string, input: IInput, create: () => IState): IResult {

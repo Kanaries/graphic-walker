@@ -1,4 +1,4 @@
-import { _unstable_encodeRuleValue } from '@/utils';
+import { _unstable_encodeRuleValue, isNotEmpty } from '@/utils';
 import { IRow, IFilterFiledSimple, IFilterRule } from '../interfaces';
 import { newOffsetDate } from './op/offset';
 
@@ -17,12 +17,14 @@ export const toValuePredicate = (rule: IFilterRule | null): ((value: any) => boo
             return (value) => !set.has(_unstable_encodeRuleValue(value));
         }
         case 'range': {
-            return (value) => (rule.value[0] ?? -Infinity) <= value && value <= (rule.value[1] ?? Infinity);
+            // A missing value is in no range; compared as it is, it would count as 0.
+            return (value) => isNotEmpty(value) && (rule.value[0] ?? -Infinity) <= value && value <= (rule.value[1] ?? Infinity);
         }
         case 'temporal range': {
             return (value) => {
+                if (!isNotEmpty(value)) return false;
                 try {
-                    const time = rule.offset ? newOffsetDate(rule.offset)(value).getTime() : new Date(value).getTime();
+                    const time = isNotEmpty(rule.offset) ? newOffsetDate(rule.offset)(value).getTime() : new Date(value).getTime();
                     return (rule.value[0] ?? -Infinity) <= time && time <= (rule.value[1] ?? Infinity);
                 } catch (error) {
                     console.error(error);
@@ -33,7 +35,7 @@ export const toValuePredicate = (rule: IFilterRule | null): ((value: any) => boo
         case 'regexp': {
             try {
                 const regexp = new RegExp(rule.value, rule.caseSensitive ? '' : 'i');
-                return (value) => regexp.test(value);
+                return (value) => isNotEmpty(value) && regexp.test(value);
             } catch (error) {
                 console.error(error);
                 return () => false;

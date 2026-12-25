@@ -302,7 +302,8 @@ export const fieldStat = async (
             total: valuesMetaRes.count,
             distinctTotal: valuesMetaRes[TOTAL_DISTINCT_ID],
         },
-        range: [rangeRes[MIN_ID], rangeRes[MAX_ID]],
+        // a field without any value has no range
+        range: [rangeRes[MIN_ID] ?? 0, rangeRes[MAX_ID] ?? 0],
         selectedCount: selectedCountRes.count,
     };
 };
@@ -341,7 +342,8 @@ export async function getRange(service: IComputationFunction, field: string) {
             [MAX_ID]: 0,
         },
     ] = await service(rangeQueryPayload);
-    return [rangeRes[MIN_ID], rangeRes[MAX_ID]] as [number, number];
+    // a field without any value has no range
+    return [rangeRes[MIN_ID] ?? 0, rangeRes[MAX_ID] ?? 0] as [number, number];
 }
 
 export function withComputedField(field: IField, allFields: IMutField[], service: IComputationFunction, config: { timezoneDisplayOffset?: number }) {
@@ -369,8 +371,9 @@ export function withComputedField(field: IField, allFields: IMutField[], service
     };
 }
 
+/** A value of the field, to read its format from. Null only when the field has no value at all. */
 export async function getSample(service: IComputationFunction, field: string) {
-    const res = await service({
+    const [first] = await service({
         workflow: [
             {
                 type: 'view',
@@ -385,7 +388,20 @@ export async function getSample(service: IComputationFunction, field: string) {
         limit: 1,
         offset: 0,
     });
-    return res?.[0]?.[field];
+    if (!first || isNotEmpty(first[field])) return first?.[field];
+    // The first row has no value. Missing values make up one group, so one of any two groups has a value.
+    const COUNT_ID = `count_${field}`;
+    const groups = await service({
+        workflow: [
+            {
+                type: 'view',
+                query: [{ op: 'aggregate', groupBy: [field], measures: [{ field: '*', agg: 'count', asFieldKey: COUNT_ID }] }],
+            },
+        ],
+        limit: 2,
+        offset: 0,
+    });
+    return groups.find((row) => isNotEmpty(row[field]))?.[field] ?? null;
 }
 
 export async function getTemporalRange(service: IComputationFunction, field: string, offset?: number) {
@@ -430,7 +446,7 @@ export async function getTemporalRange(service: IComputationFunction, field: str
             [MAX_ID]: 0,
         },
     ] = await service(rangeQueryPayload);
-    return [newDate(rangeRes[MIN_ID]).getTime(), newDate(rangeRes[MAX_ID]).getTime(), format] as [number, number, string];
+    return [newDate(rangeRes[MIN_ID] ?? 0).getTime(), newDate(rangeRes[MAX_ID] ?? 0).getTime(), format] as [number, number, string];
 }
 
 export async function getFieldDistinctMeta(service: IComputationFunction, field: string) {
@@ -618,7 +634,8 @@ export async function profileQuantitativeField(service: IComputationFunction, fi
     ];
 
     const valuesRes = service({ workflow });
-    const values = (await valuesRes).sort((x, y) => x[BIN_FIELD][0] - y[BIN_FIELD][0]);
+    // Rows without a value are in no bin. Some backends answer with a bin whose bounds are missing.
+    const values = (await valuesRes).filter((row) => isNotEmpty(row[BIN_FIELD]?.[0])).sort((x, y) => x[BIN_FIELD][0] - y[BIN_FIELD][0]);
     if (values.length === 0) {
         return {
             max: 0,

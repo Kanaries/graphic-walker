@@ -200,6 +200,86 @@ describe('spec validity of every available recommendation', () => {
     );
 });
 
+describe('coordinates typed as dimensions', () => {
+    const lonDim = dim('lon', 'quantitative', { geoRole: 'longitude' });
+    const latDim = dim('lat', 'quantitative', { geoRole: 'latitude' });
+    const DIM_FIELDS = ALL_FIELDS.map((f) => (f === lon ? lonDim : f === lat ? latDim : f));
+    const summary = (result: ReturnType<typeof recommend>) =>
+        result.items.map((x) => [x.chartType, x.available, x.reason, x.score, x.isDefault, x.matchedFields?.map((f) => f.fid)]);
+
+    test.each([
+        ['one coordinate', []],
+        ['one coordinate + measure', [sales]],
+        ['one coordinate + category + measure', [category, sales]],
+    ] as [string, IViewField[]][])('%s: same offers as for a measure coordinate', (_name, rest) => {
+        const asDimension = recommend({ fields: [latDim, ...rest], allFields: DIM_FIELDS });
+        expect(summary(asDimension)).toEqual(summary(recommend({ fields: [lat, ...rest], allFields: ALL_FIELDS })));
+    });
+
+    test.each([
+        ['pair', []],
+        ['pair + measure', [sales]],
+        ['pair + category', [category]],
+        ['pair + category + measure', [category, sales]],
+        ['pair + three dimensions', [category, subcategory, level]],
+        ['pair + three measures', [sales, profit, discount]],
+        ['pair + date + measure', [orderDate, sales]],
+    ] as [string, IViewField[]][])('%s: same offers as for measure coordinates', (_name, rest) => {
+        const result = recommend({ fields: [latDim, lonDim, ...rest], allFields: DIM_FIELDS });
+        expect(summary(result)).toEqual(summary(recommend({ fields: [lat, lon, ...rest], allFields: ALL_FIELDS })));
+        for (const rec of result.items.filter((x) => x.available && x.chartType !== 'poi_map')) {
+            const encoded = viewFids(rec.chart!);
+            for (const f of [latDim, lonDim, ...rest]) expect(encoded).toContain(f.fid);
+        }
+    });
+
+    test.each([
+        ['pair', [], 'poi_map'],
+        ['pair + measure', [sales], 'poi_map'],
+        ['pair + two dimensions', [category, subcategory], 'poi_map'],
+        ['pair + three dimensions, too many for the map', [category, subcategory, level], 'scatter'],
+    ] as [string, IViewField[], IAutoVizChartType][])('%s: the default is a chart of positions', (_name, rest, expected) => {
+        expect(recommend({ fields: [latDim, lonDim, ...rest], allFields: DIM_FIELDS }).defaultItem!.chartType).toBe(expected);
+    });
+
+    test('poi map colors by the first dimension that is not a coordinate', () => {
+        const result = recommend({ fields: [latDim, lonDim, category, subcategory], allFields: DIM_FIELDS });
+        expect(result.defaultItem!.chartType).toBe('poi_map');
+        const { encodings } = result.defaultItem!.chart!;
+        expect(encodings.longitude).toEqual([lonDim]);
+        expect(encodings.latitude).toEqual([latDim]);
+        expect(encodings.color.map((f) => f.fid)).toEqual(['category']);
+        expect(encodings.details.map((f) => f.fid)).toEqual(['subcategory']);
+        expect(recommend({ fields: [latDim, lonDim], allFields: DIM_FIELDS }).defaultItem!.chart!.encodings.color).toEqual([]);
+    });
+
+    test('a pair with one coordinate of each type is still a pair', () => {
+        const result = recommend({ fields: [latDim, lon, category], allFields: ALL_FIELDS });
+        expect(result.defaultItem!.chartType).toBe('poi_map');
+        expect(result.defaultItem!.chart!.encodings.color.map((f) => f.fid)).toEqual(['category']);
+    });
+
+    test('field shelves keep the coordinates as dimensions', () => {
+        const { chart } = recommend({ fields: [latDim, lonDim], allFields: DIM_FIELDS }).items.find((x) => x.chartType === 'scatter')!;
+        expect(chart!.encodings.dimensions).toEqual(expect.arrayContaining([lonDim, latDim]));
+    });
+
+    test('cold start only uses coordinates for the map, wherever they are in the list', () => {
+        const fields = [latDim, lonDim, ...DIM_FIELDS.filter((f) => f !== latDim && f !== lonDim)];
+        const result = recommend({ fields: [], allFields: fields });
+        expect(result.defaultItem!.chartType).toBe('poi_map');
+        for (const it of result.items.filter((x) => x.available && x.chartType !== 'poi_map')) {
+            expect(it.matchedFields!.filter((f) => f.geoRole)).toEqual([]);
+        }
+    });
+
+    test('quantitative dimensions without a geo role stay dimensions', () => {
+        const result = recommend({ fields: [dim('lat', 'quantitative'), dim('lon', 'quantitative')], allFields: ALL_FIELDS });
+        expect(result.defaultItem!.chartType).toBe('table');
+        expect(item(result, 'poi_map').reason).toBe('need_lon_lat');
+    });
+});
+
 describe('base chart inheritance', () => {
     const base: IChart = {
         visId: 'vis-1',

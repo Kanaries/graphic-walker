@@ -1,7 +1,6 @@
-import type { ISemanticType } from '../../interfaces';
-import { inferMeta, isDateTimeText, isNumericValue } from '../../lib/inferMeta';
-import { guardDataKeys } from '../../utils/dataPrep';
-import { chunkRowsFor, decodeColumn, encodeColumn, type IColumnChunk } from './column';
+import { fidOf, fieldOf, nameOf } from '../../dataSource/utils';
+import { ColumnReader, type IColumnOptions, type IColumnReading } from '../../lib/inferColumn';
+import { chunkRowsFor, decodeColumn, encodeColumn, IS_NULL, IS_UNDEFINED, type IColumnChunk, type INumberChunk } from './column';
 import type { IChunkSink, IIngestedTable } from './types';
 
 /** Characters of source text whose rows may be held before they are stored. */
@@ -207,7 +206,7 @@ const PLAIN_NUMBER = /^(?!-0$|-?0\.0{6})-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
 const PLAIN_NUMBER_LENGTH = 15;
 
 /** The numbers behind the texts, provided that `String` turns every number back into its text. */
-function encodeNumberTexts(values: any[]): IColumnChunk | null {
+function encodeNumberTexts(values: any[]): INumberChunk | null {
     const numbers = new Float64Array(values.length);
     for (let i = 0; i < values.length; i++) {
         const text = values[i];
@@ -226,76 +225,96 @@ function ownStrings(chunk: IColumnChunk): IColumnChunk {
     return chunk.kind === 'dict' ? { ...chunk, dict: structuredClone(chunk.dict) } : { ...chunk, values: structuredClone(chunk.values) };
 }
 
-const isNumbersOnly = (chunk: IColumnChunk) => chunk.kind === 'number' && !chunk.nulls;
+/** Whether every value is a number or null, as in a finished column of numbers. */
+function isFinished(chunk: IColumnChunk): boolean {
+    if (chunk.kind !== 'number') return false;
+    const { values, nulls } = chunk;
+    return values.every((value, i) => (nulls?.[i] ? nulls[i] === IS_NULL : Number.isFinite(value)));
+}
+
+function hasUndefined(chunk: IColumnChunk): boolean {
+    if (chunk.kind === 'number') return chunk.nulls !== undefined && chunk.nulls.includes(IS_UNDEFINED);
+    const values = chunk.kind === 'dict' ? chunk.dict : chunk.values;
+    return values.includes(undefined);
+}
 
 class InferredColumn {
     cells: any[] = [];
-    private isNumeric = true;
-    private isTemporal = true;
+    private readonly reader: ColumnReader;
+    private reading?: IColumnReading;
     /** Runs that are stored as numbers in place of their text. */
     private readonly numbersForText = new Set<IRun>();
-    /** Runs that hold anything but numbers. */
-    private readonly unconverted = new Set<IRun>();
+    /** Other runs that need no change if this turns out to be a column of numbers, or one of text. */
+    private readonly finishedNumbers = new Set<IRun>();
+    private readonly finishedText = new Set<IRun>();
 
     constructor(
         readonly fid: string,
         readonly path: string[],
-    ) {}
-
-    get semanticType(): ISemanticType {
-        return this.isNumeric ? 'quantitative' : this.isTemporal ? 'temporal' : 'nominal';
+        options: IColumnOptions,
+    ) {
+        this.reader = new ColumnReader(nameOf(path), options);
     }
 
     /** Takes the first cells out as a chunk. */
     take(run: IRun): IColumnChunk {
-        const { cells } = this;
+        const { cells, reader } = this;
         this.cells = cells.splice(run.rows);
-        const numbers = this.isNumeric ? encodeNumberTexts(cells) : null;
+        const numbers = reader.areNumbers ? encodeNumberTexts(cells) : null;
         if (numbers) {
-            // No date format looks like a plain number.
-            this.isTemporal = false;
+            reader.addPlainNumbers(numbers.values);
             this.numbersForText.add(run);
             return numbers;
         }
         const data = ownStrings(encodeColumn(cells));
-        this.infer(data.kind === 'dict' ? data.dict : cells);
-        if (!isNumbersOnly(data)) this.unconverted.add(run);
+        // The reader remembers some of the cells, so it must not get those that hold on to the text of the file.
+        reader.add(decodeColumn(data));
+        this.note(run, data);
         return data;
     }
 
-    private infer(values: any[]) {
-        this.isNumeric = this.isNumeric && values.every((value) => isNumericValue(value));
-        this.isTemporal = this.isTemporal && values.every((value) => isDateTimeText(`${value}`));
+    private note(run: IRun, data: IColumnChunk) {
+        if (isFinished(data)) this.finishedNumbers.add(run);
+        if (!hasUndefined(data)) this.finishedText.add(run);
     }
 
     /** Joins two stored chunks. Numbers in place of text can stay only if both parts have them. */
     join({ run, parts }: IJoin, chunks: IColumnChunk[]): IColumnChunk {
-        const { numbersForText, unconverted } = this;
+        const { numbersForText, finishedNumbers, finishedText } = this;
         const keepsNumbers = parts.every((part) => numbersForText.has(part));
         const values = parts.flatMap((part, i) => {
             const stored = decodeColumn(chunks[i]);
             return numbersForText.has(part) && !keepsNumbers ? stored.map(String) : stored;
         });
         const data = encodeColumn(values);
-        for (const part of parts) {
-            numbersForText.delete(part);
-            unconverted.delete(part);
-        }
+        for (const part of parts) [numbersForText, finishedNumbers, finishedText].forEach((runs) => runs.delete(part));
         if (keepsNumbers) numbersForText.add(run);
-        else if (!isNumbersOnly(data)) unconverted.add(run);
+        else this.note(run, data);
         return data;
     }
 
-    /** The type of a column is known only after its last row. This brings the runs stored before in line with it. */
+    /** What the column is. Call it after the last row. */
+    finish(): IColumnReading {
+        return (this.reading ??= this.reader.finish());
+    }
+
+    /** Only the whole column tells how its cells are to be read. This brings the runs stored before in line with it. */
     conversionOf(run: IRun): ((value: any) => any) | undefined {
-        if (this.isNumeric) return this.unconverted.has(run) ? Number : undefined;
-        return this.numbersForText.has(run) ? String : undefined;
+        const { kind, toValue } = this.finish();
+        const isNumbersForText = this.numbersForText.has(run);
+        if (kind === 'number') return isNumbersForText || this.finishedNumbers.has(run) ? undefined : toValue;
+        if (isNumbersForText) return (value) => toValue(String(value));
+        return kind === 'text' && this.finishedText.has(run) ? undefined : toValue;
     }
 }
+
+/** How columns are to be read whose type the user has chosen, by fid. */
+export type IColumnChoices = Record<string, Pick<IColumnOptions, 'semanticType' | 'dateOrder'>>;
 
 /** Builds a table from records of one shape: finds the type of every column and stores what `transData` would give, chunk by chunk. */
 export class InferredTable<T> extends TableBuilder<T> {
     private readonly columns: InferredColumn[];
+    private readonly offset = new Date().getTimezoneOffset();
 
     /** `paths` says where the value of each column is within a record, and `valueOf` reads it. */
     constructor(
@@ -303,9 +322,10 @@ export class InferredTable<T> extends TableBuilder<T> {
         private readonly valueOf: (record: T, column: number) => any,
         sink: IChunkSink,
         limits = chunkLimitsFor(paths.length),
+        choices: IColumnChoices = {},
     ) {
         super(limits, sink);
-        this.columns = paths.map((path, i) => new InferredColumn(`gwc_${i}`, path));
+        this.columns = paths.map((path, i) => new InferredColumn(fidOf(i), path, { ...choices[fidOf(i)], offset: this.offset }));
     }
 
     protected hold(records: T[], from: number, to: number) {
@@ -324,20 +344,15 @@ export class InferredTable<T> extends TableBuilder<T> {
     }
 
     async finish(): Promise<IIngestedTable> {
+        const { columns } = this;
         const size = await this.flushAll();
-        for (const column of this.columns) await this.settle(column.fid, (run) => column.conversionOf(run));
-        return { columns: this.columns.map((column) => column.fid), ...size, meta: this.meta() };
-    }
-
-    private meta() {
-        const metas = inferMeta({
-            dataSource: [],
-            fields: this.columns.map(({ path, semanticType }) => {
-                const key = path[path.length - 1];
-                return { fid: key, key, name: path.join('.'), basename: key, path, analyticType: '?', semanticType };
-            }),
-        });
-        return guardDataKeys([], metas).safeMetas;
+        for (const column of columns) await this.settle(column.fid, (run) => column.conversionOf(run));
+        return {
+            columns: columns.map(({ fid }) => fid),
+            ...size,
+            meta: columns.map((column) => fieldOf(column.path, column.fid, column.finish(), this.offset)),
+            notices: Object.fromEntries(columns.map((column) => [column.fid, column.finish().notices]).filter(([, notices]) => notices.length > 0)),
+        };
     }
 }
 
@@ -379,7 +394,7 @@ export class RowTable extends TableBuilder<any> {
         for (const key of this.columns.keys()) await this.join(key, joins);
     }
 
-    async finish(): Promise<Omit<IIngestedTable, 'meta'>> {
+    async finish(): Promise<Omit<IIngestedTable, 'meta' | 'notices'>> {
         const size = await this.flushAll();
         const columns = [...this.columns.keys()];
         for (const column of columns) await this.settle(column);

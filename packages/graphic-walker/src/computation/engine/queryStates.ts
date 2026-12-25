@@ -1,12 +1,13 @@
 import { isNotEmpty } from '../../utils';
-import { median } from '../../lib/op/stat';
-import { chunkLength, IS_NULL, valueAt } from './column';
+import { extendExtreme, extremeOf, median, newExtreme, toOperand, type IExtreme } from '../../lib/op/stat';
+import { valueAt } from './column';
 import { KeyIndex } from './queryGroup';
-import { grown, numbersOf, ownValues, type IVector } from './queryVector';
+import { grown, numbersOf, type IVector } from './queryVector';
 
 /**
  * Running state of an aggregate, one slot per group. Values must be fed in row order: every result is meant to be the very number,
- * down to the last bit, that the array functions in `lib/op/stat` compute from all values of a group.
+ * down to the last bit, that the array functions in `lib/op/stat` compute from all values of a group. Like these, all but `DistinctState`
+ * skip missing values. What a group without any value gives is up to the caller, who has `FilledState` to tell.
  */
 export interface IState {
     /** `groups` has the group of each row of `values`; all are below `groupCount`. */
@@ -14,7 +15,7 @@ export interface IState {
     get(group: number): any;
 }
 
-/** Text and other odd values are added with the plain operator, which may turn a sum into text. */
+/** Odd values are added with the plain operator, which may turn a sum into text. */
 export class SumState implements IState {
     private sums = new Float64Array(0);
     private boxed: any[] | null = null;
@@ -23,12 +24,18 @@ export class SumState implements IState {
         const numbers = this.boxed ? null : numbersOf(values);
         if (numbers) {
             const sums = (this.sums = grown(this.sums, groupCount));
-            for (let i = 0; i < groups.length; i++) sums[groups[i]] += numbers.values[i];
+            const { values: added, nulls } = numbers;
+            for (let i = 0; i < groups.length; i++) {
+                if (!nulls?.[i]) sums[groups[i]] += added[i];
+            }
             return;
         }
         const sums = (this.boxed ??= Array.from(this.sums));
         while (sums.length < groupCount) sums.push(0);
-        for (let i = 0; i < groups.length; i++) sums[groups[i]] += valueAt(values, i);
+        for (let i = 0; i < groups.length; i++) {
+            const value = valueAt(values, i);
+            if (isNotEmpty(value)) sums[groups[i]] += toOperand(value);
+        }
     }
 
     get(group: number): any {
@@ -36,12 +43,11 @@ export class SumState implements IState {
     }
 }
 
-/** Largest or smallest value. An extreme that is `null` counts as 0 in comparisons but stays `null` in the result. */
+/** Largest or smallest value, or null if there is none. */
 export class ExtremeState implements IState {
     private best = new Float64Array(0);
-    private isNull = new Uint8Array(0);
-    private size = 0;
-    private boxed: any[] | null = null;
+    private hasBest = new Uint8Array(0);
+    private boxed: IExtreme[] | null = null;
 
     constructor(private readonly isMax: boolean) {}
 
@@ -51,38 +57,32 @@ export class ExtremeState implements IState {
         else this.addAny(groups, values, groupCount);
     }
 
-    private get start() {
-        return this.isMax ? -Infinity : Infinity;
-    }
-
     private addNumbers(groups: Uint32Array, values: Float64Array, nulls: Uint8Array | undefined, groupCount: number) {
-        this.best = grown(this.best, groupCount);
-        this.isNull = grown(this.isNull, groupCount);
-        this.best.fill(this.start, this.size, groupCount);
-        this.size = groupCount;
-        const { best, isNull, isMax } = this;
+        const best = (this.best = grown(this.best, groupCount));
+        const hasBest = (this.hasBest = grown(this.hasBest, groupCount));
+        const { isMax } = this;
         for (let i = 0; i < groups.length; i++) {
             const group = groups[i];
             const value = values[i];
-            if (isMax ? value > best[group] : value < best[group]) {
+            if (nulls?.[i] || value !== value) continue;
+            if (!hasBest[group] || (isMax ? value > best[group] : value < best[group])) {
                 best[group] = value;
-                isNull[group] = nulls ? nulls[i] : 0;
+                hasBest[group] = 1;
             }
         }
     }
 
     private addAny(groups: Uint32Array, values: IVector, groupCount: number) {
-        const best = (this.boxed ??= Array.from({ length: this.size }, (_, group) => this.get(group)));
-        while (best.length < groupCount) best.push(this.start);
-        for (let i = 0; i < groups.length; i++) {
-            const value = valueAt(values, i);
-            if (this.isMax ? value > best[groups[i]] : value < best[groups[i]]) best[groups[i]] = value;
-        }
+        const boxed = (this.boxed ??= Array.from(this.best, (number, group) =>
+            this.hasBest[group] ? { number, cell: number, text: null } : newExtreme(),
+        ));
+        while (boxed.length < groupCount) boxed.push(newExtreme());
+        for (let i = 0; i < groups.length; i++) extendExtreme(boxed[groups[i]], valueAt(values, i), this.isMax);
     }
 
     get(group: number): any {
-        if (this.boxed) return this.boxed[group];
-        return this.isNull[group] ? null : this.best[group];
+        if (this.boxed) return extremeOf(this.boxed[group]);
+        return this.hasBest[group] ? this.best[group] : null;
     }
 }
 
@@ -209,9 +209,14 @@ export class SquaresState implements IState {
     add(groups: Uint32Array, values: IVector, groupCount: number) {
         this.sums = grown(this.sums, groupCount);
         this.means ??= Float64Array.from({ length: groupCount }, (_, group) => this.meanOf(group));
-        const numbers = numbersOf(values)?.values ?? Float64Array.from(ownValues(values), (value) => +value);
         const { sums, means } = this;
-        for (let i = 0; i < groups.length; i++) sums[groups[i]] += (numbers[i] - means[groups[i]]) ** 2;
+        const numbers = numbersOf(values);
+        for (let i = 0; i < groups.length; i++) {
+            const isMissing = numbers ? numbers.nulls?.[i] : !isNotEmpty(valueAt(values, i));
+            if (isMissing) continue;
+            const value = numbers ? numbers.values[i] : +valueAt(values, i);
+            sums[groups[i]] += (value - means[groups[i]]) ** 2;
+        }
     }
 
     get(group: number): number {
@@ -219,22 +224,21 @@ export class SquaresState implements IState {
     }
 }
 
-/** Lays the values out group by group. Needs the size of each group, so it takes a second pass. */
+/** Lays the values out group by group. Needs to know how many each group has, so it takes a second pass. */
 export class MedianState implements IState {
     private values: Float64Array | null = null;
-    private nulls: Uint8Array | null = null;
     private boxed: any[] | null = null;
-    /** Groups with a value for which sorting numbers and sorting any values may differ: NaN, `undefined`, -0. */
+    /** Groups with a value for which sorting numbers and sorting any values may differ: NaN, -0. */
     private odd = new Uint8Array(0);
     private starts = new Float64Array(0);
     private next = new Float64Array(0);
 
-    constructor(private readonly rowsOf: (group: number) => number) {}
+    constructor(private readonly filledOf: (group: number) => number) {}
 
     private layOut(groupCount: number): number {
         this.odd = new Uint8Array(groupCount);
         this.starts = new Float64Array(groupCount + 1);
-        for (let group = 0; group < groupCount; group++) this.starts[group + 1] = this.starts[group] + this.rowsOf(group);
+        for (let group = 0; group < groupCount; group++) this.starts[group + 1] = this.starts[group] + this.filledOf(group);
         this.next = this.starts.slice();
         return this.starts[groupCount];
     }
@@ -248,40 +252,31 @@ export class MedianState implements IState {
 
     private addNumbers(groups: Uint32Array, to: Float64Array, values: Float64Array, nulls?: Uint8Array) {
         const { next, odd } = this;
-        const marks = nulls && (this.nulls ??= new Uint8Array(to.length));
         for (let i = 0; i < groups.length; i++) {
+            if (nulls?.[i]) continue;
             const group = groups[i];
-            const at = next[group]++;
             const value = values[i];
-            to[at] = value;
+            to[next[group]++] = value;
             if (value !== value || (value === 0 && 1 / value < 0)) odd[group] = 1;
-            if (marks) marks[at] = nulls[i];
         }
     }
 
     private addAny(groups: Uint32Array, values: Float64Array, vector: IVector) {
-        this.boxed ??= Array.from(values, (value, i) => this.unmark(value, this.nulls?.[i]));
-        for (let i = 0; i < groups.length; i++) this.boxed[this.next[groups[i]]++] = valueAt(vector, i);
-    }
-
-    private unmark(value: number, mark?: number): number | null | undefined {
-        return !mark ? value : mark === IS_NULL ? null : undefined;
+        this.boxed ??= Array.from(values);
+        for (let i = 0; i < groups.length; i++) {
+            const value = valueAt(vector, i);
+            if (isNotEmpty(value)) this.boxed[this.next[groups[i]]++] = value;
+        }
     }
 
     get(group: number): any {
         const from = this.starts[group];
         const to = this.starts[group + 1];
         if (this.boxed) return median(this.boxed.slice(from, to));
-        const plain = this.odd[group] ? undefined : this.plainMedian(from, to);
-        if (plain !== undefined) return plain;
-        return median(Array.from(this.values!.subarray(from, to), (value, i) => this.unmark(value, this.nulls?.[from + i])) as number[]);
-    }
-
-    /** Undefined if the middle is a zero that may stand for `null`. */
-    private plainMedian(from: number, to: number): number | undefined {
-        const sorted = this.values!.slice(from, to).sort();
-        const middle = sorted.length >> 1;
-        if (sorted.length % 2 === 0) return (sorted[middle] + sorted[middle - 1]) / 2;
-        return this.nulls && sorted[middle] === 0 ? undefined : sorted[middle];
+        const values = this.values!.slice(from, to);
+        if (this.odd[group] || values.length === 0) return median(Array.from(values));
+        values.sort();
+        const middle = values.length >> 1;
+        return values.length % 2 === 0 ? (values[middle] + values[middle - 1]) / 2 : values[middle];
     }
 }

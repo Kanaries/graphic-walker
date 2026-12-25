@@ -1,6 +1,7 @@
 import { chunkLength, valueAt, type IColumnChunk } from '../src/computation/engine/column';
 import type { IChunkSink, IIngestedTable } from '../src/computation/engine/types';
-import type { IMutField, IRow } from '../src/interfaces';
+import type { IImportedDataset } from '../src/dataSource/utils';
+import type { IRow } from '../src/interfaces';
 
 export function createMemorySink() {
     const chunks = new Map<string, IColumnChunk>();
@@ -19,6 +20,7 @@ export function createMemorySink() {
         async get(column, chunk) {
             return chunks.get(`${chunk}:${column}`)!;
         },
+        clear: () => chunks.clear(),
         progress: (done) => progress.push(done),
         checkAborted: () => {},
     };
@@ -52,7 +54,8 @@ export function expectSameRows(actual: IRow[], expected: IRow[]) {
     if (at >= 0) expect({ at, row: actual[at] }).toStrictEqual({ at, row: expected[at] });
 }
 
-export function expectSameTable(table: IIngestedTable, chunks: Map<string, IColumnChunk>, expected: { dataSource: IRow[]; fields: IMutField[] }) {
+export function expectSameTable(table: IIngestedTable, chunks: Map<string, IColumnChunk>, expected: IImportedDataset) {
+    expect(table.notices).toEqual(expected.notices);
     expect(table.meta).toEqual(expected.fields);
     expect(table.columns).toEqual(expected.fields.map((field) => field.fid));
     expectSameRows(readTable(table, chunks), expected.dataSource);

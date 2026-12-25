@@ -6,7 +6,7 @@ import type { IChunkSink, IIngestedTable } from './types';
 export { ingestCsv } from './csv';
 export { ingestJson } from './json';
 
-type IStoredRows = Omit<IIngestedTable, 'meta'>;
+type IStoredRows = Omit<IIngestedTable, 'meta' | 'notices'>;
 
 async function readRows(json: JsonStream, createSink: () => IChunkSink): Promise<IStoredRows | null> {
     let sink: IChunkSink | undefined;

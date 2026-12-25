@@ -1,13 +1,28 @@
 import { makeAutoObservable, observable, runInAction, toJS } from 'mobx';
 import { IColumnarDataset, IDataSetInfo, IDataSourceProvider, IMutField, IRow } from '../interfaces';
-import { transData } from '../dataSource/utils';
+import { importColumn, transData } from '../dataSource/utils';
+import type { IColumnNotice, IColumnOptions } from '../lib/inferColumn';
+import type { IDateOrder } from '../lib/parseCell';
+
+type IColumnChoice = Pick<IColumnOptions, 'semanticType' | 'dateOrder'>;
 
 export class CommonStore {
     public tmpDSName: string = '';
     public tmpDSRawFields: IMutField[] = [];
     public tmpDataSource: IRow[] = [];
+    /** what the user should know about a field before importing, by fid */
+    public tmpDSNotices: Record<string, IColumnNotice[]> = {};
+    /** how often the values of a field were read again, by fid */
+    public tmpDSReads: Record<string, number> = {};
+    private tmpDateOrders: Record<string, IDateOrder | undefined> = {};
+    /** the rows as they came from the file, so that a field can be read again as another type */
+    private tmpRawRows: readonly IRow[] = [];
     /** Set instead of `tmpDataSource` when the file was too large to read into rows. Owned by this store until it is committed. */
     public tmpDataset: IColumnarDataset | null = null;
+    /** The large file is being read again because the user chose another type for a field. `done` is the share read so far, 0 to 1. */
+    public tmpRereading: { fid: string; done: number } | null = null;
+    /** Why the large file could not be read again. */
+    public tmpReadError: string | null = null;
     /** Why the last dataset could not be handed to the provider. */
     public commitError: string | null = null;
     public showDSPanel: boolean = false;
@@ -19,8 +34,9 @@ export class CommonStore {
         this.provider = provider;
         this.onCommitDS = onCommitDS;
         this.displayOffset = config.displayOffset;
-        makeAutoObservable<CommonStore, 'loading'>(this, {
+        makeAutoObservable<CommonStore, 'loading' | 'tmpRawRows'>(this, {
             tmpDataSource: observable.ref,
+            tmpRawRows: observable.ref,
             tmpDataset: observable.ref,
             // A copy made by mobx would no longer be the object the host passed in.
             provider: observable.ref,
@@ -44,6 +60,7 @@ export class CommonStore {
     public cancelLoading() {
         this.loading?.abort();
         this.loading = null;
+        this.tmpRereading = null;
     }
     /** Stops a file that is still being read and frees the dataset that was not committed. */
     public releaseTempDataset() {
@@ -52,12 +69,22 @@ export class CommonStore {
         this.tmpDataset.dispose();
         this.tmpDataset = null;
         this.tmpDSRawFields = [];
+        this.tmpDSNotices = {};
     }
     public initTempDS() {
         this.releaseTempDataset();
         this.tmpDSName = 'New Dataset';
         this.tmpDSRawFields = [];
-        this.tmpDataSource = [];
+        this.setTempRows([], {}, []);
+    }
+    /** Values, notices and raw rows go together. Nothing of the data before is left. */
+    private setTempRows(rows: IRow[], notices: Record<string, IColumnNotice[]>, rawRows: readonly IRow[]) {
+        this.tmpDataSource = rows;
+        this.tmpDSNotices = notices;
+        this.tmpRawRows = rawRows;
+        this.tmpDSReads = {};
+        this.tmpDateOrders = {};
+        this.tmpReadError = null;
     }
     public updateTempFields(fields: IMutField[]) {
         this.tmpDSRawFields = fields;
@@ -66,9 +93,78 @@ export class CommonStore {
     public updateTempDatasetMetas(fid: string, diffMeta: Partial<IMutField>) {
         const field = this.tmpDSRawFields.find((f) => f.fid === fid);
         if (field) {
-            for (let mk in diffMeta) {
-                field[mk] = diffMeta[mk];
+            const { semanticType, ...others } = diffMeta;
+            if (semanticType && semanticType !== field.semanticType) {
+                this.readTempField(fid, { semanticType });
             }
+            Object.assign(field, others);
+        }
+    }
+
+    /** Reads the cells of one field again from the file, for a type or an order of day and month that the user chose. */
+    public readTempField(fid: string, options: IColumnChoice) {
+        const field = this.tmpDSRawFields.find((f) => f.fid === fid);
+        if (!field) return;
+        const dateOrder = options.dateOrder ?? this.tmpDateOrders[fid];
+        if (this.tmpDataset) {
+            void this.readDatasetField(this.tmpDataset, field, { ...options, dateOrder });
+            return;
+        }
+        const offset = new Date().getTimezoneOffset();
+        const path = toJS(field.path) ?? [fid];
+        const { values, notices, ...role } = importColumn(this.tmpRawRows, path, { ...options, dateOrder, offset });
+        this.tmpDataSource = this.tmpDataSource.map((row, i) => ({ ...row, [fid]: values[i] }));
+        this.applyRead(field, { ...role, offset: role.semanticType === 'temporal' ? offset : undefined }, notices, dateOrder);
+    }
+
+    private applyRead(
+        field: IMutField,
+        { semanticType, analyticType, geoRole, offset }: Pick<IMutField, 'semanticType' | 'analyticType' | 'geoRole' | 'offset'>,
+        notices: IColumnNotice[],
+        dateOrder: IDateOrder | undefined
+    ) {
+        const { fid } = field;
+        Object.assign(field, { semanticType, analyticType, geoRole, offset });
+        this.tmpDateOrders[fid] = dateOrder;
+        this.tmpDSNotices = { ...this.tmpDSNotices, [fid]: notices };
+        this.tmpDSReads = { ...this.tmpDSReads, [fid]: (this.tmpDSReads[fid] ?? 0) + 1 };
+    }
+
+    /** The text of a large file is not kept, so its file is read again. The dataset at hand stays until the new one is there. */
+    private async readDatasetField(dataset: IColumnarDataset, field: IMutField, choice: IColumnChoice) {
+        const { fid } = field;
+        if (!dataset.readAs) {
+            if (choice.semanticType) field.semanticType = choice.semanticType;
+            return;
+        }
+        const signal = this.startLoading();
+        this.tmpRereading = { fid, done: 0 };
+        this.tmpReadError = null;
+        const onProgress = (done: number) =>
+            runInAction(() => {
+                if (!signal.aborted) this.tmpRereading = { fid, done };
+            });
+        try {
+            const next = await dataset.readAs({ [fid]: choice }, { signal, onProgress });
+            if (signal.aborted) {
+                next.dispose();
+                return;
+            }
+            runInAction(() => {
+                this.loading = null;
+                this.tmpRereading = null;
+                this.tmpDataset = next;
+                const read = next.meta.find((f) => f.fid === fid);
+                if (read) this.applyRead(field, read, next.notices?.[fid] ?? [], choice.dateOrder);
+            });
+            dataset.dispose();
+        } catch (error) {
+            if (signal.aborted) return;
+            runInAction(() => {
+                this.loading = null;
+                this.tmpRereading = null;
+                this.tmpReadError = error instanceof Error ? error.message : String(error);
+            });
         }
     }
 
@@ -82,7 +178,7 @@ export class CommonStore {
     public updateTempFieldSemanticType(fieldKey: string, semanticType: IMutField['semanticType']) {
         const field = this.tmpDSRawFields.find((f) => f.fid === fieldKey);
         if (field) {
-            field.semanticType = semanticType;
+            this.updateTempDatasetMetas(fieldKey, { semanticType });
         }
     }
 
@@ -93,7 +189,7 @@ export class CommonStore {
     public updateTempDS(rawData: IRow[]) {
         const result = transData(rawData);
         this.releaseTempDataset();
-        this.tmpDataSource = result.dataSource;
+        this.setTempRows(result.dataSource, result.notices, rawData);
         this.tmpDSRawFields = result.fields;
     }
 
@@ -102,9 +198,9 @@ export class CommonStore {
         // This file has been read to the end: its signal must not fire any more.
         this.loading = null;
         this.releaseTempDataset();
-        this.tmpDataSource = [];
+        this.setTempRows([], dataset.notices ?? {}, []);
         this.tmpDataset = dataset;
-        this.tmpDSRawFields = dataset.meta.slice();
+        this.tmpDSRawFields = dataset.meta.map((field) => ({ ...field }));
         this.tmpDSName = name;
     }
 
@@ -114,8 +210,18 @@ export class CommonStore {
      */
     public updateTempSTDDS(dataset: IDataSetInfo) {
         this.releaseTempDataset();
-        this.tmpDataSource = dataset.dataSource;
-        this.tmpDSRawFields = dataset.rawFields;
+        // The types are given, but the cells can still be text: "22" for an age, "" for a missing one.
+        const offset = new Date().getTimezoneOffset();
+        const rows: IRow[] = dataset.dataSource.map((row) => ({ ...row }));
+        const notices: Record<string, IColumnNotice[]> = {};
+        this.tmpDSRawFields = dataset.rawFields.map((field) => {
+            const { fid, semanticType } = field;
+            const { values, notices: fieldNotices } = importColumn(dataset.dataSource, [fid], { semanticType, offset });
+            values.forEach((value, i) => (rows[i][fid] = value));
+            notices[fid] = fieldNotices;
+            return semanticType === 'temporal' ? { ...field, offset: field.offset ?? offset } : field;
+        });
+        this.setTempRows(rows, notices, dataset.dataSource);
         this.tmpDSName = dataset.name;
     }
 

@@ -3,9 +3,9 @@ import { DATE_TIME_DRILL_LEVELS, DATE_TIME_FEATURE_LEVELS } from '../../constant
 import type { IExpParameter, IExpression, IFilterRule, IPaintMap, IPaintMapV2 } from '../../interfaces';
 import { execExpression } from '../../lib/execExp';
 import { toValuePredicate } from '../../lib/filter';
-import { extendBinRange, newBinRange, transformBinIndex, transformBinInterval, type IBinRange } from '../../lib/op/bin';
+import { binIndex, binInterval, extendBinRange, newBinRange, type IBinRange } from '../../lib/op/bin';
 import { parseSQLExpr } from '../../lib/sql';
-import { chunkLength, encodeColumn, valueAt } from './column';
+import { chunkLength, encodeColumn, IS_NULL, valueAt } from './column';
 import { contentOf, evaluateRows } from './queryExpr';
 import type { Frame, IRowStep } from './queryFrame';
 import { stableOrder } from './querySortKeys';
@@ -183,17 +183,17 @@ function binStep({ as, num = DEFAULT_BIN_COUNT }: IExpression, field: string): I
     };
 }
 
-/** Each bin gets one entry in the dictionary. */
+/** Each bin gets one entry in the dictionary, and so do missing values. */
 function binVector(vector: IVector, range: IBinRange, binSize: number): IVector {
     const length = chunkLength(vector);
     const codes = new Uint16Array(length);
-    const codeOf = new Map<number, number>();
-    const dict: [number, number][] = [];
+    const codeOf = new Map<number | null, number>();
+    const dict: ([number, number] | null)[] = [];
     for (let i = 0; i < length; i++) {
-        const index = transformBinIndex(valueAt(vector, i), range, binSize);
+        const index = binIndex(valueAt(vector, i), range, binSize);
         let code = codeOf.get(index);
         if (code === undefined) {
-            code = dict.push(transformBinInterval(index, range, binSize)) - 1;
+            code = dict.push(index === null ? null : binInterval(index, range, binSize)) - 1;
             codeOf.set(index, code);
         }
         codes[i] = code;
@@ -203,7 +203,7 @@ function binVector(vector: IVector, range: IBinRange, binSize: number): IVector 
 
 const MAX_BUCKETS = 65535;
 
-/** Buckets of equal row counts. The bucket of each row is worked out beforehand and stored by its place in the table. */
+/** Buckets of equal row counts. The bucket of each row is worked out beforehand and stored by its place in the table, with 0 for a missing value. */
 function binCountStep({ as, num = DEFAULT_BIN_COUNT }: IExpression, field: string): IRowStep | null {
     if (!Number.isInteger(num) || num < 1 || num > MAX_BUCKETS) return null;
     let buckets: Uint16Array;
@@ -223,13 +223,17 @@ function binCountStep({ as, num = DEFAULT_BIN_COUNT }: IExpression, field: strin
         },
         async run(frame) {
             const values = new Float64Array(frame.length);
-            for (let i = 0; i < values.length; i++) values[i] = buckets[frame.rowId(i)];
-            frame.set(as, { kind: 'number', values });
+            let nulls: Uint8Array | undefined;
+            for (let i = 0; i < values.length; i++) {
+                values[i] = buckets[frame.rowId(i)];
+                if (values[i] === 0) (nulls ??= new Uint8Array(values.length))[i] = IS_NULL;
+            }
+            frame.set(as, { kind: 'number', values, nulls });
         },
     };
 }
 
-/** All values of a column in row order, or null if some of them have no place among numbers. */
+/** All values of a column that are present, in row order, or null if some of them have no place among numbers. */
 async function collectNumbers(scan: Parameters<NonNullable<IRowStep['prepare']>>[0], field: string) {
     let values = new Float64Array(0);
     let ids = new Uint32Array(0);
@@ -237,13 +241,15 @@ async function collectNumbers(scan: Parameters<NonNullable<IRowStep['prepare']>>
     let sortable = true;
     await scan([field], async (frame: Frame) => {
         const numbers = numbersOf(await frame.column(field));
-        sortable = numbers !== null && !numbers.values.some(Number.isNaN);
-        if (!sortable) return false;
+        if (!numbers) return (sortable = false);
         values = grown(values, count + frame.length);
         ids = grown(ids, count + frame.length);
-        values.set(numbers!.values, count);
-        for (let i = 0; i < frame.length; i++) ids[count + i] = frame.rowId(i);
-        count += frame.length;
+        for (let i = 0; i < frame.length; i++) {
+            if (numbers.nulls?.[i]) continue;
+            if (Number.isNaN(numbers.values[i])) return (sortable = false);
+            values[count] = numbers.values[i];
+            ids[count++] = frame.rowId(i);
+        }
     });
     return sortable ? { values, ids, count } : null;
 }

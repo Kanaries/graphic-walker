@@ -84,15 +84,16 @@ test('count(*) is the number of rows, and any other use of the star is the first
     expect(expr('sum(*)', { v: [3, 6, 9], w: [1, 1, 1] })).toBe(18);
 });
 
-test('a constant column falls in the first bin of a transform and in no bin of a view', async () => {
-    const rows = [{ v: 2 }, { v: 2 }];
+test('a constant column falls in the first bin, and a missing value in none', async () => {
+    const rows = [{ v: 2 }, { v: null }, { v: 2 }];
+    const expected = [[2, 2], null, [2, 2]];
     const bin: IDataQueryWorkflowStep = {
         type: 'transform',
         transform: [{ key: 'b', expression: { op: 'bin', as: 'b', params: [{ type: 'field', value: 'v' }] } }],
     };
-    expect((await executeWorkflow(rows, { workflow: [bin] }))[0].b).toEqual([2, 2]);
+    expect((await executeWorkflow(rows, { workflow: [bin] })).map(({ b }) => b)).toEqual(expected);
     const viewBin: IDataQueryWorkflowStep = { type: 'view', query: [{ op: 'bin', binBy: 'v', newBinCol: 'b', binSize: 10 }] };
-    expect((await executeWorkflow(rows, { workflow: [viewBin] }))[0].b).toEqual([NaN, NaN]);
+    expect((await executeWorkflow(rows, { workflow: [viewBin] })).map(({ b }) => b)).toEqual(expected);
 });
 
 test('no rows pass through every step', async () => {

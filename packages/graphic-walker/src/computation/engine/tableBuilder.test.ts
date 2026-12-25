@@ -19,6 +19,12 @@ const pools = {
     'numbers in any form': ['1', '007', '1.50', '-0', '', ' 4 ', '0x10', '1e3', '.5'],
     'texts and numbers in any form': ['1', '2', '3', '007', '1.50', '-0', 'NaN', 'Infinity', 'x'],
     dates: ['2020-01-02', '1/2/2020', '2020-01-02T03:04:05'],
+    'days that fit one order or both': ['01/02/2020', '03/04/2020', '13/02/2020', '02/13/2020', ''],
+    'days as numbers': ['20200102', '20201231', '2020-01-02', ''],
+    'numbers that lose something as such': ['02139', '10001', '7', '12345678901234567890'],
+    'numbers with signs around them': ['$1,200', '$5', '15%', '(3)', '-4', '1,000'],
+    'numbers and few texts': ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'unknown'],
+    'flags and missing words': ['0', '1', 'NA', '-', ''],
     'dates and texts': ['2020-01-02', '2020-01-03', 'x', ''],
     'numbers and empty values': [1, 2.5, -0, NaN, Infinity, null],
     'numbers and missing values': [1, 2, undefined],
@@ -72,7 +78,7 @@ test('rows without columns are counted', async () => {
     const { sink, chunks } = createMemorySink();
     const table = new InferredTable([], () => undefined, sink, { ...NO_LIMITS, rows: 2 });
     await table.append([1, 2, 3], 0);
-    expect(await table.finish()).toEqual({ columns: [], rowCount: 3, chunkRows: 2, textLength: 0, meta: [] });
+    expect(await table.finish()).toEqual({ columns: [], rowCount: 3, chunkRows: 2, textLength: 0, meta: [], notices: {} });
     expect(chunks.size).toBe(0);
 });
 

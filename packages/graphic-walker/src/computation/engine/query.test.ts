@@ -94,7 +94,11 @@ const quote = (name: string) => `"${name}"`;
 
 function randomRowExpr(random: Random, columns: string[]): string {
     const ref = () => quote(random.pick(columns));
-    switch (random.int(8)) {
+    switch (random.int(10)) {
+        case 7:
+            return `coalesce(${ref()}, ${random.pick([ref(), '0', "'none'"])})`;
+        case 8:
+            return `${ref()} is ${random.pick(['null', 'not null'])}`;
         case 0:
             return `${ref()} + ${ref()} * 2`;
         case 1:
@@ -125,7 +129,7 @@ function randomAggregateExpr(random: Random, columns: string[]): string {
             `${quote(random.pick(columns))} * case when ${quote(random.pick(columns))} > 1 then 1 end`,
             '*',
         ])})`;
-    if (random.chance(0.85)) return random.pick([call(), `${call()} / ${call()}`, `-${call()} + 1`, `${call()} > ${call()} - 1`]);
+    if (random.chance(0.85)) return random.pick([call(), `${call()} / ${call()}`, `-${call()} + 1`, `${call()} > ${call()} - 1`, `coalesce(${call()}, 0) / 2`, `${call()} is null`]);
     return random.pick([
         quote(random.pick(columns)),
         `${quote(random.pick(columns))} + ${call()}`,

@@ -110,6 +110,36 @@ describe('golden: clean data produces zero explanations (noise control)', () => 
     });
 });
 
+describe('golden: missing values are not extreme values', () => {
+    const makeRows = (sales: (number | null)[]): IRow[] => sales.map((value) => ({ region: 'B', channel: 'online', noise_dim: 'n0', age: 30, sales: value }));
+    const normal = Array.from({ length: 89 }, (_, i) => 95 + (i % 15));
+
+    const explain = async (rows: IRow[]) => (await explainMarkAll(makeContext('B'), getComputation(rows), [extremeValueExplainer]))[0];
+
+    it('blank cells are not reported as outliers', async () => {
+        const result = await explain(makeRows([...normal, 180, ...new Array(15).fill(null)]));
+        expect(result.status).toBe('ok');
+        expect(result.explanations).toHaveLength(0);
+    });
+
+    it('blank cells do not hide a real outlier, and are not counted as records', async () => {
+        const values = [...normal.slice(0, 40), 1000];
+        const result = await explain(makeRows([...values, ...new Array(10).fill(null)]));
+        expect(result.explanations).toHaveLength(1);
+        const [ex] = result.explanations;
+        expect(ex.evidence.rows?.map((r) => r.sales)).toEqual([1000]);
+        expect(ex.descriptionParams.rowCount).toBe(values.length);
+        // the mean on the chart
+        expect(Number(ex.descriptionParams.before)).toBeCloseTo(values.reduce((a, b) => a + b, 0) / values.length, 0);
+    });
+
+    it('a mark without any value has nothing to explain', async () => {
+        const result = await explain(makeRows(new Array(30).fill(null)));
+        expect(result.status).toBe('ok');
+        expect(result.explanations).toHaveLength(0);
+    });
+});
+
 describe('golden: guardrails', () => {
     it('marks with too few rows produce no unique-mark explanations', async () => {
         // 10 rows per region: below MIN_MARK_ROWS

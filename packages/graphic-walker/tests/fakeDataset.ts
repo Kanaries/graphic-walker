@@ -11,6 +11,7 @@ export interface IFakeDataset extends IColumnarDataset {
     computation: jest.Mock;
     readRows: jest.Mock;
     dispose: jest.Mock;
+    readAs?: jest.Mock;
 }
 
 /** Behaves like a dataset of the engine, which refuses to work once it was disposed. */

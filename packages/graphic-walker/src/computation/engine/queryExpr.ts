@@ -98,7 +98,7 @@ export function splitAggregates(expr: Expr): { outer: Expr; calls: IAggregateCal
             case 'unary':
                 return { ...node, operand: split(node.operand) };
             case 'call':
-                return isAggregateCall(node) ? replaceCall(node) : node;
+                return isAggregateCall(node) ? replaceCall(node) : { ...node, args: node.args.map(split) };
             default:
                 return node;
         }
