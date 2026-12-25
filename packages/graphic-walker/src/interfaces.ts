@@ -56,6 +56,8 @@ export interface IMutField {
     analyticType: IAnalyticType;
     path?: string[];
     offset?: number;
+    /** marks a longitude or latitude column, so that charts can use it as a coordinate */
+    geoRole?: IGeoRole;
 }
 
 export interface IUncertainMutField {

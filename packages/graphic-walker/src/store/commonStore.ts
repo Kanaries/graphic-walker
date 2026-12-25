@@ -1,11 +1,16 @@
 import { makeAutoObservable, observable, toJS } from 'mobx';
 import { IDataSetInfo, IDataSourceProvider, IMutField, IRow } from '../interfaces';
-import { transData } from '../dataSource/utils';
+import { importColumn, transData } from '../dataSource/utils';
+import type { IColumnNotice, IColumnOptions } from '../lib/inferColumn';
 
 export class CommonStore {
     public tmpDSName: string = '';
     public tmpDSRawFields: IMutField[] = [];
     public tmpDataSource: IRow[] = [];
+    /** what the user should know about a field before importing, by fid */
+    public tmpDSNotices: Record<string, IColumnNotice> = {};
+    /** the rows as they came from the file, so that a field can be read again as another type */
+    private tmpRawRows: readonly IRow[] = [];
     public showDSPanel: boolean = false;
     public provider: IDataSourceProvider;
     private onCommitDS: (datasetId: string) => void;
@@ -14,8 +19,9 @@ export class CommonStore {
         this.provider = provider;
         this.onCommitDS = onCommitDS;
         this.displayOffset = config.displayOffset;
-        makeAutoObservable(this, {
+        makeAutoObservable<CommonStore, 'tmpRawRows'>(this, {
             tmpDataSource: observable.ref,
+            tmpRawRows: observable.ref,
         });
     }
     public setShowDSPanel(show: boolean) {
@@ -25,6 +31,8 @@ export class CommonStore {
         this.tmpDSName = 'New Dataset';
         this.tmpDSRawFields = [];
         this.tmpDataSource = [];
+        this.tmpDSNotices = {};
+        this.tmpRawRows = [];
     }
     public updateTempFields(fields: IMutField[]) {
         this.tmpDSRawFields = fields;
@@ -33,10 +41,29 @@ export class CommonStore {
     public updateTempDatasetMetas(fid: string, diffMeta: Partial<IMutField>) {
         const field = this.tmpDSRawFields.find((f) => f.fid === fid);
         if (field) {
+            if (diffMeta.semanticType) {
+                this.readTempField(fid, { semanticType: diffMeta.semanticType });
+            }
             for (let mk in diffMeta) {
                 field[mk] = diffMeta[mk];
             }
         }
+    }
+
+    /** Reads the cells of one field again from the file, for a type or an order of day and month that the user chose. */
+    public readTempField(fid: string, options: Pick<IColumnOptions, 'semanticType' | 'dateOrder'>) {
+        const field = this.tmpDSRawFields.find((f) => f.fid === fid);
+        if (!field) return;
+        const offset = new Date().getTimezoneOffset();
+        const { values, semanticType, analyticType, geoRole, notice } = importColumn(this.tmpRawRows, toJS(field.path) ?? [fid], { ...options, offset });
+        this.tmpDataSource = this.tmpDataSource.map((row, i) => ({ ...row, [fid]: values[i] }));
+        Object.assign(field, { semanticType, analyticType, geoRole, offset: semanticType === 'temporal' ? offset : undefined });
+        this.setTempNotice(fid, notice);
+    }
+
+    private setTempNotice(fid: string, notice: IColumnNotice | undefined) {
+        const { [fid]: _, ...others } = this.tmpDSNotices;
+        this.tmpDSNotices = notice ? { ...others, [fid]: notice } : others;
     }
 
     public updateTempFieldAnalyticType(fieldKey: string, analyticType: IMutField['analyticType']) {
@@ -49,7 +76,7 @@ export class CommonStore {
     public updateTempFieldSemanticType(fieldKey: string, semanticType: IMutField['semanticType']) {
         const field = this.tmpDSRawFields.find((f) => f.fid === fieldKey);
         if (field) {
-            field.semanticType = semanticType;
+            this.readTempField(fieldKey, { semanticType });
         }
     }
 
@@ -61,14 +88,28 @@ export class CommonStore {
         const result = transData(rawData);
         this.tmpDataSource = result.dataSource;
         this.tmpDSRawFields = result.fields;
+        this.tmpDSNotices = result.notices;
+        this.tmpRawRows = rawData;
     }
     /**
      * update temp dataset (standard) with dataset info
      * @param dataset
      */
     public updateTempSTDDS(dataset: IDataSetInfo) {
-        this.tmpDataSource = dataset.dataSource;
-        this.tmpDSRawFields = dataset.rawFields;
+        // The types are given, but the cells can still be text: "22" for an age, "" for a missing one.
+        const offset = new Date().getTimezoneOffset();
+        const rows: IRow[] = dataset.dataSource.map((row) => ({ ...row }));
+        const notices: Record<string, IColumnNotice> = {};
+        this.tmpDSRawFields = dataset.rawFields.map((field) => {
+            const { fid, semanticType } = field;
+            const { values, notice } = importColumn(dataset.dataSource, [fid], { semanticType, offset });
+            values.forEach((value, i) => (rows[i][fid] = value));
+            if (notice) notices[fid] = notice;
+            return semanticType === 'temporal' ? { ...field, offset: field.offset ?? offset } : field;
+        });
+        this.tmpDataSource = rows;
+        this.tmpDSNotices = notices;
+        this.tmpRawRows = dataset.dataSource;
         this.tmpDSName = dataset.name;
     }
 

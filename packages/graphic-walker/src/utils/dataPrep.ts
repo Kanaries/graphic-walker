@@ -1,5 +1,4 @@
 import { IMutField, IRow } from "../interfaces";
-import { isPlainObject } from "./is-plain-object";
 
 function updateRowKeys(data: IRow[], keyEncodeList: { from: string[]; to: string }[]): IRow[] {
     return data.map((row) => {
@@ -45,15 +44,12 @@ export function guardDataKeys(
         safeMetas,
     };
 }
-export function flatKeys(obj: Object, prefixKeys: string[] = []): string[][] {
-    return Object.keys(obj).flatMap((k) =>
-        isPlainObject(obj[k]) ? flatKeys(obj[k], prefixKeys.concat(k)) : [prefixKeys.concat(k)]
-    );
-}
 
 export function getValueByKeyPath(object: any, keyPath: string[]): any {
     let value = object;
     for (let key of keyPath) {
+        // a nested record can be missing in some rows
+        if (value === null || value === undefined) return undefined;
         value = value[key];
     }
     return value;

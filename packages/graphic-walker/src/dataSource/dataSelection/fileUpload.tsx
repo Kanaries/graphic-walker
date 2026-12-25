@@ -9,6 +9,7 @@ import Spinner from '../../components/spinner';
 import { classNames } from '../../utils';
 import { charsetOptions } from './config';
 import { jsonReader } from './utils';
+import { dropBlankTail } from '../utils';
 import { CommonStore } from '../../store/commonStore';
 
 interface IFileUploadProps {
@@ -44,13 +45,16 @@ const FileUpload: React.FC<IFileUploadProps> = ({ commonStore }) => {
                       config: { type: 'reservoirSampling', size: Infinity },
                       onLoading: () => {},
                       encoding,
-                  }) as Promise<unknown>);
+                  }).then((rows) => dropBlankTail(rows as IRow[])) as Promise<unknown>);
             parsed
                 .then((data) => {
                     if (!Array.isArray(data) || data.length === 0) {
                         throw new Error('empty data');
                     }
                     commonStore.updateTempDS(data as IRow[]);
+                    if (commonStore.tmpDSRawFields.length === 0) {
+                        throw new Error('no fields');
+                    }
                     commonStore.updateTempName(name.replace(/\.(csv|tsv|txt|json)$/i, ''));
                 })
                 .catch(() => {

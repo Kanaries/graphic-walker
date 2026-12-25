@@ -320,7 +320,19 @@
                 "dataset_name": "Dataset Name",
                 "meta": "{{rows}} rows · {{cols}} fields",
                 "use_data": "Use This Dataset",
-                "tip": "Tip: click a field's type icon in the table header to adjust it before importing."
+                "tip": "Tip: click a field's type icon in the table header to adjust it before importing.",
+                "notice": {
+                    "read_as_mdy": "Dates such as {{sample}} are read as month/day/year.",
+                    "read_as_dmy": "Dates such as {{sample}} are read as day/month/year.",
+                    "use_mdy": "Read as month/day/year",
+                    "use_dmy": "Read as day/month/year",
+                    "mostly_number": "Kept as text: {{invalid}} of {{total}} values are not numbers, such as \"{{sample}}\".",
+                    "mostly_date": "Kept as text: {{invalid}} of {{total}} values cannot be read as dates, such as \"{{sample}}\".",
+                    "unreadable": "{{invalid}} of {{total}} values could not be read and are empty now, such as \"{{sample}}\".",
+                    "use_quantitative": "Convert to numbers",
+                    "use_temporal": "Convert to dates",
+                    "use_nominal": "Keep as text"
+                }
             }
         }
     },
