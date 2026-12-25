@@ -45,6 +45,18 @@ describe('workflow computation conformance', () => {
         expect(sql).toContain(bounds[0] === null ? '"value" <= 3' : '"value" >= 2');
     });
 
+    test.each([{ bounds: [0, 4] as [number, number] }, { bounds: [null, 3] as [null, number] }, { bounds: [-5, null] as [number, null] }])(
+        'filter range rejects nulls when 0 is in the range: $bounds',
+        async ({ bounds }) => {
+            await expectConformance([{ value: 2 }, { value: null }, { value: 0 }, { value: 7 }], {
+                workflow: [
+                    { type: 'filter', filters: [{ fid: 'value', rule: { type: 'range', value: bounds } }] },
+                    { type: 'view', query: [{ op: 'raw', fields: ['value'] }] },
+                ],
+            });
+        },
+    );
+
     test('filter temporal range applies offset parsing', async () => {
         await expectConformance(baseRows, {
             workflow: [
@@ -65,6 +77,40 @@ describe('workflow computation conformance', () => {
                     ],
                 },
                 { type: 'view', query: [{ op: 'raw', fields: ['id', 'category', 'segment', 'value', 'value2', 'ts', 'nullable', 'field (quoted)', '中文'] }] },
+            ],
+        });
+    });
+
+    describe.each([
+        { format: 'date only', values: ['2024-01-02', null, '2024-03-05'] },
+        { format: 'date and time', values: ['2024-01-02 03:04:05', null, '2024-03-05 00:00:00'] },
+        { format: 'ISO', values: ['2024-01-02T03:04:05Z', null, '2024-03-05T00:00:00Z'] },
+    ])('date strings stay strings: $format', ({ values }) => {
+        const data = values.map((day) => ({ day }));
+
+        test.each([
+            { name: 'raw', filters: [], expected: values },
+            { name: 'one of', filters: [{ fid: 'day', rule: { type: 'one of' as const, value: [values[0]] } }], expected: [values[0]] },
+            { name: 'not in', filters: [{ fid: 'day', rule: { type: 'not in' as const, value: [values[0]] } }], expected: [null, values[2]] },
+        ])('$name', async ({ filters, expected }) => {
+            const payload: IDataQueryPayload = {
+                workflow: [
+                    { type: 'filter', filters },
+                    { type: 'view', query: [{ op: 'raw', fields: ['day'] }] },
+                ],
+            };
+
+            const { rows } = await executeDuckDB(data, payload);
+            expect(rows.map((row) => row.day)).toEqual(expected);
+            await expectConformance(data, payload);
+        });
+    });
+
+    test('a text column that starts with 2000 nulls can be queried', async () => {
+        await expectConformance([...Array.from({ length: 2000 }, (_, id) => ({ id, label: null })), { id: 2000, label: 'abc' }], {
+            workflow: [
+                { type: 'filter', filters: [{ fid: 'label', rule: { type: 'one of', value: ['abc'] } }] },
+                { type: 'view', query: [{ op: 'raw', fields: ['id', 'label'] }] },
             ],
         });
     });
@@ -102,6 +148,30 @@ describe('workflow computation conformance', () => {
         });
     });
 
+    test.failing('DVG-013: transform bin gives null rows a null bin', async () => {
+        await expectConformance([{ value: 5 }, { value: null }, { value: 15 }], {
+            workflow: [
+                {
+                    type: 'transform',
+                    transform: [{ key: 'value_bin', expression: { op: 'bin', as: 'value_bin', num: 2, params: [{ type: 'field', value: 'value' }] } }],
+                },
+                { type: 'view', query: [{ op: 'raw', fields: ['value', 'value_bin'] }] },
+            ],
+        });
+    });
+
+    test.failing('DVG-013: transform binCount gives null rows a null bucket', async () => {
+        await expectConformance([{ value: 5 }, { value: null }, { value: 15 }], {
+            workflow: [
+                {
+                    type: 'transform',
+                    transform: [{ key: 'bucket', expression: { op: 'binCount', as: 'bucket', num: 2, params: [{ type: 'field', value: 'value' }] } }],
+                },
+                { type: 'view', query: [{ op: 'raw', fields: ['value', 'bucket'] }] },
+            ],
+        });
+    });
+
     test.failing('DVG-002: transform binCount is quantile/rank bucketing', async () => {
         await expectConformance([{ value: 1 }, { value: 2 }, { value: 3 }, { value: 100 }, { value: 101 }, { value: 102 }], {
             workflow: [
@@ -114,8 +184,8 @@ describe('workflow computation conformance', () => {
         });
     });
 
-    test('transform log family works for positive values', async () => {
-        await expectConformance([{ value: 1 }, { value: 10 }, { value: 100 }], {
+    test('transform log family works for positive values and nulls', async () => {
+        await expectConformance([{ value: 1 }, { value: 10 }, { value: null }, { value: 100 }], {
             workflow: [
                 {
                     type: 'transform',
@@ -154,11 +224,87 @@ describe('workflow computation conformance', () => {
         });
     });
 
+    test.each([
+        'value + 1',
+        'value - 1',
+        'value * 2',
+        'value / 2',
+        'value % 2',
+        '-value',
+        'value > 3',
+        'value <= 3',
+        'value = 5',
+        'value != 5',
+        'NOT (value > 3)',
+        'value IS NULL',
+        'value IS NOT NULL',
+        'coalesce(value, 0)',
+        'CASE WHEN value > 3 THEN 1 ELSE 0 END',
+    ])('transform expr handles null operands: %s', async (sql) => {
+        await expectConformance([{ value: 5 }, { value: null }, { value: 0 }], {
+            workflow: [
+                { type: 'transform', transform: [{ key: 'result', expression: { op: 'expr', as: 'result', params: [{ type: 'sql', value: sql }] } }] },
+                { type: 'view', query: [{ op: 'raw', fields: ['value', 'result'] }] },
+            ],
+        });
+    });
+
     test.failing('DVG-005: transform one aliases its output field', async () => {
         await expectConformance([{ value: 1 }, { value: 2 }], {
             workflow: [
                 { type: 'transform', transform: [{ key: 'one', expression: { op: 'one', as: 'one', params: [] } }] },
                 { type: 'view', query: [{ op: 'raw', fields: ['value', 'one'] }] },
+            ],
+        });
+    });
+
+    const monthOf = (op: 'dateTimeDrill' | 'dateTimeFeature'): IDataQueryPayload => ({
+        workflow: [
+            {
+                type: 'transform',
+                transform: [
+                    {
+                        key: 'month',
+                        expression: {
+                            op,
+                            as: 'month',
+                            params: [
+                                { type: 'field', value: 'ts' },
+                                { type: 'value', value: 'month' },
+                                { type: 'offset', value: 0 },
+                                { type: 'displayOffset', value: 0 },
+                            ],
+                        },
+                    },
+                ],
+            },
+            { type: 'view', query: [{ op: 'raw', fields: ['ts', 'month'] }] },
+        ],
+    });
+
+    test.each(['dateTimeDrill', 'dateTimeFeature'] as const)('%s returns null for null timestamps', async (op) => {
+        await expectConformance([{ ts: Date.UTC(2024, 0, 2, 3) }, { ts: null }], monthOf(op));
+        await expectConformance([{ ts: null }, { ts: null }], monthOf(op));
+    });
+
+    test.failing.each(['dateTimeDrill', 'dateTimeFeature'] as const)('DVG-014: %s reads date strings', async (op) => {
+        await expectConformance([{ ts: '2024-01-02' }, { ts: null }], monthOf(op));
+    });
+
+    test.failing('DVG-014: temporal range reads date strings', async () => {
+        await expectConformance([{ ts: '2024-01-02' }, { ts: '2024-03-05' }], {
+            workflow: [
+                { type: 'filter', filters: [{ fid: 'ts', rule: { type: 'temporal range', value: [Date.UTC(2024, 0, 1), Date.UTC(2024, 1, 1)], offset: 0 } }] },
+                { type: 'view', query: [{ op: 'raw', fields: ['ts'] }] },
+            ],
+        });
+    });
+
+    test.failing('DVG-015: temporal range is open on the side of a null bound', async () => {
+        await expectConformance([{ ts: Date.UTC(2024, 0, 2) }, { ts: Date.UTC(2024, 2, 5) }, { ts: null }], {
+            workflow: [
+                { type: 'filter', filters: [{ fid: 'ts', rule: { type: 'temporal range', value: [null, Date.UTC(2024, 1, 1)], offset: 0 } }] },
+                { type: 'view', query: [{ op: 'raw', fields: ['ts'] }] },
             ],
         });
     });
@@ -456,31 +602,77 @@ describe('workflow computation conformance', () => {
         );
     });
 
-    test.failing('DVG-012: mean/count/median retain null rows under client semantics', async () => {
-        await expectConformance(
-            [
-                { segment: 'A', value: 1 },
-                { segment: 'A', value: null },
-                { segment: 'A', value: 3 },
+    test.failing('DVG-009: variance and stdev of a single value are 0', async () => {
+        await expectConformance([{ value: 1 }, { value: null }], {
+            workflow: [
+                {
+                    type: 'view',
+                    query: [
+                        {
+                            op: 'aggregate',
+                            groupBy: [],
+                            measures: [
+                                { field: 'value', agg: 'variance', asFieldKey: 'variance_value' },
+                                { field: 'value', agg: 'stdev', asFieldKey: 'stdev_value' },
+                            ],
+                        },
+                    ],
+                },
             ],
+        });
+    });
+
+    const rowsWithNulls: IRow[] = [
+        { segment: 'A', value: 1 },
+        { segment: 'A', value: null },
+        { segment: 'A', value: 3 },
+        { segment: 'B', value: null },
+        { segment: null, value: 4 },
+    ];
+
+    test('aggregates skip nulls, and a group without any value has no result', async () => {
+        const payload: IDataQueryPayload = {
+            workflow: [
+                {
+                    type: 'view',
+                    query: [
+                        {
+                            op: 'aggregate',
+                            groupBy: ['segment'],
+                            measures: [
+                                ...(['sum', 'mean', 'median', 'min', 'max', 'distinctCount'] as const).map((agg) => ({ field: 'value', agg, asFieldKey: agg })),
+                                { field: 'mean(value)', agg: 'expr' as const, asFieldKey: 'expr_mean' },
+                                { field: 'sum(value) + 1', agg: 'expr' as const, asFieldKey: 'expr_sum' },
+                                { field: 'count(value)', agg: 'expr' as const, asFieldKey: 'expr_count' },
+                                { field: 'count(*)', agg: 'expr' as const, asFieldKey: 'expr_rows' },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const noValue = { sum: null, mean: null, median: null, min: null, max: null, expr_mean: null, expr_sum: null };
+        expect(await executeClient(rowsWithNulls, payload)).toEqual([
+            { segment: 'A', sum: 4, mean: 2, median: 2, min: 1, max: 3, distinctCount: 3, expr_mean: 2, expr_sum: 5, expr_count: 2, expr_rows: 3 },
+            { segment: 'B', ...noValue, distinctCount: 1, expr_count: 0, expr_rows: 1 },
+            { segment: null, sum: 4, mean: 4, median: 4, min: 4, max: 4, distinctCount: 1, expr_mean: 4, expr_sum: 5, expr_count: 1, expr_rows: 1 },
+        ]);
+        await expectConformance(rowsWithNulls, payload, { ordered: false });
+    });
+
+    test.failing('DVG-012: count counts rows, including those without a value', async () => {
+        await expectConformance(
+            rowsWithNulls,
             {
                 workflow: [
                     {
                         type: 'view',
-                        query: [
-                            {
-                                op: 'aggregate',
-                                groupBy: ['segment'],
-                                measures: [
-                                    { field: 'value', agg: 'mean', asFieldKey: 'mean_value' },
-                                    { field: 'value', agg: 'count', asFieldKey: 'count_value' },
-                                    { field: 'value', agg: 'median', asFieldKey: 'median_value' },
-                                ],
-                            },
-                        ],
+                        query: [{ op: 'aggregate', groupBy: ['segment'], measures: [{ field: 'value', agg: 'count', asFieldKey: 'count_value' }] }],
                     },
                 ],
             },
+            { ordered: false },
         );
     });
 
@@ -503,11 +695,20 @@ describe('workflow computation conformance', () => {
         );
     });
 
-    test.failing('DVG-010: sort uses explicit client null ordering', async () => {
+    test('sort by several keys puts nulls last', async () => {
         await expectConformance(baseRows, {
             workflow: [
                 { type: 'view', query: [{ op: 'raw', fields: ['id', 'category', 'segment', 'value', 'value2', 'ts', 'nullable', 'field (quoted)', '中文'] }] },
                 { type: 'sort', by: ['segment', 'value'], sort: 'ascending' },
+            ],
+        });
+    });
+
+    test.each(['ascending', 'descending'] as const)('sort puts nulls last, after 0 and negative numbers: %s', async (sort) => {
+        await expectConformance([{ value: 3 }, { value: null }, { value: 0 }, { value: -1 }, { value: 1 }], {
+            workflow: [
+                { type: 'view', query: [{ op: 'raw', fields: ['value'] }] },
+                { type: 'sort', by: ['value'], sort },
             ],
         });
     });

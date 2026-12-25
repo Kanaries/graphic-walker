@@ -1,9 +1,35 @@
 import path from 'node:path';
 import { arrowToJSON } from '../../duckdb-wasm-computation/src/result';
 import { transformData } from '../../duckdb-wasm-computation/src/result';
-import { cleanupComputation, createInitializer, createListenerRegistry, loadJSONTable } from '../../duckdb-wasm-computation/src/runtime';
+import { cleanupComputation, createInitializer, createListenerRegistry, getJSONColumns, loadJSONTable } from '../../duckdb-wasm-computation/src/runtime';
 import { correctOpenRangeSQL } from '../../duckdb-wasm-computation/src/compile.cjs';
 import { createDuckDBMemoryProvider } from '../../duckdb-wasm-computation/src/provider';
+
+async function openDatabase() {
+    const duckdb = require('@duckdb/duckdb-wasm/blocking');
+    const dist = path.dirname(require.resolve('@duckdb/duckdb-wasm'));
+    const database = await duckdb.createDuckDB(
+        {
+            mvp: { mainModule: path.resolve(dist, 'duckdb-mvp.wasm') },
+            eh: { mainModule: path.resolve(dist, 'duckdb-eh.wasm') },
+        },
+        new duckdb.VoidLogger(),
+        duckdb.NODE_RUNTIME,
+    );
+    await database.instantiate(() => {});
+    return database;
+}
+
+async function loadAndRead(data: unknown[], sql = 'SELECT * FROM "data"') {
+    const database = await openDatabase();
+    const connection = database.connect();
+    try {
+        await loadJSONTable(connection, database, 'data.json', 'data', data, false);
+        return transformData(connection.query(sql));
+    } finally {
+        connection.close();
+    }
+}
 
 describe('DuckDB browser adapter regressions', () => {
     test('result conversion preserves null, dates, arrays, and plain objects', () => {
@@ -147,17 +173,7 @@ describe('DuckDB browser adapter regressions', () => {
     });
 
     test('result conversion handles a real DuckDB Arrow table', async () => {
-        const duckdb = require('@duckdb/duckdb-wasm/blocking');
-        const dist = path.dirname(require.resolve('@duckdb/duckdb-wasm'));
-        const database = await duckdb.createDuckDB(
-            {
-                mvp: { mainModule: path.resolve(dist, 'duckdb-mvp.wasm') },
-                eh: { mainModule: path.resolve(dist, 'duckdb-eh.wasm') },
-            },
-            new duckdb.VoidLogger(),
-            duckdb.NODE_RUNTIME,
-        );
-        await database.instantiate(() => {});
+        const database = await openDatabase();
         const connection = database.connect();
         try {
             const table = connection.query(
@@ -175,6 +191,69 @@ describe('DuckDB browser adapter regressions', () => {
         } finally {
             connection.close();
         }
+    });
+
+    test('column types come from every row', () => {
+        const nullable = true;
+        expect(
+            getJSONColumns([
+                { int: 1, float: 1, big: 2 ** 60, flag: null, text: null, mixed: 1, at: new Date(0), empty: null },
+                { int: null, float: 1.5, big: 1, flag: true, text: '2024-01-02', mixed: 'x', at: null, empty: undefined, late: NaN },
+            ]),
+        ).toEqual([
+            { name: 'int', sqlType: 'int64', nullable },
+            { name: 'float', sqlType: 'double', nullable },
+            { name: 'big', sqlType: 'double', nullable },
+            { name: 'flag', sqlType: 'bool', nullable },
+            { name: 'text', sqlType: 'utf8', nullable },
+            { name: 'mixed', sqlType: 'utf8', nullable },
+            { name: 'at', sqlType: 'utf8', nullable },
+            { name: 'empty', sqlType: 'int64', nullable },
+            { name: 'late', sqlType: 'int64', nullable },
+        ]);
+    });
+
+    test('types are left to detection when a schema cannot describe the rows', async () => {
+        expect(getJSONColumns([])).toBeUndefined();
+        expect(getJSONColumns([{}])).toBeUndefined();
+        expect(getJSONColumns([['a', 1]])).toBeUndefined();
+        expect(getJSONColumns([{ '': 1, value: 2 }])).toBeUndefined();
+
+        await expect(loadAndRead([{ '': 1, value: 2 }], 'SELECT "value" FROM "data"')).resolves.toEqual([{ value: 2 }]);
+    });
+
+    test.each(['abc', '007', '2024-01-02', '2024-01-02T03:04:05.678Z'])('a text column that starts with 2000 nulls loads: %s', async (text) => {
+        const data = [...Array.from({ length: 2000 }, () => ({ text: null as string | null })), { text }];
+
+        await expect(loadAndRead(data, 'SELECT "text" FROM "data" WHERE "text" IS NOT NULL')).resolves.toEqual([{ text }]);
+    });
+
+    test('numbers and booleans keep their values', async () => {
+        const data = [
+            { int: 2 ** 53 - 1, big: 2 ** 60, huge: 1e300, small: 1, flag: true },
+            { int: -5, big: 3, huge: null, small: 0.1, flag: false },
+            { int: null, big: 1e20, huge: 2, small: -1e-7, flag: null },
+        ];
+
+        await expect(loadAndRead(data)).resolves.toEqual(data);
+        await expect(loadAndRead(data, 'SELECT "int" / 2 AS half, "int" || \'\' AS label FROM "data" WHERE "int" = -5')).resolves.toEqual([
+            { half: -2.5, label: '-5' },
+        ]);
+    });
+
+    test('dates, lists, objects, mixed values and absent keys load', async () => {
+        const at = new Date('2024-01-02T03:04:05.678Z');
+        const data = [
+            { at, list: ['x', 'y'], numbers: [1, 2.5], object: { b: 1 }, mixed: 'x' },
+            { list: [], object: { c: { d: ['2024-01-02'] } }, mixed: 1, late: 'text' },
+            { at: null, numbers: null, mixed: { b: true } },
+        ];
+
+        await expect(loadAndRead(data)).resolves.toEqual([
+            { at: at.toISOString(), list: ['x', 'y'], numbers: [1, 2.5], object: { b: 1, c: null }, mixed: 'x', late: null },
+            { at: null, list: [], numbers: null, object: { b: null, c: { d: ['2024-01-02'] } }, mixed: '1', late: 'text' },
+            { at: null, list: null, numbers: null, object: null, mixed: '{"b":true}', late: null },
+        ]);
     });
 
     test('open-range correction only changes generated WHERE predicates', () => {
