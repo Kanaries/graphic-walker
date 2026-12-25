@@ -18,7 +18,8 @@ async function upload(page: Page, name = 'sales.csv', text = CSV): Promise<Locat
     return dialog;
 }
 
-const column = (dialog: Locator, index: number) => dialog.locator(`tbody tr td:nth-child(${index + 1})`);
+// The first cell of a row is its number.
+const column = (dialog: Locator, index: number) => dialog.locator(`tbody tr td:nth-child(${index + 2})`);
 const typeOf = (dialog: Locator, index: number) => dialog.getByTestId('data-table-semantic-type').nth(index);
 
 test('a file is read without inventing or losing values', async ({ page }) => {
@@ -29,7 +30,7 @@ test('a file is read without inventing or losing values', async ({ page }) => {
     await expect(column(dialog, 3).nth(0)).toHaveText('null');
     await expect(column(dialog, 3).nth(1)).toHaveText('2024-01-05 10:30:00');
 
-    const types = ['Nominal', 'Quantitative', 'Temporal', 'Temporal', 'Ordinal', 'Nominal', 'Nominal'];
+    const types = ['nominal', 'quantitative', 'temporal', 'temporal', 'ordinal', 'nominal', 'nominal'];
     for (const [i, type] of types.entries()) await expect(typeOf(dialog, i)).toHaveAttribute('title', type);
 });
 
@@ -43,7 +44,7 @@ test('the preview asks about unclear columns and reads them the other way', asyn
 
     await notices.filter({ hasText: 'score' }).getByRole('button', { name: 'Convert to numbers' }).click();
     await expect(column(dialog, 5)).toHaveText(['1', '2', '3', '4', 'null']);
-    await expect(typeOf(dialog, 5)).toHaveAttribute('title', 'Quantitative');
+    await expect(typeOf(dialog, 5)).toHaveAttribute('title', 'quantitative');
 
     await notices.filter({ hasText: 'score' }).getByRole('button', { name: 'Keep as text' }).click();
     await expect(column(dialog, 5)).toHaveText(['1', '2', '3', '4', 'oops']);
@@ -52,10 +53,10 @@ test('the preview asks about unclear columns and reads them the other way', asyn
 test('a type picked in the table header converts the values, and back', async ({ page }) => {
     const dialog = await upload(page);
     await typeOf(dialog, 0).click();
-    await page.getByRole('menuitemradio', { name: 'Quantitative' }).or(page.getByRole('menuitem', { name: 'Quantitative' })).click();
+    await page.getByRole('menuitemradio', { name: 'quantitative' }).or(page.getByRole('menuitem', { name: 'quantitative' })).click();
     await expect(column(dialog, 0).first()).toHaveText('2139');
     await typeOf(dialog, 0).click();
-    await page.getByRole('menuitemradio', { name: 'Nominal' }).or(page.getByRole('menuitem', { name: 'Nominal' })).click();
+    await page.getByRole('menuitemradio', { name: 'nominal' }).or(page.getByRole('menuitem', { name: 'nominal' })).click();
     await expect(column(dialog, 0).first()).toHaveText('02139');
 });
 
