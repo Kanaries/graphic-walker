@@ -1,4 +1,5 @@
 import type { IMutField } from '../../interfaces';
+import type { IColumnNotice } from '../../lib/inferColumn';
 import type { IColumnChunk } from './column';
 
 /** A table as the executor sees it: columns cut into runs of `chunkRows` rows (the last run may be shorter). */
@@ -22,6 +23,8 @@ export interface IChunkSink {
     /** Settles once the storage can take more, so awaiting it is what keeps ingest within the memory budget. Overwrites. */
     put(column: string, chunk: number, data: IColumnChunk): Promise<void>;
     get(column: string, chunk: number): Promise<IColumnChunk>;
+    /** Forgets everything stored so far. */
+    clear(): void;
     /** Share of the input read so far, 0 to 1. */
     progress(done: number): void;
     /** Throws when the caller no longer wants the table. Call it once per chunk. */
@@ -35,4 +38,6 @@ export interface IIngestedTable {
     /** Characters of source text that the rows were read from, give or take a few. */
     textLength: number;
     meta: IMutField[];
+    /** What the user should know about a column, by fid. Only tables whose types were inferred have them. */
+    notices?: Record<string, IColumnNotice[]>;
 }

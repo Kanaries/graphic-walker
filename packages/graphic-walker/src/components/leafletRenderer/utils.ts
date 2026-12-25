@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef } from "react";
-import { timeFormat as tFormat } from "d3-time-format";
+import { timeFormat as tFormat, utcFormat } from "d3-time-format";
 import { format } from "d3-format";
 import type { Config as VlConfig } from 'vega-lite';
 import type { ISemanticType, VegaGlobalConfig } from "../../interfaces";
 import { useMap } from "react-leaflet";
 import type { LatLngBounds } from '../../lib/geo/geometry';
+import { unexceptedUTCParsedPattern } from '../../lib/op/offset';
 
 const defaultFormatter = (value: unknown): string => `${value}`;
 
@@ -12,6 +13,7 @@ export const useDisplayValueFormatter = (semanticType: ISemanticType, vegaConfig
     const { timeFormat = "%b %d, %Y", numberFormat } = vegaConfig as Partial<VlConfig>;
     const timeFormatter = useMemo<(value: unknown) => string>(() => {
         const tf = tFormat(timeFormat);
+        const utcTf = utcFormat(timeFormat);
         return (value: unknown) => {
             if (typeof value !== 'number' && typeof value !== 'string') {
                 return '';
@@ -20,7 +22,9 @@ export const useDisplayValueFormatter = (semanticType: ISemanticType, vegaConfig
             if (isNaN(date.getTime())) {
                 return 'Invalid Date';
             }
-            return tf(date);
+            // a string without a clock time is parsed as midnight UTC, which is the day before in the west
+            const isDateOnly = typeof value === 'string' && unexceptedUTCParsedPattern.some((pattern) => pattern.test(value));
+            return isDateOnly ? utcTf(date) : tf(date);
         };
     }, [timeFormat]);
     const numberFormatter = useMemo<(value: unknown) => string>(() => {

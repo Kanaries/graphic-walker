@@ -327,7 +327,19 @@
                 "dataset_name": "数据集名称",
                 "meta": "{{rows}} 行 · {{cols}} 个字段",
                 "use_data": "使用此数据集",
-                "tip": "提示：导入前可点击表头中的字段类型图标进行调整。"
+                "tip": "提示：导入前可点击表头中的字段类型图标进行调整。",
+                "notice": {
+                    "read_as_mdy": "{{sample}} 这类日期目前按“月/日/年”读取。",
+                    "read_as_dmy": "{{sample}} 这类日期目前按“日/月/年”读取。",
+                    "use_mdy": "按月/日/年读取",
+                    "use_dmy": "按日/月/年读取",
+                    "mostly_number": "已保留为文本：{{total}} 个值中有 {{invalid}} 个不是数值，例如“{{sample}}”。",
+                    "mostly_date": "已保留为文本：{{total}} 个值中有 {{invalid}} 个无法识别为日期，例如“{{sample}}”。",
+                    "unreadable": "{{total}} 个值中有 {{invalid}} 个无法读取，已变为空值，例如“{{sample}}”。",
+                    "use_quantitative": "转换为数值",
+                    "use_temporal": "转换为日期",
+                    "use_nominal": "保留为文本"
+                }
             }
         }
     },

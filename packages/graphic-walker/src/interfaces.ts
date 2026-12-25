@@ -8,6 +8,8 @@ import { GWGlobalConfig } from './vis/theme';
 import { VizSpecStore } from './store/visualSpecStore';
 import { CommonStore } from './store/commonStore';
 import type { XOR } from 'ts-xor';
+import type { IColumnNotice } from './lib/inferColumn';
+import type { IDateOrder } from './lib/parseCell';
 
 export type DeepReadonly<T extends Record<keyof any, any>> = {
     readonly [K in keyof T]: T[K] extends Record<keyof any, any> ? DeepReadonly<T[K]> : T[K];
@@ -56,6 +58,8 @@ export interface IMutField {
     analyticType: IAnalyticType;
     path?: string[];
     offset?: number;
+    /** marks a longitude or latitude column, so that charts can use it as a coordinate */
+    geoRole?: IGeoRole;
 }
 
 export interface IUncertainMutField {
@@ -1130,6 +1134,16 @@ export interface IColumnarDataset {
     readonly computation: IComputationFunction;
     /** Reads a run of rows, for hosts that store or send the data themselves. */
     readRows(offset: number, limit: number): Promise<IRow[]>;
+    /** What the user should know about a column before using the data, by fid. */
+    readonly notices?: Record<string, IColumnNotice[]>;
+    /**
+     * Reads the file again, with the types that the user has chosen for some columns, by fid. Gives another dataset and leaves this one as it is.
+     * Missing where the values were not read from text.
+     */
+    readAs?(
+        choices: Record<string, { semanticType?: ISemanticType; dateOrder?: IDateOrder }>,
+        options?: { onProgress?: (done: number) => void; signal?: AbortSignal },
+    ): Promise<IColumnarDataset>;
     /** Frees the data. Safe to call twice; queries fail afterwards. */
     dispose(): void;
 }

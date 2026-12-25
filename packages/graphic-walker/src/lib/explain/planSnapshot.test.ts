@@ -1,5 +1,5 @@
 import type { IViewField } from '../../interfaces';
-import { contributingDimExplainer, defaultExplainers, uniqueMarkExplainer } from './index';
+import { contributingDimExplainer, contributingMeasureExplainer, defaultExplainers, uniqueMarkExplainer } from './index';
 import type { IExplainContext } from './types';
 
 const field = (fid: string, analyticType: 'dimension' | 'measure', semanticType: 'nominal' | 'quantitative', aggName?: string): IViewField =>
@@ -25,8 +25,8 @@ describe('explain plan snapshots', () => {
         expect(explainer.plan(ctx)).toMatchSnapshot(explainer.type);
     });
 
-    it('contributing dimensions and unique mark share payloads for engine deduplication', () => {
-        expect(contributingDimExplainer.plan(ctx)).toEqual(uniqueMarkExplainer.plan(ctx));
+    it('contributing dimensions adds no payload of its own: every one is shared for engine deduplication', () => {
+        expect(contributingDimExplainer.plan(ctx)).toEqual([...contributingMeasureExplainer.plan(ctx), ...uniqueMarkExplainer.plan(ctx)]);
     });
 
     it('bins quantitative hidden dimensions in planned payloads', () => {

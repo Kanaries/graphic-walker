@@ -104,11 +104,11 @@ Expression parameters can be fields, constants, literal values, nested expressio
 
 `bin(field, num = 10)` computes `_min` and `_max` over all values of `field`, then `step = (_max - _min) / num`. Each row receives `[lower, upper]`, where `bIndex = floor((value - _min) / step)`, clamped so the maximum value falls into the last bin. Bins are left-closed and right-open except the final bin, which includes `_max`.
 
-If all values are equal or the bin index is `NaN`, the bin index is `0`. Nullish or non-numeric values are not valid inputs.
+If all values are equal, the bin index is `0`. Nullish and non-numeric values are left out of `_min` and `_max`, and their bin is `null`, not a pair of nulls.
 
 ### `binCount`
 
-`binCount(field, num = 10)` is quantile/rank bucketing. Values are sorted ascending and assigned 1-based bucket numbers by `floor(orderIndex / (rowCount / num)) + 1`, clamped to `num`. Ties keep the JavaScript stable sort order. For an all-equal column the output is still rank buckets, not one equal-width bucket.
+`binCount(field, num = 10)` is quantile/rank bucketing. Non-null values are sorted ascending and assigned 1-based bucket numbers by `floor(orderIndex / (valueCount / num)) + 1`, clamped to `num`, where `valueCount` is the number of non-null values. Nullish values are not ranked and their bucket is `null`. Ties keep the JavaScript stable sort order. For an all-equal column the output is still rank buckets, not one equal-width bucket.
 
 ### `log`, `log2`, `log10`
 
@@ -164,6 +164,14 @@ Nullish input returns `null`.
 
 Transform-level `expr` evaluates the SQL-like expression supplied in the `sql` parameter against each row. If the expression returns an array, it must have exactly one value per input row. If it returns a scalar, the scalar is broadcast to every row. `count(*)` is the number of rows that reach the transform. The expression language is the shared expression subset accepted by `pgsql-ast-parser` in the client and the SQL backend. Backends must reject expressions outside their supported subset.
 
+A null operand means that the value is unknown:
+
+-   Arithmetic (`+`, `-`, `*`, `/`, `%`, unary `+` and `-`) and comparisons (`=`, `!=`, `<`, `<=`, `>`, `>=`) return `null` when an operand is nullish. `value = NULL` is therefore never true.
+-   `NOT` of a nullish operand is `null`.
+-   `AND`, `OR`, and the conditions of `CASE` treat a nullish operand as not true. Whether `AND` and `OR` then return `false` or `null` is not specified.
+-   `IS NULL` and `IS NOT NULL` test each row and return a boolean.
+-   `coalesce(a, b, ...)` returns the first non-null argument of each row, or `null` when there is none.
+
 ## 6. View Step
 
 ```ts
@@ -183,18 +191,20 @@ For each measure, the output key is `asFieldKey` when present, otherwise `getMea
 
 Aggregators:
 
--   `sum`: arithmetic sum of all values.
+-   `sum`: arithmetic sum of the non-null values.
 -   `count`: count of rows in the group, including rows where the measured field is nullish.
--   `max`: maximum by numeric comparison.
--   `min`: minimum by numeric comparison.
--   `mean`: `sum(values) / rowCount`. The current phase-1 semantics keeps nullish rows in the value array; `null` participates through JavaScript numeric coercion, while `undefined` can produce `NaN`.
--   `median`: middle value after ascending numeric sort, or the average of the two middle values. Nullish rows are retained under the same comparator; this means `null` sorts as a numeric zero in the current client implementation.
--   `variance`: population variance, `mean((x - mean(values)) ** 2)`.
+-   `max`: maximum of the non-null values by numeric comparison.
+-   `min`: minimum of the non-null values by numeric comparison.
+-   `mean`: `sum(values) / count(values)` over the non-null values.
+-   `median`: middle non-null value after ascending numeric sort, or the average of the two middle values.
+-   `variance`: population variance of the non-null values, `mean((x - mean(values)) ** 2)`. It is `0` for a single value.
 -   `stdev`: square root of population variance.
 -   `distinctCount`: count of distinct values using SameValueZero semantics; `null` counts as one distinct value and `undefined` counts as one distinct value. Objects are compared by identity: every bin interval counts by itself, and so does every date object that is not the same instance as another.
 -   `expr`: evaluate the SQL-like aggregate expression over the group. It must return a scalar; returning an array is an error. `count(*)` is the number of rows in the group, while `count(field)` counts the rows where the field is not nullish.
 
-Aggregators other than `count`, `distinctCount`, and `expr` require numeric inputs. The current normative null behavior follows the client executor for compatibility: nullish rows are not excluded before aggregation unless an operator explicitly says so. SQL-style null exclusion would be a future breaking semantic revision; current backend differences are recorded in `docs/computation-divergences.md`.
+Aggregators other than `count`, `distinctCount`, and `expr` require numeric inputs.
+
+`sum`, `mean`, `median`, `variance`, `stdev`, `min`, and `max` ignore nullish values. If a group has no non-null value, they return `null`; this includes `sum`, which does not return `0`. The same functions follow the same rule inside `expr`. There, `count(field)` counts the non-null values and `count(*)` counts the rows.
 
 ### `fold`
 
@@ -218,12 +228,14 @@ export interface ISortWorkflowStep {
 }
 ```
 
-Sort is lexicographic over `by`. For each key, numbers compare numerically; other values compare by `String(value).localeCompare(String(other))`. Direction applies to every key. The sort is stable: rows with equal sort keys preserve their input relative order.
+Sort is lexicographic over `by`. For each key, numbers compare numerically; other non-null values compare by `String(value).localeCompare(String(other))`. Direction applies to every key. The sort is stable: rows with equal sort keys preserve their input relative order.
 
 `null`, `undefined`, and `NaN` come after every other value in both directions, so that a descending sort with a limit returns the largest values. They are equal to each other: such rows are ordered by the next key, or else keep their input order. Implementations that compile to SQL must place nulls last for both directions, explicitly where the database default differs.
 
 ## 8. Coverage Notes
 
-The phase-1 conformance suite covers filter range, temporal range, one-of/not-in, regexp, transform bin/binCount/log/one/date drills/date features/expr, non-zero `offset`/`displayOffset` combinations, all aggregate operators, aggregate null handling, group-by nulls, raw, sort with limit/offset, special-character fields, numeric strings, empty data, single-row data, null-heavy data, a `toWorkflow()` generated pipeline, and multi-view cascading.
+The phase-1 conformance suite covers filter range (including nulls with `0` in the range and with open bounds), temporal range, one-of/not-in (including date strings), regexp, transform bin/binCount/log/one/date drills/date features/expr, null operands in log, date transforms, and expr, non-zero `offset`/`displayOffset` combinations, all aggregate operators, aggregates that skip nulls and groups without any value, group-by nulls, raw, sort with nulls and with limit/offset, special-character fields, numeric strings, empty data, single-row data, columns that start with thousands of nulls, a `toWorkflow()` generated pipeline, and multi-view cascading. Some of these cases are expected failures that document a divergence.
+
+The suite loads its rows into DuckDB with the table schema that `@kanaries/duckdb-computation` builds, so strings such as `2024-01-02` stay strings in both backends.
 
 Known gaps are recorded in `docs/computation-divergences.md`. The main not-yet-covered executable areas are `paint` and full expression-language conformance; both require a backend capability contract beyond the current parser behavior.

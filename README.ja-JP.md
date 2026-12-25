@@ -35,6 +35,17 @@ Graphic Walker は React コンポーネントの形で、プラグインとし�
 
 ![graphic walker dataset upload](https://pub-8e7aa5bf51e049199c78b4bc744533f8.r2.dev/gw-readme-202402%2Fgw-ds-import.png)
 
+**列の読み込みルール**
+
+Graphic Walker は、各列の値と列名から型を判定します。
+
+- **欠損値**：数値列と日付列では、空のセルと `NA`、`N/A`、`NaN`、`null`、`none`、`-` などの表記を欠損値として扱います。0 とは見なさず、合計や平均の計算から除外します。
+- **数値**：`1,234`、`$12.5`、`12%` は、それぞれ 1234、12.5、12 として読み込みます。
+- **日付**：`01/02/2024` は「月/日/年」として読み込みます。ただし、12 より大きい日が列に含まれ、日が先だと分かる場合は「日/月/年」になります。どちらにも読める場合は、プレビューに表示され、その場で切り替えられます。
+- **ディメンション**：年、0/1 のフラグ、ID、緯度・経度は、合計しても意味がないため、最初からディメンションになります。先頭にゼロが付くコードや非常に長い ID は、桁が失われないようテキストのまま保持します。
+
+型が正しくない場合は、インポート前にプレビューの表ヘッダーにある型アイコンをクリックして修正できます。
+
 確認が完了したら、『Submit』をクリックしましょう。データの各ディメンションとメジャーは左のリストに表示されます。それらをその右側のスペース（行、列、色、不透明度など）にドロップしたら、可視化が生成します。
 
 ![](https://pub-8e7aa5bf51e049199c78b4bc744533f8.r2.dev/gw-readme-202402%2Fgw-ui.png)
@@ -155,7 +166,7 @@ async function exploreFile(file: File, container: HTMLElement) {
 }
 ```
 
-`openFileDataset` には、CSV ファイルの `encoding`、`onProgress` コールバック、中断用の `signal` も渡せます。Worker を起動できない場合は `EngineUnavailableError` で、解放済みのデータセットへのクエリは `DatasetClosedError` で reject されます。
+`openFileDataset` には、CSV ファイルの `encoding`、`onProgress` コールバック、中断用の `signal` も渡せます。Worker を起動できない場合は `EngineUnavailableError` で、解放済みのデータセットへのクエリは `DatasetClosedError` で reject されます。`dataset.notices` には、月/日とも日/月とも読める日付など、列について確認が必要な点が入ります。`dataset.readAs({ [fid]: { semanticType, dateOrder } })` は、指定した型でファイルを読み直し、新しいデータセットを返します。
 
 次の制限があります：
 

@@ -62,7 +62,7 @@ export function createEngineHost(post: IPostReply, storageOptions?: Partial<ISto
         }
     };
 
-    const addSource = (table: string, { columns, rowCount, chunkRows }: Omit<IIngestedTable, 'meta' | 'textLength'>) => {
+    const addSource = (table: string, { columns, rowCount, chunkRows }: Omit<IIngestedTable, 'meta' | 'notices' | 'textLength'>) => {
         sources.set(table, {
             columns,
             rowCount,
@@ -87,14 +87,15 @@ export function createEngineHost(post: IPostReply, storageOptions?: Partial<ISto
             await task.breathe();
             return storage.get(table, column, chunk);
         },
+        clear: () => storage.release(table),
         progress: (done) => task.progress(done),
         checkAborted: () => task.checkAborted(),
     });
 
-    const openFile = async ({ table, file, format, encoding }: Extract<IEngineRequest, { type: 'openFile' }>): Promise<IIngestedTable> => {
+    const openFile = async ({ table, file, format, encoding, choices }: Extract<IEngineRequest, { type: 'openFile' }>): Promise<IIngestedTable> => {
         try {
             const sink = sinkOf(table);
-            const ingested = await (format === 'csv' ? ingestCsv(file, { encoding }, sink) : ingestJson(file, sink));
+            const ingested = await (format === 'csv' ? ingestCsv(file, { encoding, choices }, sink) : ingestJson(file, sink, undefined, choices));
             task.checkAborted();
             addSource(table, ingested);
             return ingested;

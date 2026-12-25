@@ -1,7 +1,7 @@
 import Papa from 'papaparse';
 import { createMemorySink, expectSameTable, readTable } from '../../../tests/ingestHelpers';
 import { Random } from '../../../tests/random';
-import { transData } from '../../dataSource/utils';
+import { dropBlankTail, importColumn, transData } from '../../dataSource/utils';
 import type { IRow } from '../../interfaces';
 import { ingestCsv } from './ingest';
 
@@ -21,7 +21,7 @@ function expectedTable(bytes: Uint8Array, encoding: string, firstSlice: number) 
             rows.push(row);
         }
     }
-    return transData(rows);
+    return transData(dropBlankTail(rows));
 }
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
@@ -79,6 +79,14 @@ describe('a small file read at once gives what the row reader gives', () => {
         ['a blank first line', '\na,b\n1,2\n\n'],
         ['a blank first line and nothing else', '\na,b\n1,2'],
         ['blank lines in a file of one column', 'v\n1\n\n3\n'],
+        ['several blank lines at the end of a file of one column', 'v\n1\n\n\n\n'],
+        ['one column and nothing but a blank line', 'v\n\n'],
+        ['zip codes and long ids', 'zip,id\n02139,12345678901234567890\n10001,12345678901234567891\n'],
+        ['amounts', 'a,b\n"1,200",$5\n"3,400",$6.50\n(5),\n'],
+        ['days in an order nothing tells', 'd\n01/02/2024\n03/04/2024\n'],
+        ['days in an order one cell tells', 'd\n01/02/2024\n13/04/2024\n'],
+        ['mostly numbers', 'v\n1\n2\n3\n4\n5\n6\nunknown\n'],
+        ['years, flags and places', 'year,is_new,lat\n2019,0,1.5\n2020,1,-3\n'],
         ['rows that are too short or too long', 'a,b\n1\n1,2\n1,2,3\n\n4,5\n'],
         ['no rows', 'a,b\n'],
         ['no fitting rows', 'a,b\n1\n1,2,3\n'],
@@ -172,6 +180,27 @@ describe('encodings', () => {
     });
 });
 
+test('columns whose type the user has chosen', async () => {
+    const random = new Random(77);
+    const pool = ['1', '2.5', '1,200', 'NA', '', 'x', '01/02/2024', '13/02/2024', '2024-01-02 10:00', '20240131', '02139', 'true'];
+    for (let round = 0; round < 300; round++) {
+        const cells = Array.from({ length: 1 + random.int(20) }, () => random.pick(pool));
+        const choice = {
+            semanticType: random.pick(['quantitative', 'temporal', 'nominal', 'ordinal'] as const),
+            dateOrder: random.pick([undefined, 'mdy', 'dmy'] as const),
+        };
+        const rows = cells.map((v) => ({ v, w: 'x' }));
+        const { sink, chunks } = createMemorySink();
+        const text = `v,w\n${cells.map((v) => `"${v}",x\n`).join('')}`;
+        const table = await ingestCsv(new Blob([text]), { choices: { gwc_0: choice } }, sink);
+        const { values, notices, ...role } = importColumn(rows, ['v'], choice);
+        expect(readTable(table, chunks).map((row) => row.gwc_0)).toEqual(values);
+        expect(table.meta[0]).toMatchObject(role);
+        expect(table.notices!.gwc_0 ?? []).toEqual(notices);
+        expect(table.meta[1].semanticType).toBe('nominal');
+    }
+});
+
 test('random files', async () => {
     const random = new Random(20240607);
     const numbers = ['0', '1', '-1', '12.5', '-0', '007', '1.50', '', ' 3 ', '1e3', '0x1f', '123456789.123', '99999999999999999999', '0.1'];
@@ -218,9 +247,9 @@ test('random files', async () => {
 });
 
 test('a single text in the last of many rows brings back the text of all numbers', async () => {
-    const special: Record<number, string> = { 5: '007', 70001: '1.50', 70002: ' 12 ', 70003: '', 140001: '0x10', 140002: '1e3' };
+    const special: Record<number, string> = { 5: '1.50', 70001: '"1,250"', 70002: ' 12 ', 70003: '', 140001: 'N/A', 140002: '1e3' };
     const text = (last: string) => `i,v\n${lines(200_000, (i) => `${i},${i === 199_999 ? last : (special[i] ?? i / 8)}`)}`;
-    for (const last of ['N/A', '1']) {
+    for (const last of ['a word', '1']) {
         const bytes = utf8(text(last));
         const { sink, chunks } = createMemorySink();
         const table = await ingestCsv(new Blob([bytes]), { slices: { first: 1000, rest: 1_000_000 } }, sink);

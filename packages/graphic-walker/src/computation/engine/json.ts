@@ -1,6 +1,6 @@
-import { flatKeys, getValueByKeyPath } from '../../utils/dataPrep';
+import { ColumnFinder, readCell } from '../../dataSource/utils';
 import { DEFAULT_SLICES, MAX_RECORD_CHARS, readText, type ISliceSizes, type ITextPiece } from './fileText';
-import { emptyDataError, InferredTable } from './tableBuilder';
+import { emptyDataError, InferredTable, type IColumnChoices } from './tableBuilder';
 import type { IChunkSink, IIngestedTable } from './types';
 
 const QUOTE = 34;
@@ -189,21 +189,56 @@ export class JsonStream {
     }
 }
 
-/** Reads a JSON file with an array of records into a table. The first record decides on the columns; those of nested objects are flattened. */
-export async function ingestJson(file: Blob, sink: IChunkSink, slices = DEFAULT_SLICES): Promise<IIngestedTable> {
-    const json = new JsonStream(file, slices);
-    if ((await json.peek()) !== '[') throw new Error('The file must hold a JSON array of records.');
-    let table: InferredTable<any> | undefined;
-    for await (const { records, chars } of json.batches()) {
-        sink.checkAborted();
-        if (!table) {
-            const paths = flatKeys(records[0]);
-            table = new InferredTable(paths, (record, column) => getValueByKeyPath(record, paths[column]), sink);
+/**
+ * Reads a JSON file with an array of records into a table. Any record can bring new columns, and those of nested objects are flattened.
+ * Most files show all their columns at the start. When one does not, it is read a second time, with the columns known.
+ */
+export async function ingestJson(file: Blob, sink: IChunkSink, slices = DEFAULT_SLICES, choices?: IColumnChoices): Promise<IIngestedTable> {
+    const finder = new ColumnFinder();
+    let best = 0;
+
+    const read = async (take: (records: any[], chars: number) => Promise<void> | void) => {
+        const json = new JsonStream(file, slices);
+        if ((await json.peek()) !== '[') throw new Error('The file must hold a JSON array of records.');
+        for await (const { records, chars } of json.batches()) {
+            sink.checkAborted();
+            await take(records, chars);
+            // A second reading starts over, but the progress does not go back.
+            best = Math.max(best, json.done);
+            sink.progress(best);
         }
-        await table.append(records, chars);
-        sink.progress(json.done);
+        await json.end();
+    };
+    const createTable = () => {
+        const { columns } = finder;
+        return new InferredTable<any>(
+            columns.map(({ path }) => path),
+            (record, column) => readCell(record, columns[column]),
+            sink,
+            undefined,
+            choices,
+        );
+    };
+    const layout = () => JSON.stringify(finder.columns);
+
+    let table: InferredTable<any> | undefined;
+    let known = { version: -1, layout: '' };
+    let isComplete = true;
+    await read(async (records, chars) => {
+        finder.add(records);
+        if (!isComplete) return;
+        if (finder.version !== known.version) {
+            const now = { version: finder.version, layout: layout() };
+            isComplete = !table || now.layout === known.layout;
+            known = now;
+        }
+        if (isComplete) await (table ??= createTable()).append(records, chars);
+    });
+    if (!table || finder.columns.length === 0) throw emptyDataError();
+    if (!isComplete) {
+        sink.clear();
+        const complete = (table = createTable());
+        await read((records, chars) => complete.append(records, chars));
     }
-    await json.end();
-    if (!table) throw emptyDataError();
     return table.finish();
 }

@@ -3,6 +3,7 @@ import { openFileDataset } from '../../computation/engine';
 import type { IDataSourceProvider, IRow } from '../../interfaces';
 import type { CommonStore } from '../../store/commonStore';
 import { LARGE_FILE_SIZE, openInColumns } from '../largeFile';
+import { dropBlankTail } from '../utils';
 import { jsonReader } from './utils';
 
 export interface ILoadFileOptions {
@@ -21,12 +22,14 @@ async function readRows(file: File, { format, encoding }: ILoadFileOptions): Pro
     const data: unknown =
         format === 'json'
             ? await jsonReader(file)
-            : await FileReader.csvReader({
-                  file,
-                  config: { type: 'reservoirSampling', size: Infinity },
-                  onLoading: () => {},
-                  encoding,
-              });
+            : dropBlankTail(
+                  (await FileReader.csvReader({
+                      file,
+                      config: { type: 'reservoirSampling', size: Infinity },
+                      onLoading: () => {},
+                      encoding,
+                  })) as IRow[],
+              );
     if (!Array.isArray(data) || data.length === 0) {
         throw new Error('empty data');
     }
@@ -49,5 +52,8 @@ export async function loadFileInto(store: CommonStore, file: File, options: ILoa
     const rows = await readRows(file, options);
     if (signal.aborted) return;
     store.updateTempDS(rows);
+    if (store.tmpDSRawFields.length === 0) {
+        throw new Error('no fields');
+    }
     store.updateTempName(datasetName(file));
 }

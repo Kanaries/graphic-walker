@@ -8,7 +8,7 @@ import { getHeaderKey, getHeaders } from './headers';
 import { PureFilterEditDialog } from '../../fields/filterField/filterEditDialog';
 import { ComputationContext } from '../../store';
 import { parsedOffsetDate } from '../../lib/op/offset';
-import { _unstable_encodeRuleValue, cn, formatDate } from '../../utils';
+import { _unstable_encodeRuleValue, cn, formatDate, isNotEmpty } from '../../utils';
 import { FieldProfiling, formatNumber } from './profiling';
 import { ColumnHeader, type ISortDirection } from './columnHeader';
 import { addFilterForQuery, createFilter } from '../../utils/workflow';
@@ -28,13 +28,15 @@ interface DataTableProps {
     hideProfiling?: boolean;
     hidePaginationAtOnepage?: boolean;
     displayOffset?: number;
+    /** by fid: changes when the values of a field are replaced by others, which filters written for the old ones do not fit */
+    valueVersions?: Record<string, number>;
 }
 
 const SEMANTIC_TYPE_LIST: ISemanticType[] = ['nominal', 'ordinal', 'quantitative', 'temporal'];
 
 const formatCount = (n: number) => n.toLocaleString();
 
-function useFilters(metas: IMutField[]) {
+function useFilters(metas: IMutField[], valueVersions?: Record<string, number>) {
     const [filters, setFilters] = useState<IFilterField[]>([]);
     const [editingFilterIdx, setEditingFilterIdx] = useState<number | null>(null);
     const options = useMemo(() => {
@@ -92,6 +94,13 @@ function useFilters(metas: IMutField[]) {
         [metas]
     );
     const clearFilters = useCallback(() => setFilters([]), []);
+    const seenVersions = useRef(valueVersions);
+    useEffect(() => {
+        const seen = seenVersions.current;
+        seenVersions.current = valueVersions;
+        const outdated = (x: IFilterField) => seen?.[x.fid] !== valueVersions?.[x.fid];
+        setFilters((fs) => (fs.some(outdated) ? fs.filter((x) => !outdated(x)) : fs));
+    }, [valueVersions]);
     return { filters, options, editingFilterIdx, onSelectFilter, onWriteFilter, onClose, setFieldRule, clearFilters };
 }
 
@@ -227,6 +236,7 @@ const DataTable = forwardRef(
             displayOffset,
             hidePaginationAtOnepage,
             hideProfiling,
+            valueVersions,
         } = props;
         const defaultPageSize = Number.isSafeInteger(size) && size > 0 ? size : 10;
         const [pageSize, setPageSize] = useState(defaultPageSize);
@@ -248,7 +258,7 @@ const DataTable = forwardRef(
 
         const [sorting, setSorting] = useState<{ fid: string; sort: ISortDirection } | undefined>();
 
-        const { filters, editingFilterIdx, onClose, onSelectFilter, onWriteFilter, setFieldRule, clearFilters, options } = useFilters(metas);
+        const { filters, editingFilterIdx, onClose, onSelectFilter, onWriteFilter, setFieldRule, clearFilters, options } = useFilters(metas, valueVersions);
 
         const filtersRef = useRef(filters);
         filtersRef.current = filters;
@@ -600,7 +610,11 @@ const DataTable = forwardRef(
                                                     sorting?.fid === field.fid && 'bg-foreground/[0.025]'
                                                 )}
                                             >
-                                                <TruncateDector value={value} />
+                                                {isNotEmpty(row[field.fid]) ? (
+                                                    <TruncateDector value={value} />
+                                                ) : (
+                                                    <span className="text-muted-foreground/60">null</span>
+                                                )}
                                             </td>
                                         );
                                     })}

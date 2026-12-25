@@ -321,7 +321,19 @@
                 "dataset_name": "データセット名",
                 "meta": "{{rows}} 行 · {{cols}} フィールド",
                 "use_data": "このデータセットを使う",
-                "tip": "ヒント：インポート前に表ヘッダーの型アイコンをクリックして調整できます。"
+                "tip": "ヒント：インポート前に表ヘッダーの型アイコンをクリックして調整できます。",
+                "notice": {
+                    "read_as_mdy": "{{sample}} のような日付は「月/日/年」として読み込まれます。",
+                    "read_as_dmy": "{{sample}} のような日付は「日/月/年」として読み込まれます。",
+                    "use_mdy": "月/日/年で読み込む",
+                    "use_dmy": "日/月/年で読み込む",
+                    "mostly_number": "テキストのままです：{{total}} 件中 {{invalid}} 件が数値ではありません（例：「{{sample}}」）。",
+                    "mostly_date": "テキストのままです：{{total}} 件中 {{invalid}} 件を日付として読み取れません（例：「{{sample}}」）。",
+                    "unreadable": "{{total}} 件中 {{invalid}} 件を読み取れず、空の値になりました（例：「{{sample}}」）。",
+                    "use_quantitative": "数値に変換",
+                    "use_temporal": "日付に変換",
+                    "use_nominal": "テキストのままにする"
+                }
             }
         }
     },

@@ -3,7 +3,7 @@ import { MapContainer, TileLayer, Tooltip, CircleMarker, AttributionControl, Pan
 import { type Map } from 'leaflet';
 import type { DeepReadonly, IChannelScales, IRow, IViewField, VegaGlobalConfig } from '../../interfaces';
 import { getMeaAggKey } from '../../utils';
-import { useColorScale, useOpacityScale, useSizeScale } from './encodings';
+import { scaleNumber, useColorScale, useOpacityScale, useSizeScale } from './encodings';
 import { TooltipContent } from './tooltip';
 import { useAppRootContext } from '../appRoot';
 import { ChangeView } from './utils';
@@ -29,8 +29,8 @@ export interface IPOIRendererProps {
 export interface IPOIRendererRef {}
 
 export const isValidLatLng = (latRaw: unknown, lngRaw: unknown) => {
-    const lat = Number(latRaw);
-    const lng = Number(lngRaw);
+    const lat = scaleNumber(latRaw);
+    const lng = scaleNumber(lngRaw);
     return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
 };
 
@@ -46,8 +46,8 @@ const POIRenderer = forwardRef<IPOIRendererRef, IPOIRendererProps>(function POIR
     const lngLat = useMemo<[lat: number, lng: number][]>(() => {
         if (longitude && latitude) {
             return data
-                .map<[lat: number, lng: number]>((row) => [Number(row[latitude.fid]), Number(row[longitude.fid])])
-                .filter((v) => isValidLatLng(v[0], v[1]));
+                .filter((row) => isValidLatLng(row[latitude.fid], row[longitude.fid]))
+                .map<[lat: number, lng: number]>((row) => [Number(row[latitude.fid]), Number(row[longitude.fid])]);
         }
         return [];
     }, [longitude, latitude, data]);

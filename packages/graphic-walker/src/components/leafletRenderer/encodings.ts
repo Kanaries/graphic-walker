@@ -1,13 +1,21 @@
 import { useCallback, useMemo } from 'react';
 import { scaleLinear, scaleOrdinal } from 'd3-scale';
-import type { IChannelScales, IRow, IScale, IViewField, VegaGlobalConfig } from '../../interfaces';
+import type { IChannelScales, IRow, IScale, ISemanticType, IViewField, VegaGlobalConfig } from '../../interfaces';
 import { getMeaAggKey, isNotEmpty } from '../../utils';
 import { getColor } from '../../utils/useTheme';
+import { NO_DATA_COLOR } from '../../vis/spec/missing';
 import { resolveScale } from '../../vis/spec/view';
 
 export interface Scale<T> {
     (record: IRow): T;
 }
+
+/** The number to place `value` on a continuous scale, NaN when it is missing. */
+export const scaleNumber = (value: unknown, semanticType?: ISemanticType): number => {
+    if (value === null || value === undefined || value === '') return NaN;
+    if (semanticType === 'temporal' && typeof value === 'string') return Date.parse(value);
+    return Number(value);
+};
 
 export type ColorDisplay =
     | { type: 'nominal'; colors: { name: string; color: string }[] }
@@ -16,6 +24,8 @@ export type ColorDisplay =
           color: string[];
           domain: [number, number];
       };
+
+const isDiscrete = (field: IViewField) => field.semanticType === 'nominal' || field.semanticType === 'ordinal';
 
 export const useColorScale = (
     data: IRow[],
@@ -38,11 +48,12 @@ export const useColorScale = (
         return field.fid;
     }, [field, defaultAggregate]);
     const domain = useMemo<[number, number]>(() => {
-        if (!field || field.semanticType === 'nominal') {
+        if (!field || isDiscrete(field)) {
             return [0, 0];
         }
         return data.reduce(
-            (dom: [number, number], { [key]: cur }) => {
+            (dom: [number, number], row) => {
+                const cur = scaleNumber(row[key], field.semanticType);
                 if (cur < dom[0]) {
                     dom[0] = cur;
                 }
@@ -55,7 +66,7 @@ export const useColorScale = (
         );
     }, [data, field, key]);
     const distributions = useMemo(() => {
-        if (!field || field.semanticType !== 'nominal') {
+        if (!field || !isDiscrete(field)) {
             return [];
         }
         return [
@@ -71,9 +82,10 @@ export const useColorScale = (
         const linearDomains = quantitativePalette.map((_, i) => min + (max - min) * i / (quantitativePalette.length - 1));
         const scale = scaleLinear<string, string>().domain(linearDomains).range(quantitativePalette);
         return function ColorScale(row: IRow) {
-            return scale(Number(row[key]));
+            const value = scaleNumber(row[key], field?.semanticType);
+            return Number.isNaN(value) ? NO_DATA_COLOR : scale(value);
         };
-    }, [domain, key, quantitativePalette]);
+    }, [domain, key, quantitativePalette, field]);
     const discreteScale = useMemo(() => {
         const scale = scaleOrdinal<string, string>().domain(distributions).range(nominalPalette);
         return function ColorScale(row: IRow) {
@@ -91,7 +103,8 @@ export const useColorScale = (
         // continuous
         return {
             mapper: continuousScale,
-            display: { type: field.semanticType, color: quantitativePalette, domain },
+            // without any value there is no range to show
+            display: domain[0] <= domain[1] ? { type: field.semanticType, color: quantitativePalette, domain } : undefined,
         };
     }
     return {
@@ -100,7 +113,7 @@ export const useColorScale = (
     };
 };
 
-const useDomain = (key: string, data: IRow[], scale?: IScale) => {
+const useDomain = (key: string, data: IRow[], semanticType?: ISemanticType, scale?: IScale) => {
     return useMemo(() => {
         let minDomain: number | undefined;
         let maxDomain: number | undefined;
@@ -122,7 +135,7 @@ const useDomain = (key: string, data: IRow[], scale?: IScale) => {
         if (!key) {
             return [minDomain ?? 0, maxDomain ?? 0];
         }
-        const values = data.map((row) => Number(row[key])).filter((val) => !isNaN(val));
+        const values = data.map((row) => scaleNumber(row[key], semanticType)).filter((val) => !isNaN(val));
         if (values.length === 0) {
             return [minDomain ?? 0, maxDomain ?? 0];
         }
@@ -139,7 +152,7 @@ const useDomain = (key: string, data: IRow[], scale?: IScale) => {
             [values[0], values[0]]
         );
         return [minDomain ?? minDataDomain, maxDomain ?? maxDataDomain];
-    }, [key, data, scale]);
+    }, [key, data, semanticType, scale]);
 };
 
 const useRange = (defaultMin: number, defaultMax: number, scale?: IScale) => {
@@ -182,7 +195,7 @@ export const useSizeScale = (data: IRow[], field: IViewField | null | undefined,
         return resolveScale(scaleConfig.size, field, data, 'light');
     }, [scaleConfig, data, field]);
 
-    const [domainMin, domainMax] = useDomain(key, data, resolvedScale);
+    const [domainMin, domainMax] = useDomain(key, data, field?.semanticType, resolvedScale);
 
     const [minSize, maxSize] = useRange(MIN_SIZE, MAX_SIZE, resolvedScale);
 
@@ -192,20 +205,22 @@ export const useSizeScale = (data: IRow[], field: IViewField | null | undefined,
             if (!key) {
                 return defaultSize;
             }
-            const val = Number(record[key]);
+            const val = scaleNumber(record[key], field?.semanticType);
             if (isNaN(val)) {
                 return defaultSize;
             }
-            const percent = Math.max(Math.min((val - domainMin) / (domainMax - domainMin), 1), 0);
+            const percent = domainMax === domainMin ? 0.5 : Math.max(Math.min((val - domainMin) / (domainMax - domainMin), 1), 0);
             return minSize + Math.sqrt(percent) * (maxSize - minSize);
         },
-        [key, domainMin, domainMax, minSize, maxSize, defaultAggregate]
+        [key, field, domainMin, domainMax, minSize, maxSize, defaultAggregate]
     );
 };
 
 const MIN_OPACITY = 0.3;
 const MAX_OPACITY = 0.8;
 const DEFAULT_OPACITY = 1;
+/** Visible but faint, like a region without data. */
+const NO_DATA_OPACITY = 0.3;
 
 export const useOpacityScale = (data: IRow[], field: IViewField | null | undefined, defaultAggregate: boolean, scaleConfig: IChannelScales): Scale<number> => {
     const key = useMemo(() => {
@@ -223,7 +238,7 @@ export const useOpacityScale = (data: IRow[], field: IViewField | null | undefin
         return resolveScale(scaleConfig.opacity, field, data, 'light');
     }, [scaleConfig, data, field]);
 
-    const [domainMin, domainMax] = useDomain(key, data, resolvedScale);
+    const [domainMin, domainMax] = useDomain(key, data, field?.semanticType, resolvedScale);
 
     const [minOpacity, maxOpacity] = useRange(MIN_OPACITY, MAX_OPACITY, resolvedScale);
 
@@ -232,13 +247,13 @@ export const useOpacityScale = (data: IRow[], field: IViewField | null | undefin
             if (!key) {
                 return DEFAULT_OPACITY;
             }
-            const val = Number(record[key]);
+            const val = scaleNumber(record[key], field?.semanticType);
             if (isNaN(val)) {
-                return 0;
+                return Math.max(minOpacity, Math.min(NO_DATA_OPACITY, maxOpacity));
             }
-            const percent = Math.max(Math.min((val - domainMin) / (domainMax - domainMin), 1), 0);
+            const percent = domainMax === domainMin ? 0.5 : Math.max(Math.min((val - domainMin) / (domainMax - domainMin), 1), 0);
             return minOpacity + percent * (maxOpacity - minOpacity);
         },
-        [key, domainMin, domainMax, minOpacity, maxOpacity, defaultAggregate]
+        [key, field, domainMin, domainMax, minOpacity, maxOpacity, defaultAggregate]
     );
 };

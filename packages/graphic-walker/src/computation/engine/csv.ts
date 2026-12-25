@@ -1,6 +1,6 @@
 import Papa from 'papaparse';
 import { createPause, DEFAULT_SLICES, MAX_RECORD_CHARS, readText, type ISliceSizes } from './fileText';
-import { emptyDataError, InferredTable } from './tableBuilder';
+import { emptyDataError, InferredTable, type IColumnChoices } from './tableBuilder';
 import type { IChunkSink, IIngestedTable } from './types';
 
 /**
@@ -47,24 +47,37 @@ function readHeader(names: string[]) {
     return { width: names.length, paths: keys.map((key) => [key]), positions: keys.map((key) => Number(positions[key])) };
 }
 
-/** Reads a CSV file into a table. Rows whose length differs from the header's are left out. */
-export async function ingestCsv(file: Blob, options: { encoding?: string; slices?: ISliceSizes }, sink: IChunkSink): Promise<IIngestedTable> {
-    const { encoding = 'utf-8', slices = DEFAULT_SLICES } = options;
+export interface ICsvOptions {
+    encoding?: string;
+    slices?: ISliceSizes;
+    choices?: IColumnChoices;
+}
+
+/**
+ * Reads a CSV file into a table. Rows whose length differs from the header's are left out, and so is the line break at the end of a file with
+ * one column, which reads as one more row.
+ */
+export async function ingestCsv(file: Blob, options: ICsvOptions, sink: IChunkSink): Promise<IIngestedTable> {
+    const { encoding = 'utf-8', slices = DEFAULT_SLICES, choices } = options;
     const pause = createPause();
     let parse: ReturnType<typeof createRowParser> | undefined;
     let header: ReturnType<typeof readHeader> | undefined;
     let table: InferredTable<string[]> | undefined;
+    /** A blank last row, held back until another one follows. */
+    let blank: string[] | undefined;
 
     const take = async (text: string, last: boolean) => {
         const { rows, chars } = parse!(text, last);
         if (!header && rows.length > 0) header = readHeader(rows.shift()!);
         if (!header || rows.length === 0) return;
         const { width, paths, positions } = header;
-        table ??= new InferredTable(paths, (row, column) => row[positions[column]], sink);
-        await table.append(
-            rows.filter((row) => row.length === width),
-            chars,
-        );
+        table ??= new InferredTable(paths, (row, column) => row[positions[column]], sink, undefined, choices);
+        const fitting = rows.filter((row) => row.length === width);
+        if (paths.length === 1 && fitting.length > 0) {
+            if (blank) fitting.unshift(blank);
+            blank = fitting[fitting.length - 1][positions[0]] === '' ? fitting.pop() : undefined;
+        }
+        await table.append(fitting, chars);
     };
 
     let doneBefore = 0;
@@ -82,6 +95,6 @@ export async function ingestCsv(file: Blob, options: { encoding?: string; slices
         doneBefore = done;
     }
     const result = await table?.finish();
-    if (!result?.rowCount) throw emptyDataError();
+    if (!result?.rowCount || result.columns.length === 0) throw emptyDataError();
     return result;
 }

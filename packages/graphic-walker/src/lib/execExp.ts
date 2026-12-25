@@ -1,5 +1,6 @@
 import { IExpParameter, IExpression, IPaintMap, IPaintMapV2, IRow } from '../interfaces';
-import { extendBinRange, newBinRange, transformBinIndex, transformBinInterval } from './op/bin';
+import { isNotEmpty } from '../utils';
+import { binValues } from './op/bin';
 import dateTimeDrill from './op/dateTimeDrill';
 import dateTimeFeature from './op/dateTimeFeature';
 import { calcPaintMap, calcPaintMapV2 } from './paint';
@@ -60,40 +61,25 @@ export async function execExpression(exp: IExpression, dataFrame: IDataFrame): P
 
 function bin(resKey: string, params: IExpParameter[], data: IDataFrame, binSize: number | undefined = 10): IDataFrame {
     const { value: fieldKey } = params[0];
-    const fieldValues = data[fieldKey] as number[];
-    const range = extendBinRange(newBinRange(), fieldValues);
-    const newValues = fieldValues.map((v) => transformBinInterval(transformBinIndex(v, range, binSize), range, binSize));
     return {
         ...data,
-        [resKey]: newValues,
+        [resKey]: binValues(data[fieldKey], binSize),
     };
 }
 
 function binCount(resKey: string, params: IExpParameter[], data: IDataFrame, binSize: number | undefined = 10): IDataFrame {
     const { value: fieldKey } = params[0];
-    const fieldValues = data[fieldKey] as number[];
+    const fieldValues = data[fieldKey] as (number | null | undefined)[];
 
-    const valueWithIndices: { val: number; index: number; orderIndex: number }[] = fieldValues
-        .map((v, i) => ({
-            val: v,
-            index: i,
-        }))
-        .sort((a, b) => a.val - b.val)
-        .map((item, i) => ({
-            val: item.val,
-            index: item.index,
-            orderIndex: i,
-        }));
-
-    const groupSize = valueWithIndices.length / binSize;
-
-    const newValues = valueWithIndices
-        .sort((a, b) => a.index - b.index)
-        .map((item) => {
-            let bIndex = Math.floor(item.orderIndex / groupSize);
-            if (bIndex === binSize) bIndex = binSize - 1;
-            return bIndex + 1;
-        });
+    // Only the values that are present are ranked; a missing value is in no bucket.
+    const ranked = fieldValues.flatMap((val, index) => (isNotEmpty(val) ? [{ val, index }] : [])).sort((a, b) => a.val - b.val);
+    const groupSize = ranked.length / binSize;
+    const newValues: (number | null)[] = new Array(fieldValues.length).fill(null);
+    ranked.forEach((item, orderIndex) => {
+        let bIndex = Math.floor(orderIndex / groupSize);
+        if (bIndex === binSize) bIndex = binSize - 1;
+        newValues[item.index] = bIndex + 1;
+    });
     return {
         ...data,
         [resKey]: newValues,
@@ -103,7 +89,7 @@ function binCount(resKey: string, params: IExpParameter[], data: IDataFrame, bin
 function log(resKey: string, params: IExpParameter[], data: IDataFrame, baseNum: number | undefined = 10): IDataFrame {
     const { value: fieldKey } = params[0];
     const fieldValues = data[fieldKey];
-    const newField = fieldValues.map((v: number) => Math.log(v) / Math.log(baseNum));
+    const newField = fieldValues.map((v: number | null | undefined) => (isNotEmpty(v) ? Math.log(v) / Math.log(baseNum) : null));
     return {
         ...data,
         [resKey]: newField,

@@ -1,5 +1,6 @@
 import type { IDataQueryPayload } from '../../interfaces';
 import type { IColumnChunk } from './column';
+import type { IColumnChoices } from './tableBuilder';
 import type { IIngestedTable, IQueryResult } from './types';
 
 export type IFileFormat = 'csv' | 'json';
@@ -23,7 +24,7 @@ export type IEngineRequest =
     | { type: 'start'; databaseName: string; budget?: number }
     | { type: 'putRows'; table: string; chunk: number; columns: { name: string; data: IColumnChunk }[] }
     | { type: 'finishRows'; table: string; columns: string[]; rowCount: number; chunkRows: number }
-    | { type: 'openFile'; table: string; file: Blob; format: IFileFormat; encoding?: string }
+    | { type: 'openFile'; table: string; file: Blob; format: IFileFormat; encoding?: string; choices?: IColumnChoices }
     /** The table of dataset `i` gets the name `gwTableName(table, i)`. */
     | { type: 'openGWFile'; table: string; file: Blob }
     | { type: 'query'; table: string; payload: IDataQueryPayload; limits: IQueryLimits };

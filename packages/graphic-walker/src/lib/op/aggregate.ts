@@ -17,11 +17,31 @@ const aggregatorMap = {
     distinctCount,
 };
 
-const KEY_JOINER = '___';
+/** Rows belong to one group when this is equal: missing values are alike, but differ from an empty text. */
+function groupKeyOf(value: unknown): string {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'object') return `o${JSON.stringify(value, (_, x) => (typeof x === 'bigint' ? `${x}n` : x))}`;
+    return `v${value}`;
+}
 
-/** Rows whose group-by values give the same key belong to one group. */
+/** Rows whose group-by values give the same key belong to one group. The lengths keep the keys apart, whatever they contain. */
 export function getGroupKey(values: readonly any[]): string {
-    return values.join(KEY_JOINER);
+    if (values.length === 1) return groupKeyOf(values[0]);
+    let key = '';
+    for (const value of values) {
+        const part = groupKeyOf(value);
+        key += `${part.length}:${part}`;
+    }
+    return key;
+}
+
+/** Dates as numbers. A missing or unreadable date has no time. */
+export function toTimes(values: readonly any[], offset?: number): (number | null)[] {
+    const toDate = newOffsetDate(offset);
+    return values.map((value) => {
+        const time = toDate(value as string | null)?.getTime();
+        return time === undefined || Number.isNaN(time) ? null : time;
+    });
 }
 
 export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
@@ -56,15 +76,8 @@ export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
                 }
                 aggRow[aggMeaKey] = result;
             } else {
-                const newDate = newOffsetDate(mea.offset);
-                const values: number[] = subGroup
-                    .map((r) => r[mea.field])
-                    .map((x) => {
-                        if (mea.format !== undefined) {
-                            return newDate(x).getTime();
-                        }
-                        return x;
-                    });
+                const cells = subGroup.map((r) => r[mea.field]);
+                const values: (number | null)[] = mea.format === undefined ? cells : toTimes(cells, mea.offset);
                 const aggregator = aggregatorMap[mea.agg] ?? sum;
                 aggRow[aggMeaKey] = aggregator(values);
             }

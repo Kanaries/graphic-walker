@@ -23,7 +23,7 @@ export default defineConfig({
         // Files a fixture loads by URL stay files, so a test fetches them over HTTP as a user's browser would.
         assetsInlineLimit: 0,
         rollupOptions: {
-            input: ['issue-501', 'native-renderer', 'geo-map', 'large-dataset'].map((page) => path.resolve(__dirname, `${page}.html`)),
+            input: ['issue-501', 'native-renderer', 'geo-map', 'import-data', 'large-dataset'].map((page) => path.resolve(__dirname, `${page}.html`)),
         },
     },
     preview: {

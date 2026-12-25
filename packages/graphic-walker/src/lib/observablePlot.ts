@@ -3,9 +3,18 @@ import { IChannelScales, IRow, IStackMode, IViewField, VegaGlobalConfig } from '
 import { NULL_FIELD } from '../vis/spec/field';
 import { getSingleView, SingleViewProps } from '@/vis/spec/view';
 import { toVegaSpec } from './vega';
+import { TIME_UNIT_FORMATS } from '@/vis/spec/tooltip';
+import { utcFormat } from 'd3-time-format';
 import { t } from 'i18next';
 
-function vegaLiteToPlot(spec: any): any {
+/** Plot labels a band with the value itself, and a timestamp would read as a large number. Texts stay as they are. */
+function bandTickFormat(channel: any, data: readonly IRow[], displayOffset: number) {
+    if (channel?.type !== 'temporal' || !data.some((row) => typeof row[channel.field] === 'number')) return undefined;
+    const format = utcFormat(channel.format ?? TIME_UNIT_FORMATS[channel.timeUnit] ?? '%Y-%m-%d %H:%M:%S');
+    return (value: unknown) => (typeof value === 'number' ? format(new Date(value - displayOffset * 60000)) : value);
+}
+
+function vegaLiteToPlot(spec: any, displayOffset = new Date().getTimezoneOffset()): any {
     /**
      * We read the major parts from the single-view Vega-Lite spec, e.g.:
      *  - spec.data?.values => data array
@@ -414,6 +423,9 @@ function vegaLiteToPlot(spec: any): any {
         return false;
     };
 
+    const facetX = bandTickFormat(enc.column, data, displayOffset);
+    const facetY = bandTickFormat(enc.row, data, displayOffset);
+
     // 7) Build top-level any
     const plotOptions: any = {
         marks: [mark],
@@ -424,6 +436,7 @@ function vegaLiteToPlot(spec: any): any {
             type: enc.x?.type === 'temporal' 
                 ? (isTemporalUsedCategorically('x') ? 'band' : 'utc')
                 : undefined,
+            tickFormat: isTemporalUsedCategorically('x') ? bandTickFormat(enc.x, data, displayOffset) : undefined,
             // If your spec had e.g. "type": "temporal", you'd do Plot.scale({type: "utc"})
         },
         y: {
@@ -432,12 +445,15 @@ function vegaLiteToPlot(spec: any): any {
             type: enc.y?.type === 'temporal' 
                 ? (isTemporalUsedCategorically('y') ? 'band' : 'utc')
                 : undefined,
+            tickFormat: isTemporalUsedCategorically('y') ? bandTickFormat(enc.y, data, displayOffset) : undefined,
             // If stacked, you can do y: {stack: "zero"} as an alternative approach
         },
         color: {
             label: enc.color?.title || undefined,
             legend: colorField ? true : undefined,
         },
+        ...(facetX ? { fx: { tickFormat: facetX } } : {}),
+        ...(facetY ? { fy: { tickFormat: facetY } } : {}),
         // fx: {
         //     label: enc.column?.title || undefined,
         // },
@@ -526,7 +542,7 @@ export function toObservablePlotSpec({
 
     console.log({ vlSpecs });
 
-    const plotSpecs: any[] = vlSpecs.map((vlSpec) => vegaLiteToPlot(vlSpec));
+    const plotSpecs: any[] = vlSpecs.map((vlSpec) => vegaLiteToPlot(vlSpec, displayOffset));
 
     console.log({ plotSpecs });
     return plotSpecs;
