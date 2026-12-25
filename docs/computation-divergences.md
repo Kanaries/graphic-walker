@@ -225,7 +225,7 @@ Normative decision: client ISO calendar semantics.
 
 Test handling: `test.failing`.
 
-## DVG-008: Client Raw View Does Not Project Fields
+## DVG-008: Client Row Executor Does Not Project Raw Fields
 
 Minimal payload:
 
@@ -241,7 +241,7 @@ Data:
 [{ "a": 1, "b": 2 }]
 ```
 
-Client result: `{ "a": 1, "b": 2 }`.
+Client result: `{ "a": 1, "b": 2 }` from the row executor. The columnar engine used for large datasets returns `{ "a": 1 }`.
 
 SQL result: `{ "a": 1 }`.
 
@@ -292,13 +292,13 @@ Normative decision: client semantics, because `computation.md` defines populatio
 
 Test handling: `test.failing`.
 
-## DVG-010: Null Sort Ordering Differs (Resolved)
+## DVG-010: Null Sort Ordering (Resolved For `null`)
 
 The client used to compare nullish values by `String(value)`, while DuckDB put them last.
 
-Resolution: nullish values sort last in both directions, in the client and in DuckDB. The generated SQL does not say `NULLS LAST` and relies on DuckDB's default, so a database with another default would diverge again.
+Resolution: `null`, `undefined`, and `NaN` come last in both directions. The generated SQL does not say where nulls go and relies on DuckDB's default; SQL generated for databases with another default, such as PostgreSQL, must say `NULLS LAST`. DuckDB takes `NaN` for the largest number, so a descending sort there starts with it; `NaN` is not covered by the conformance suite, whose data is passed as JSON.
 
-Test handling: normal conformance tests.
+Test handling: normal conformance tests for both directions.
 
 ## DVG-012: `count` Counts Rows In The Client And Non-Null Values In SQL
 

@@ -2,6 +2,7 @@ import type { IAnalyticType, IGeoRole, ISemanticType } from '../interfaces';
 import {
     IDateOrder,
     IParsedDate,
+    IParsedNumber,
     isCalendarDate,
     isEmptyCell,
     isLossyInteger,
@@ -18,6 +19,9 @@ import {
  *  - what the cells hold (`kind`): numbers, dates or text. A column only counts as numbers or dates when every cell that
  *    has a value can be read that way, so no cell is lost without the user asking for it.
  *  - what the column is for (`semanticType`, `analyticType`): a year is stored as a number but is not something to sum.
+ *
+ * Cells are taken in one after the other, so that a file does not have to be in memory as a whole. The result depends on
+ * the cells and their order, never on the portions they came in.
  */
 
 export type IColumnKind = 'number' | 'date' | 'text';
@@ -45,6 +49,14 @@ interface IRole {
     geoRole?: IGeoRole;
 }
 
+/** What a column is, and how its cells become the values to store. */
+export interface IColumnReading extends IRole {
+    toValue: (cell: unknown) => any;
+    /** What the values are. Cells that are numbers already stay as they are in a column of numbers, and so do texts in one of text. */
+    kind: IColumnKind;
+    notices: IColumnNotice[];
+}
+
 export interface IColumn extends IRole {
     values: any[];
     notices: IColumnNotice[];
@@ -64,32 +76,15 @@ interface IColumnProfile {
     notice?: IColumnNotice;
 }
 
-const SAMPLE_SIZE = 1000;
 /** From this share of readable cells on, a text column is reported as "mostly" numbers or dates. */
 const MOSTLY = 0.8;
 const MIN_CELLS_FOR_MOSTLY = 5;
+/** After this many cells that are no numbers, and more of them than numbers, the others are not worth reading. The same goes for dates. */
+const GIVE_UP_AFTER = 1000;
+const MAX_REMEMBERED_DATES = 10000;
 
-const isZeroDate = (cell: unknown) => typeof cell === 'string' && /^0{4}-00-00(?:[T ]00:00:00(?:\.0+)?)?$/.test(cell.trim());
+const isZeroDate = (cell: unknown) => typeof cell === 'string' && cell.charCodeAt(0) <= 48 && /^0{4}-00-00(?:[T ]00:00:00(?:\.0+)?)?$/.test(cell.trim());
 const isMissingDate = (cell: unknown) => isMissingCell(cell) || isZeroDate(cell);
-
-/** Up to `SAMPLE_SIZE` cells that have a value, spread over the column. */
-function sampleCells(cells: unknown[]): unknown[] {
-    if (cells.length <= SAMPLE_SIZE) return cells.filter((c) => !isMissingDate(c));
-    const step = cells.length / SAMPLE_SIZE;
-    const picked: unknown[] = [];
-    for (let i = 0; i < SAMPLE_SIZE; i++) {
-        const cell = cells[Math.floor(i * step)];
-        if (!isMissingDate(cell)) picked.push(cell);
-    }
-    if (picked.length > 0) return picked;
-    // a very sparse column: the spread missed every value
-    for (const cell of cells) {
-        if (!isMissingDate(cell) && picked.push(cell) >= SAMPLE_SIZE) break;
-    }
-    return picked;
-}
-
-const share = (cells: unknown[], test: (cell: unknown) => boolean) => cells.filter(test).length / cells.length;
 
 /** A cell to show in a message. */
 function text(cell: unknown): string {
@@ -97,131 +92,218 @@ function text(cell: unknown): string {
     return full.length > 40 ? `${full.slice(0, 40)}…` : full;
 }
 
-function profileNumbers(cells: unknown[]): IColumnProfile {
-    let total = 0;
-    let invalid = 0;
-    let firstInvalid: unknown;
-    let plain = true;
-    let lossy = false;
-    let bare = 0;
-    let bracketed = 0;
-    const units = new Set<string>();
-    for (const cell of cells) {
-        if (isMissingCell(cell)) continue;
-        total++;
-        const parsed = parseNumberCell(cell);
-        if (!parsed) {
-            if (invalid++ === 0) firstInvalid = cell;
-            continue;
+/** Reads dates, and remembers them: a column often has the same few days again and again. */
+function createDateReader() {
+    const known = new Map<string, IParsedDate | null>();
+    return (cell: unknown): IParsedDate | null => {
+        if (typeof cell !== 'string') return parseDateCell(cell);
+        let date = known.get(cell);
+        if (date === undefined) {
+            date = parseDateCell(cell);
+            if (known.size < MAX_REMEMBERED_DATES) known.set(cell, date);
         }
-        if (!parsed.plain) plain = false;
-        if (!lossy && isLossyInteger(cell)) lossy = true;
-        if (parsed.bracketed) bracketed++;
-        if (parsed.unit) units.add(parsed.unit);
-        else bare++;
-    }
-    // Zip codes and long ids are digits, but reading them as numbers changes them.
-    if (lossy) return { kind: 'text', plain: true };
-    // $5 next to €5, or 5% next to 5, are not on one scale.
-    if (units.size > 1 || (units.has('%') && bare > 0)) return { kind: 'text', plain: true };
-    // (1), (2), (3) are labels; between other numbers, (3) is a loss.
-    if (bracketed > 0 && bracketed === total - invalid) return { kind: 'text', plain: true };
-    if (invalid === 0) return { kind: 'number', plain };
-    return {
-        kind: 'text',
-        plain: true,
-        notice:
-            total >= MIN_CELLS_FOR_MOSTLY && (total - invalid) / total >= MOSTLY
-                ? { type: 'mostly_number', invalid, total, sample: text(firstInvalid) }
-                : undefined,
+        return date;
     };
 }
 
-function profileDates(cells: unknown[]): IColumnProfile {
-    let total = 0;
-    let invalid = 0;
-    let firstInvalid: unknown;
-    const fits = { mdy: 0, dmy: 0 };
-    let unordered = 0;
-    let undecided: string | undefined;
-    let dotted = true;
-    /** the distinct cells, as long as all of them are like 2010/11: a season, not a month */
-    const seasons = new Set<string>();
-    let onlySeasons = true;
-    for (const cell of cells) {
-        if (isMissingDate(cell)) continue;
-        total++;
-        const parsed = parseDateCell(cell);
-        if (!parsed) {
-            if (invalid++ === 0) firstInvalid = cell;
-            continue;
-        }
-        if (onlySeasons) {
-            const season = typeof cell === 'string' && /^\s*(\d{4})[-/](\d{2})\s*$/.exec(cell);
-            if (season && (Number(season[1]) + 1) % 100 === Number(season[2])) seasons.add(season[0]);
-            else onlySeasons = false;
-        }
-        if (!parsed.unordered) continue;
-        unordered++;
-        if (parsed.unordered !== '.') dotted = false;
-        const mdy = !!orderDate(parsed, 'mdy');
-        const dmy = !!orderDate(parsed, 'dmy');
-        if (mdy) fits.mdy++;
-        if (dmy) fits.dmy++;
-        if (mdy && dmy && parsed.month !== parsed.day) undecided ??= String(cell);
+/** Cells that could not be read: how many, and the first of them. */
+class Misfits {
+    count = 0;
+    /** Position in the column. */
+    at = Infinity;
+    cell: unknown;
+
+    add(at: number, cell: unknown) {
+        if (this.count++ > 0) return;
+        this.at = at;
+        this.cell = cell;
     }
-    const profile: IColumnProfile = { kind: 'date', plain: true };
-    if (unordered > 0) {
-        // Month first is the fallback, except for 31.12.2024: dots are only used by countries that put the day first.
-        if (fits.mdy === fits.dmy) profile.dateOrder = dotted ? 'dmy' : 'mdy';
-        else profile.dateOrder = fits.dmy > fits.mdy ? 'dmy' : 'mdy';
-        const misfits = unordered - Math.max(fits.mdy, fits.dmy);
-        if (misfits > 0) {
+}
+
+const isBetween = (n: number, low: number, high: number) => n >= low && n <= high;
+const isLikelyYear = (n: number) => isBetween(n, 1800, 2199);
+
+/** Whether a number can be a date in one of the ways to write dates as numbers. In the order they are preferred. */
+const NUMERIC_DATES: [INumericDate, (n: number) => boolean][] = [
+    [
+        'ymd',
+        (n) => Number.isInteger(n) && isLikelyYear(Math.floor(n / 10000)) && isCalendarDate(Math.floor(n / 10000), Math.floor(n / 100) % 100, n % 100),
+    ],
+    ['ym', (n) => Number.isInteger(n) && isLikelyYear(Math.floor(n / 100)) && isBetween(n % 100, 1, 12)],
+    ['year', (n) => Number.isInteger(n) && isLikelyYear(n)],
+    // 2001-09-09 to 2096-10-02, the years in which a unix time in seconds has ten digits and starts with 1 to 3
+    ['seconds', (n) => isBetween(n, 1e9, 4e9)],
+    ['milliseconds', (n) => isBetween(n, 1e12, 4e12)],
+];
+
+/** What is known about the cells of a column as numbers. */
+class NumberCells {
+    /** Cells that are not missing. */
+    total = 0;
+    readonly invalid = new Misfits();
+    /** As `invalid`, for a user who wants numbers: true and false can be 1 and 0. */
+    readonly unreadable = new Misfits();
+    min = Infinity;
+    max = -Infinity;
+    whole = true;
+    /** All are 0 or 1. */
+    flags = true;
+    private plain = true;
+    private lossy = false;
+    private bare = 0;
+    private bracketed = 0;
+    private readonly units = new Set<string>();
+    private numericDates = NUMERIC_DATES;
+
+    get readable() {
+        return this.total - this.invalid.count;
+    }
+
+    addInvalid(at: number, cell: unknown) {
+        this.total++;
+        this.invalid.add(at, cell);
+        if (typeof cell !== 'boolean' && !isZeroDate(cell)) this.unreadable.add(at, cell);
+    }
+
+    add({ value, unit, plain, bracketed }: IParsedNumber, cell: unknown) {
+        if (!plain) this.plain = false;
+        if (!this.lossy && isLossyInteger(cell)) this.lossy = true;
+        if (bracketed) this.bracketed++;
+        if (unit) this.units.add(unit);
+        this.addValue(value, !unit, typeof cell === 'string' ? /^\s*[01]\s*$/.test(cell) : value === 0 || value === 1);
+    }
+
+    /** Adds a number that was written just as JavaScript writes it. */
+    addPlain(value: number) {
+        if (Number.isInteger(value) && !Number.isSafeInteger(value) && /^-?\d+$/.test(String(value))) this.lossy = true;
+        this.addValue(value, true, value === 0 || value === 1);
+    }
+
+    private addValue(value: number, isBare: boolean, isFlag: boolean) {
+        this.total++;
+        if (isBare) this.bare++;
+        if (!isFlag) this.flags = false;
+        if (value < this.min) this.min = value;
+        if (value > this.max) this.max = value;
+        if (!Number.isInteger(value)) this.whole = false;
+        for (const [, fits] of this.numericDates) {
+            if (fits(value)) continue;
+            this.numericDates = this.numericDates.filter(([, stillFits]) => stillFits(value));
+            break;
+        }
+    }
+
+    /** Whether nothing so far keeps the column from being numbers. */
+    get areNumbers() {
+        return this.invalid.count === 0 && !this.lossy;
+    }
+
+    profile(): IColumnProfile {
+        const { total, invalid, units, bracketed } = this;
+        // Zip codes and long ids are digits, but reading them as numbers changes them.
+        if (this.lossy) return { kind: 'text', plain: true };
+        // $5 next to €5, or 5% next to 5, are not on one scale.
+        if (units.size > 1 || (units.has('%') && this.bare > 0)) return { kind: 'text', plain: true };
+        // (1), (2), (3) are labels; between other numbers, (3) is a loss.
+        if (bracketed > 0 && bracketed === this.readable) return { kind: 'text', plain: true };
+        // Says nothing about whether the numbers are meant as dates.
+        if (invalid.count === 0) return { kind: 'number', plain: this.plain, numericDate: this.numericDates[0]?.[0] };
+        return { kind: 'text', plain: true, notice: mostly('mostly_number', total, invalid) };
+    }
+}
+
+function mostly(type: 'mostly_number' | 'mostly_date', total: number, { count, cell }: Misfits): IColumnNotice | undefined {
+    if (total < MIN_CELLS_FOR_MOSTLY || (total - count) / total < MOSTLY) return undefined;
+    return { type, invalid: count, total, sample: text(cell) };
+}
+
+/** What is known about the cells of a column as dates. */
+class DateCells {
+    /** Cells that are not missing. */
+    total = 0;
+    private readonly invalid = new Misfits();
+    private readonly orders = {
+        mdy: { fits: 0, misfits: new Misfits(), hasTimes: false },
+        dmy: { fits: 0, misfits: new Misfits(), hasTimes: false },
+    };
+    private unordered = 0;
+    /** The first date that could be read in either order. */
+    private undecided: string | undefined;
+    private dotted = true;
+    /** As long as all cells are like 2010/11: a season, not a month. */
+    private onlySeasons = true;
+    private season: string | undefined;
+    private hasSeveralSeasons = false;
+
+    get readable() {
+        return this.total - this.invalid.count;
+    }
+
+    get invalidCount() {
+        return this.invalid.count;
+    }
+
+    add(date: IParsedDate | null, at: number, cell: unknown) {
+        this.total++;
+        if (!date) {
+            this.invalid.add(at, cell);
+            return;
+        }
+        if (this.onlySeasons) this.addSeason(cell);
+        const mdy = orderDate(date, 'mdy');
+        const dmy = orderDate(date, 'dmy');
+        if (date.time !== undefined) {
+            if (mdy) this.orders.mdy.hasTimes = true;
+            if (dmy) this.orders.dmy.hasTimes = true;
+        }
+        if (!date.unordered) return;
+        this.unordered++;
+        if (date.unordered !== '.') this.dotted = false;
+        if (mdy) this.orders.mdy.fits++;
+        else this.orders.mdy.misfits.add(at, cell);
+        if (dmy) this.orders.dmy.fits++;
+        else this.orders.dmy.misfits.add(at, cell);
+        if (mdy && dmy && date.month !== date.day) this.undecided ??= String(cell);
+    }
+
+    private addSeason(cell: unknown) {
+        const season = typeof cell === 'string' && /^\s*(\d{4})[-/](\d{2})\s*$/.exec(cell);
+        if (!season || (Number(season[1]) + 1) % 100 !== Number(season[2])) this.onlySeasons = false;
+        else if (this.season === undefined) this.season = season[0];
+        else if (this.season !== season[0]) this.hasSeveralSeasons = true;
+    }
+
+    profile(): IColumnProfile {
+        const { total, invalid, orders, dotted } = this;
+        if (this.onlySeasons && this.hasSeveralSeasons) return { kind: 'text', plain: true };
+        const profile: IColumnProfile = { kind: 'date', plain: true };
+        let misfits = invalid;
+        if (this.unordered > 0) {
+            const { mdy, dmy } = orders;
+            const isEven = mdy.fits === dmy.fits;
+            // Month first is the fallback, except for 31.12.2024: dots are only used by countries that put the day first.
+            profile.dateOrder = isEven ? (dotted ? 'dmy' : 'mdy') : dmy.fits > mdy.fits ? 'dmy' : 'mdy';
             // 13/01/2024 together with 01/13/2024: no single order reads both.
-            const order = profile.dateOrder;
-            invalid += misfits;
-            firstInvalid ??= cells.find((cell) => {
-                const parsed = isMissingDate(cell) ? null : parseDateCell(cell);
-                return parsed && !orderDate(parsed, order);
-            });
+            misfits = this.misfitsOf(profile.dateOrder);
+            if (isEven && !dotted) profile.ambiguous = this.undecided;
         }
-        if (fits.mdy === fits.dmy && !dotted && undecided !== undefined) {
-            profile.ambiguous = undecided;
-        }
+        if (misfits.count === 0) return profile;
+        return { ...profile, kind: 'text', notice: mostly('mostly_date', total, misfits) };
     }
-    if (onlySeasons && seasons.size > 1) return { kind: 'text', plain: true };
-    if (invalid === 0) return profile;
-    return {
-        ...profile,
-        kind: 'text',
-        notice:
-            total >= MIN_CELLS_FOR_MOSTLY && (total - invalid) / total >= MOSTLY
-                ? { type: 'mostly_date', invalid, total, sample: text(firstInvalid) }
-                : undefined,
-    };
-}
 
-/** Which way of writing dates as numbers all cells fit. Says nothing about whether they are meant as dates. */
-function numericDateOf(cells: unknown[]): INumericDate | undefined {
-    const candidates = new Set<INumericDate>(['ymd', 'ym', 'year', 'seconds', 'milliseconds']);
-    const between = (n: number, low: number, high: number) => n >= low && n <= high;
-    let seen = false;
-    for (const cell of cells) {
-        if (isMissingCell(cell)) continue;
-        const n = parseNumberCell(cell)?.value;
-        if (n === undefined) return undefined;
-        seen = true;
-        const whole = Number.isInteger(n);
-        const year = (x: number) => between(x, 1800, 2199);
-        if (!(whole && year(Math.floor(n / 10000)) && isCalendarDate(Math.floor(n / 10000), Math.floor(n / 100) % 100, n % 100))) candidates.delete('ymd');
-        if (!(whole && year(Math.floor(n / 100)) && between(n % 100, 1, 12))) candidates.delete('ym');
-        if (!(whole && year(n))) candidates.delete('year');
-        // 2001-09-09 to 2096-10-02, the years in which a unix time in seconds has ten digits and starts with 1 to 3
-        if (!between(n, 1e9, 4e9)) candidates.delete('seconds');
-        if (!between(n, 1e12, 4e12)) candidates.delete('milliseconds');
-        if (candidates.size === 0) return undefined;
+    /** The cells that are no dates in this order. */
+    misfitsOf(order: IDateOrder): Misfits {
+        const both = [this.invalid, this.orders[order].misfits].sort((a, b) => a.at - b.at);
+        const result = new Misfits();
+        result.count = both[0].count + both[1].count;
+        result.at = both[0].at;
+        result.cell = both[0].cell;
+        return result;
     }
-    return seen ? candidates.values().next().value : undefined;
+
+    hasTimes(order: IDateOrder) {
+        return this.orders[order].hasTimes;
+    }
 }
 
 const pad = (n: number, width = 2) => String(n).padStart(width, '0');
@@ -246,56 +328,14 @@ function readNumericDate(n: number, format: INumericDate): string | number {
     }
 }
 
-function toDates(cells: unknown[], profile: IColumnProfile, options: IColumnOptions): any[] {
-    const numericDate = profile.numericDate;
-    if (profile.kind === 'number') {
-        return cells.map((cell) => {
-            const n = isMissingCell(cell) ? undefined : parseNumberCell(cell)?.value;
-            if (n === undefined) return null;
-            return numericDate ? readNumericDate(n, numericDate) : n;
-        });
-    }
-    const order = options.dateOrder ?? profile.dateOrder ?? 'mdy';
-    const dates = cells.map((cell) => {
-        const parsed = isMissingDate(cell) ? null : parseDateCell(cell);
-        return parsed && orderDate(parsed, order);
-    });
-    // One way of writing for the whole column, because the rest of the app reads the format off a single value: days stay
-    // days ("2024-01-31"), and times of day become timestamps, which mean the same in every time zone and query engine.
-    const times = dates.some((d) => d && d.time !== undefined);
-    const offset = options.offset ?? new Date().getTimezoneOffset();
-    return dates.map((d) => {
-        if (!d) return null;
-        if (!times) return writeDate(d);
-        return Date.UTC(d.year, d.month - 1, d.day) + (d.time ?? 0) + (d.zone ?? offset) * 60000;
-    });
-}
-
-function toNumbers(cells: unknown[]): any[] {
-    return cells.map((cell) => {
-        if (isMissingCell(cell)) return null;
-        if (typeof cell === 'boolean') return Number(cell);
-        return parseNumberCell(cell)?.value ?? null;
-    });
+function toNumber(cell: unknown): number | null {
+    if (isMissingCell(cell)) return null;
+    if (typeof cell === 'boolean') return Number(cell);
+    return parseNumberCell(cell)?.value ?? null;
 }
 
 /** Text is kept to the letter; only an absent value becomes null, so that every row has the column. */
-const toText = (cells: unknown[]) => cells.map((cell) => (typeof cell === 'bigint' ? String(cell) : cell ?? null));
-
-function profileColumn(cells: unknown[]): IColumnProfile {
-    const sample = sampleCells(cells);
-    if (sample.length === 0) return { kind: 'text', plain: true };
-    // The full scan is only worth it when the sample leaves a chance. JSON booleans are no numbers here.
-    if (share(sample, (c) => parseNumberCell(c) !== null) >= MOSTLY) {
-        const profile = profileNumbers(cells);
-        if (profile.kind === 'number') profile.numericDate = numericDateOf(cells);
-        return profile;
-    }
-    if (share(sample, (c) => parseDateCell(c) !== null) >= MOSTLY) {
-        return profileDates(cells);
-    }
-    return { kind: 'text', plain: true };
-}
+const toText = (cell: unknown) => (typeof cell === 'bigint' ? String(cell) : cell ?? null);
 
 /** The words of a column name: "birthYear", "birth_year" and "Birth Year" all give birth, year. */
 function wordsOf(name: string): string[] {
@@ -341,19 +381,7 @@ const dimension = (semanticType: ISemanticType): IRole => ({ semanticType, analy
  * What a column of numbers is for. Numbers are measures unless both the name and the values say otherwise;
  * having few distinct values is no reason by itself, since real counts (children, rooms) have few as well.
  */
-function roleOfNumbers(cells: unknown[], name: string, numericDate: INumericDate | undefined): IRole {
-    let min = Infinity;
-    let max = -Infinity;
-    let whole = true;
-    let flags = true;
-    for (const cell of cells) {
-        if (isMissingCell(cell)) continue;
-        const n = parseNumberCell(cell)!.value;
-        if (n < min) min = n;
-        if (n > max) max = n;
-        if (!Number.isInteger(n)) whole = false;
-        if (typeof cell === 'string' ? !/^\s*[01]\s*$/.test(cell) : n !== 0 && n !== 1) flags = false;
-    }
+function roleOfNumbers({ min, max, whole, flags }: NumberCells, name: string, numericDate: INumericDate | undefined): IRole {
     const words = wordsOf(name);
     const last = words[words.length - 1] ?? '';
     const isRate = words.includes('per');
@@ -375,16 +403,143 @@ function roleOfNumbers(cells: unknown[], name: string, numericDate: INumericDate
     return MEASURE;
 }
 
-function unreadable(cells: unknown[], values: any[]): IColumnNotice[] {
-    let invalid = 0;
-    let total = 0;
-    let sample = '';
-    cells.forEach((cell, i) => {
-        if (isMissingDate(cell)) return;
-        total++;
-        if (values[i] === null && invalid++ === 0) sample = text(cell);
-    });
-    return invalid > 0 ? [{ type: 'unreadable', invalid, total, sample }] : [];
+const unreadable = (total: number, { count, cell }: Misfits): IColumnNotice[] =>
+    count > 0 ? [{ type: 'unreadable', invalid: count, total, sample: text(cell) }] : [];
+
+/** Takes in the cells of a column and then tells what the column is. */
+export class ColumnReader {
+    private readonly numbers = new NumberCells();
+    private readonly dates = new DateCells();
+    private readsNumbers = true;
+    private readsDates = true;
+    /** Some cells say that there is no value, like "NA". */
+    private hasMissingWords = false;
+    private count = 0;
+    private readonly readDate = createDateReader();
+
+    /**
+     * @param name the name of the column, used as a hint for what its numbers are for
+     */
+    constructor(
+        private readonly name: string,
+        private readonly options: IColumnOptions = {},
+    ) {}
+
+    /** Whether all cells so far are numbers that lose nothing when they are stored as such. */
+    get areNumbers() {
+        return this.readsNumbers && this.numbers.areNumbers;
+    }
+
+    add(cells: ArrayLike<unknown>) {
+        for (let i = 0; i < cells.length; i++) {
+            if (!this.readsNumbers && !this.readsDates) return;
+            this.addCell(cells[i]);
+        }
+    }
+
+    /** Does what `add` does for the texts of these numbers, `String` of each, without making them. */
+    addPlainNumbers(values: ArrayLike<number>) {
+        for (let i = 0; i < values.length; i++) {
+            const value = values[i];
+            const at = this.count++;
+            if (this.readsNumbers) this.numbers.addPlain(value);
+            if (this.readsDates) {
+                // The only digits that make a date of their own are 20240131.
+                const cell = isBetween(value, 18000101, 21991231) ? String(value) : value;
+                this.dates.add(this.readDate(cell), at, cell);
+            }
+            this.giveUp();
+        }
+    }
+
+    private addCell(cell: unknown) {
+        const at = this.count++;
+        if (isMissingCell(cell)) {
+            if (!this.hasMissingWords && !isEmptyCell(cell)) this.hasMissingWords = true;
+            return;
+        }
+        if (this.readsNumbers) {
+            const parsed = parseNumberCell(cell);
+            if (parsed) this.numbers.add(parsed, cell);
+            else this.numbers.addInvalid(at, cell);
+        }
+        if (this.readsDates && !isZeroDate(cell)) this.dates.add(this.readDate(cell), at, cell);
+        this.giveUp();
+    }
+
+    private giveUp() {
+        // What the user asked for is read to the end.
+        if (this.options.semanticType !== undefined) return;
+        const isHopeless = (invalid: number, readable: number) => invalid >= GIVE_UP_AFTER && invalid > readable;
+        if (this.readsNumbers && isHopeless(this.numbers.invalid.count, this.numbers.readable)) this.readsNumbers = false;
+        if (this.readsDates && isHopeless(this.dates.invalidCount, this.dates.readable)) this.readsDates = false;
+    }
+
+    private profile(): IColumnProfile {
+        const { numbers, dates, readsNumbers, readsDates } = this;
+        // Counted without 0000-00-00, which is no value in a column of dates.
+        const total = readsDates ? dates.total : numbers.total;
+        if (total > 0 && readsNumbers && numbers.readable / total >= MOSTLY) return numbers.profile();
+        if (total > 0 && readsDates && dates.readable / total >= MOSTLY) return dates.profile();
+        return { kind: 'text', plain: true };
+    }
+
+    finish(): IColumnReading {
+        const { numbers, dates, options } = this;
+        const chosen = options.semanticType;
+        let profile = this.profile();
+        // Dates that are too few to make it a date column still tell in which order they are written.
+        if (chosen === 'temporal' && profile.kind === 'text') profile = dates.profile();
+        const inferred: IRole =
+            profile.kind === 'number' ? roleOfNumbers(numbers, this.name, profile.numericDate) : dimension(profile.kind === 'date' ? 'temporal' : 'nominal');
+        const role: IRole =
+            chosen === undefined || chosen === inferred.semanticType
+                ? inferred
+                : { semanticType: chosen, analyticType: chosen === 'quantitative' ? 'measure' : 'dimension' };
+
+        switch (role.semanticType) {
+            case 'quantitative':
+                return { ...role, toValue: toNumber, kind: 'number', notices: chosen ? unreadable(dates.total, numbers.unreadable) : [] };
+            case 'temporal': {
+                if (profile.kind === 'number') return { ...role, ...this.numericDates(profile.numericDate), notices: [] };
+                const order = options.dateOrder ?? profile.dateOrder ?? 'mdy';
+                const notices = unreadable(dates.total, dates.misfitsOf(order));
+                if (profile.ambiguous !== undefined) notices.unshift({ type: 'ambiguous_date', order, sample: profile.ambiguous });
+                return { ...role, toValue: this.dateWriter(order), kind: 'date', notices };
+            }
+            default: {
+                // As numbers they sort and average as such, but only when that shows the same as the text. A user who chose
+                // categories may mean "NA" as one of them.
+                const asNumbers = profile.kind === 'number' && profile.plain && !(chosen !== undefined && this.hasMissingWords);
+                const notices = chosen === undefined && profile.notice ? [profile.notice] : [];
+                return { ...role, toValue: asNumbers ? toNumber : toText, kind: asNumbers ? 'number' : 'text', notices };
+            }
+        }
+    }
+
+    private numericDates(format: INumericDate | undefined): Pick<IColumnReading, 'toValue' | 'kind'> {
+        if (!format) return { toValue: toNumber, kind: 'number' };
+        const toValue = (cell: unknown) => {
+            const n = toNumber(cell);
+            return n === null ? null : readNumericDate(n, format);
+        };
+        return { toValue, kind: 'date' };
+    }
+
+    private dateWriter(order: IDateOrder) {
+        const { readDate } = this;
+        // One way of writing for the whole column, because the rest of the app reads the format off a single value: days stay
+        // days ("2024-01-31"), and times of day become timestamps, which mean the same in every time zone and query engine.
+        const hasTimes = this.dates.hasTimes(order);
+        const offset = this.options.offset ?? new Date().getTimezoneOffset();
+        return (cell: unknown): string | number | null => {
+            const parsed = isMissingDate(cell) ? null : readDate(cell);
+            const d = parsed && orderDate(parsed, order);
+            if (!d) return null;
+            if (!hasTimes) return writeDate(d);
+            return Date.UTC(d.year, d.month - 1, d.day) + (d.time ?? 0) + (d.zone ?? offset) * 60000;
+        };
+    }
 }
 
 /**
@@ -392,35 +547,8 @@ function unreadable(cells: unknown[], values: any[]): IColumnNotice[] {
  * @param name the name of the column, used as a hint for what its numbers are for
  */
 export function readColumn(cells: unknown[], name: string, options: IColumnOptions = {}): IColumn {
-    const chosen = options.semanticType;
-    let profile = profileColumn(cells);
-    // Dates that are too few to make it a date column still tell in which order they are written.
-    if (chosen === 'temporal' && profile.kind === 'text') profile = profileDates(cells);
-    const inferred: IRole =
-        profile.kind === 'number' ? roleOfNumbers(cells, name, profile.numericDate) : dimension(profile.kind === 'date' ? 'temporal' : 'nominal');
-    const role: IRole =
-        chosen === undefined || chosen === inferred.semanticType
-            ? inferred
-            : { semanticType: chosen, analyticType: chosen === 'quantitative' ? 'measure' : 'dimension' };
-
-    switch (role.semanticType) {
-        case 'quantitative': {
-            const values = toNumbers(cells);
-            return { ...role, values, notices: unreadable(cells, values) };
-        }
-        case 'temporal': {
-            const values = toDates(cells, profile, options);
-            const notices = unreadable(cells, values);
-            if (profile.ambiguous !== undefined) {
-                notices.unshift({ type: 'ambiguous_date', order: options.dateOrder ?? profile.dateOrder ?? 'mdy', sample: profile.ambiguous });
-            }
-            return { ...role, values, notices };
-        }
-        default: {
-            // As numbers they sort and average as such, but only when that shows the same as the text. A user who chose
-            // categories may mean "NA" as one of them.
-            const asNumbers = profile.kind === 'number' && profile.plain && !(chosen !== undefined && cells.some((c) => isMissingCell(c) && !isEmptyCell(c)));
-            return { ...role, values: asNumbers ? toNumbers(cells) : toText(cells), notices: chosen === undefined && profile.notice ? [profile.notice] : [] };
-        }
-    }
+    const reader = new ColumnReader(name, options);
+    reader.add(cells);
+    const { toValue, kind: _, ...column } = reader.finish();
+    return { ...column, values: cells.map((cell) => toValue(cell)) };
 }

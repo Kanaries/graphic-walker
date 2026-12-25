@@ -6,6 +6,7 @@ import Table from '../table';
 import { CommonStore } from '../../store/commonStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import Spinner from '../../components/spinner';
 import type { IColumnNotice } from '../../lib/inferColumn';
 
 interface IDataPreviewProps {
@@ -51,7 +52,14 @@ const FieldNotices: React.FC<IDataPreviewProps> = observer(({ commonStore }) => 
                         <span className="min-w-0 break-words">
                             <span className="font-medium">{name}</span> <span className="text-muted-foreground">{message}</span>
                         </span>
-                        <Button variant="outline" size="sm" className="ml-auto h-6 shrink-0 px-2" aria-label={`${action}: ${name}`} onClick={() => onAction(fid)}>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            className="ml-auto h-6 shrink-0 px-2"
+                            aria-label={`${action}: ${name}`}
+                            disabled={commonStore.tmpRereading !== null}
+                            onClick={() => onAction(fid)}
+                        >
                             {action}
                         </Button>
                     </li>
@@ -61,8 +69,34 @@ const FieldNotices: React.FC<IDataPreviewProps> = observer(({ commonStore }) => 
     );
 });
 
+/** Shows that a large file is read again after a change of a type. */
+const RereadStatus: React.FC<IDataPreviewProps> = observer(({ commonStore }) => {
+    const { t } = useTranslation('translation', { keyPrefix: 'DataSource.dialog.file' });
+    const { tmpRereading, tmpReadError, tmpDSName, tmpDSRawFields } = commonStore;
+    if (tmpRereading) {
+        const { fid, done } = tmpRereading;
+        const name = tmpDSRawFields.find((f) => f.fid === fid)?.name || fid;
+        return (
+            <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Spinner className="h-4 w-4" />
+                <span className="tabular-nums">{t('parsing_progress', { file: name, percent: Math.floor(done * 100) })}</span>
+                <Button variant="outline" size="sm" className="h-6 px-2" onClick={() => commonStore.cancelLoading()}>
+                    {t('cancel')}
+                </Button>
+            </div>
+        );
+    }
+    if (tmpReadError === null) return null;
+    return (
+        <p role="alert" className="flex items-center gap-1 text-xs text-destructive">
+            <ExclamationTriangleIcon className="h-4 w-4 shrink-0" />
+            {t('read_error_reason', { file: tmpDSName, message: tmpReadError })}
+        </p>
+    );
+});
+
 const DataPreview: React.FC<IDataPreviewProps> = ({ commonStore }) => {
-    const { tmpDSName, tmpDataSource, tmpDSRawFields } = commonStore;
+    const { tmpDSName, tmpRowCount, tmpDSRawFields } = commonStore;
     const { t } = useTranslation('translation', { keyPrefix: 'DataSource.dialog.preview' });
 
     return (
@@ -89,11 +123,11 @@ const DataPreview: React.FC<IDataPreviewProps> = ({ commonStore }) => {
                     className="w-48"
                 />
                 <span className="text-xs text-muted-foreground">
-                    {t('meta', { rows: tmpDataSource.length.toLocaleString(), cols: tmpDSRawFields.length })}
+                    {t('meta', { rows: tmpRowCount.toLocaleString(), cols: tmpDSRawFields.length })}
                 </span>
                 <Button
                     className="ml-auto"
-                    disabled={tmpDSName.trim().length === 0}
+                    disabled={tmpDSName.trim().length === 0 || commonStore.tmpRereading !== null}
                     onClick={() => {
                         commonStore.commitTempDS();
                     }}
@@ -101,6 +135,7 @@ const DataPreview: React.FC<IDataPreviewProps> = ({ commonStore }) => {
                     {t('use_data')}
                 </Button>
             </div>
+            <RereadStatus commonStore={commonStore} />
             <FieldNotices commonStore={commonStore} />
             <Table commonStore={commonStore} />
             <p className="text-xs text-muted-foreground">{t('tip')}</p>

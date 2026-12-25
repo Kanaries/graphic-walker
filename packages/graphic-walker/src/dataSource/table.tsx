@@ -11,11 +11,11 @@ interface TableProps {
 }
 
 const Table: React.FC<TableProps> = ({ commonStore, size = 10 }) => {
-    const { tmpDSRawFields, tmpDataSource, tmpDSReads, displayOffset } = commonStore;
+    const { tmpDSRawFields, tmpDataSource, tmpDSReads, tmpDataset, displayOffset } = commonStore;
 
     const metas = toJS(tmpDSRawFields);
 
-    const computation = React.useMemo(() => getComputation(tmpDataSource), [tmpDataSource]);
+    const computation = React.useMemo(() => tmpDataset?.computation ?? getComputation(tmpDataSource), [tmpDataset, tmpDataSource]);
 
     return (
         <div>

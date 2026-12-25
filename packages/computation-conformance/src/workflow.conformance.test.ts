@@ -713,6 +713,41 @@ describe('workflow computation conformance', () => {
         });
     });
 
+    test.each(['ascending', 'descending'] as const)('DVG-010: %s sort places null last', async (sort) => {
+        await expectConformance(
+            [
+                { segment: 'z', value: 1 },
+                { segment: null, value: 2 },
+                { segment: 'a', value: 3 },
+            ],
+            {
+                workflow: [
+                    { type: 'view', query: [{ op: 'raw', fields: ['segment', 'value'] }] },
+                    { type: 'sort', by: ['segment'], sort },
+                ],
+            },
+        );
+    });
+
+    test('count(*) in an expression counts rows, those without a value included', async () => {
+        await expectConformance(
+            [
+                { value: null, segment: 'A' },
+                { value: 4, segment: 'A' },
+                { value: 6, segment: 'B' },
+            ],
+            {
+                workflow: [
+                    {
+                        type: 'view',
+                        query: [{ op: 'aggregate', groupBy: ['segment'], measures: [{ field: 'sum(value) / count(*)', agg: 'expr', asFieldKey: 'mean' }] }],
+                    },
+                ],
+            },
+            { ordered: false },
+        );
+    });
+
     test('special-character fields survive SQL quoting', async () => {
         await expectConformance(
             [

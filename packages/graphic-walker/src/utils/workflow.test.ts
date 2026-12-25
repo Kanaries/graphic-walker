@@ -38,3 +38,13 @@ describe('toWorkflow with aggregate expressions', () => {
         expect(toWorkflow([], fields, [dim('Region')], [mea('Sales')], true, 'none').map((step) => step.type)).toEqual(['view']);
     });
 });
+
+describe('toWorkflow with fields that hold positions', () => {
+    const fields = [dim('City'), mea('Sales'), { ...mea('lat'), geoRole: 'latitude' as const }, { ...mea('lng'), geoRole: 'longitude' as const }];
+
+    test('queries only what is on the shelves', () => {
+        expect(toWorkflow([], fields, [], [], true, 'none')).toEqual([{ type: 'view', query: [{ op: 'raw', fields: [] }] }]);
+        const steps = toWorkflow([], fields, [dim('City')], [mea('Sales')], false, 'none');
+        expect(steps).toEqual([{ type: 'view', query: [{ op: 'raw', fields: ['City', 'Sales'] }] }]);
+    });
+});

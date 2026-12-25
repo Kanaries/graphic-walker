@@ -32,6 +32,7 @@ import { Item } from 'vega';
 import { Resizable } from 're-resizable';
 import { viewEncodingKeys } from '@/models/visSpec';
 import LoadingLayer from '@/components/loadingLayer';
+import { isRowPointMap, withPositionFields } from '@/lib/geo/positionFields';
 import { getTimeFormat } from '@/lib/inferMeta';
 import { unexceptedUTCParsedPatternFormats } from '@/lib/op/offset';
 import type { NativeRendererColors, NativeRendererHandle } from './nativeTypes';
@@ -85,9 +86,14 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps>(function (props, r
     const [encodings, setEncodings] = useState<DraggableFieldState>(emptyEncodings);
     const [viewData, setViewData] = useState<IRow[]>([]);
 
+    const queriedDimensions = useMemo(
+        () => (isRowPointMap(visualConfig) ? withPositionFields(viewDimensions, viewMeasures, draggableFieldState) : viewDimensions),
+        [viewDimensions, viewMeasures, draggableFieldState, visualConfig]
+    );
+
     const { viewData: data, loading: waiting } = useRenderer({
         allFields,
-        viewDimensions,
+        viewDimensions: queriedDimensions,
         viewMeasures,
         filters: viewFilters,
         defaultAggregated: visualConfig.defaultAggregated,

@@ -109,3 +109,40 @@ test('records with missing parts are imported', async ({ page }) => {
     await expect(column(dialog, 0)).toHaveText(['1', '2', 'null']);
     await expect(column(dialog, 1)).toHaveText(['null', 'Ann', 'null']);
 });
+
+test('a file large enough for the engine is read by the same rules, and again for another type', async ({ page }) => {
+    // More than 8 MB. The value that decides on a column can be the last one.
+    const rowCount = 150_000;
+    const filler = 'x'.repeat(40);
+    const lines = Array.from({ length: rowCount }, (_, i) => {
+        const zip = i === rowCount - 1 ? '02139' : String(10001 + (i % 80000));
+        const amount = i % 3 === 0 ? 'NA' : `"1,${200 + (i % 2)}"`;
+        return `${zip},${amount},0${1 + (i % 2)}/03/2024,${filler}`;
+    });
+    const dialog = await upload(page, 'large.csv', ['zip,amount,day,note', ...lines].join('\n'));
+    await expect(dialog.getByText('150,000 rows · 4 fields')).toBeVisible();
+    await expect(column(dialog, 0).first()).toHaveText('10001');
+    await expect(column(dialog, 1).nth(0)).toHaveText('null');
+    await expect(column(dialog, 1).nth(1)).toHaveText('1201');
+    await expect(column(dialog, 2).first()).toHaveText(/^2024-01-03/);
+    for (const [i, type] of ['nominal', 'quantitative', 'temporal', 'nominal'].entries()) await expect(typeOf(dialog, i)).toHaveAttribute('title', type);
+
+    await dialog.getByTestId('import-notices').getByRole('button', { name: 'Read as day/month/year' }).click();
+    await expect(column(dialog, 2).first()).toHaveText(/^2024-03-01/);
+    await typeOf(dialog, 1).click();
+    await page.getByRole('menuitemradio', { name: 'nominal' }).or(page.getByRole('menuitem', { name: 'nominal' })).click();
+    await expect(column(dialog, 1).nth(1)).toHaveText('1,201');
+    await expect(column(dialog, 2).first()).toHaveText(/^2024-03-01/);
+    await typeOf(dialog, 1).click();
+    await page.getByRole('menuitemradio', { name: 'quantitative' }).or(page.getByRole('menuitem', { name: 'quantitative' })).click();
+    await expect(column(dialog, 1).nth(1)).toHaveText('1201');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+
+    await dialog.getByRole('button', { name: 'Use This Dataset' }).click();
+    await expect(dialog).toBeHidden();
+    const [amount] = await page.evaluate(async () => {
+        const measures = (['mean', 'count'] as const).map((agg) => ({ field: 'gwc_1', agg, asFieldKey: agg }));
+        return window.imported!.computation({ workflow: [{ type: 'view', query: [{ op: 'aggregate', groupBy: [], measures }] }] });
+    });
+    expect(amount).toEqual({ mean: 1200.5, count: rowCount });
+});

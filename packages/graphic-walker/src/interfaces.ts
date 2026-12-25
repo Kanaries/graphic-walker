@@ -8,6 +8,8 @@ import { GWGlobalConfig } from './vis/theme';
 import { VizSpecStore } from './store/visualSpecStore';
 import { CommonStore } from './store/commonStore';
 import type { XOR } from 'ts-xor';
+import type { IColumnNotice } from './lib/inferColumn';
+import type { IDateOrder } from './lib/parseCell';
 
 export type DeepReadonly<T extends Record<keyof any, any>> = {
     readonly [K in keyof T]: T[K] extends Record<keyof any, any> ? DeepReadonly<T[K]> : T[K];
@@ -1125,8 +1127,36 @@ export const IDataSourceEventType = {
 
 export type IDataSourceListener = (event: number, datasetId: string) => void;
 
+/** A dataset kept in columns outside the main thread. Made for files too large to hold as an array of rows. */
+export interface IColumnarDataset {
+    readonly rowCount: number;
+    readonly meta: IMutField[];
+    readonly computation: IComputationFunction;
+    /** Reads a run of rows, for hosts that store or send the data themselves. */
+    readRows(offset: number, limit: number): Promise<IRow[]>;
+    /** What the user should know about a column before using the data, by fid. */
+    readonly notices?: Record<string, IColumnNotice[]>;
+    /**
+     * Reads the file again, with the types that the user has chosen for some columns, by fid. Gives another dataset and leaves this one as it is.
+     * Missing where the values were not read from text.
+     */
+    readAs?(
+        choices: Record<string, { semanticType?: ISemanticType; dateOrder?: IDateOrder }>,
+        options?: { onProgress?: (done: number) => void; signal?: AbortSignal },
+    ): Promise<IColumnarDataset>;
+    /** Frees the data. Safe to call twice; queries fail afterwards. */
+    dispose(): void;
+}
+
 export interface IDataSourceProvider {
     addDataSource(data: IRow[], meta: IMutField[], name: string): Promise<string>;
+    /**
+     * Takes a large uploaded file as a dataset in columns. Once the promise resolves the provider owns the dataset: it stays in memory, and
+     * partly on disk, until the provider calls its `dispose` or the page is closed. The providers of this package do so for datasets that an
+     * import replaces. For the others the host calls `dispose()` of the provider when it stops using it.
+     * Without this method large files are read into rows and go through `addDataSource`, as small ones always do.
+     */
+    addDataset?(dataset: IColumnarDataset, meta: IMutField[], name: string): Promise<string>;
     getDataSourceList(): Promise<{ name: string; id: string }[]>;
 
     getMeta(datasetId: string): Promise<IMutField[]>;

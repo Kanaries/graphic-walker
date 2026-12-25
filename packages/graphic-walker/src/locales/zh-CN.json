@@ -287,6 +287,11 @@
             "export_as_file": "保存到文件",
             "import_file": "导入文件"
         },
+        "errors": {
+            "add": "无法添加数据集。{{message}}",
+            "import": "无法导入文件。{{message}}",
+            "export": "无法保存文件。{{message}}"
+        },
         "dialog": {
             "create_data_source": "创建数据源",
             "or_demo": "或从示例数据集开始",
@@ -295,8 +300,11 @@
                 "drop_desc": "或点击选择文件",
                 "charset": "文件编码",
                 "parsing": "正在读取 {{file}}…",
+                "parsing_progress": "正在读取 {{file}}… {{percent}}%",
+                "cancel": "取消",
                 "unsupported": "不支持“{{file}}”的文件类型，请选择 .csv 或 .json 文件。",
-                "read_error": "无法读取“{{file}}”，请确认它是有效的 CSV 或 JSON 文件。"
+                "read_error": "无法读取“{{file}}”，请确认它是有效的 CSV 或 JSON 文件。",
+                "read_error_reason": "无法读取“{{file}}”。{{message}}"
             },
             "public": {
                 "loading": "正在加载…",

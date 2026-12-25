@@ -6,8 +6,11 @@ import { isNotEmpty } from '../../utils';
  */
 type Cells = readonly (number | null | undefined)[];
 
-/** The numbers to calculate with. Always a copy, so that callers may sort it; digits held as text are added, not joined. */
-const present = (cells: Cells): number[] => cells.filter(isNotEmpty).map((x) => (typeof x === 'string' ? Number(x) : x));
+/** Digits held as text are added, not joined. */
+export const toOperand = (cell: any) => (typeof cell === 'string' ? Number(cell) : cell);
+
+/** The numbers to calculate with. Always a copy, so that callers may sort it. */
+const present = (cells: Cells): number[] => cells.filter(isNotEmpty).map(toOperand);
 
 export function sum(cells: Cells): number | null {
     const nums = present(cells);
@@ -41,31 +44,44 @@ export function stdev(cells: Cells): number | null {
  * The extreme of the cells that are numbers, or that can be read as one. Text such as "N/A" next to numbers is no extreme;
  * a column of nothing but text, like days written as 2024-01-31, is compared as text.
  */
-function pick(cells: Cells, better: (a: number | string, b: number | string) => boolean): number | null {
-    let best: unknown = null;
-    let bestNumber: number | null = null;
-    let bestText: string | null = null;
-    for (const cell of cells as readonly unknown[]) {
-        if (cell === null || cell === undefined) continue;
-        const n = typeof cell === 'number' ? cell : cell === '' ? NaN : Number(cell);
-        if (!Number.isNaN(n)) {
-            if (bestNumber === null || better(n, bestNumber)) {
-                bestNumber = n;
-                best = typeof cell === 'string' ? n : cell;
-            }
-        } else if (typeof cell === 'string' && (bestText === null || better(cell, bestText))) {
-            bestText = cell;
+export interface IExtreme {
+    /** The best number so far, and the cell it came from. */
+    number: number | null;
+    cell: unknown;
+    text: string | null;
+}
+
+export const newExtreme = (): IExtreme => ({ number: null, cell: null, text: null });
+
+export const extremeOf = ({ number, cell, text }: IExtreme) => (number === null ? text : cell) as number | null;
+
+/** Takes in one more cell. Cells have to be fed in the order of the rows. */
+export function extendExtreme(extreme: IExtreme, cell: unknown, isMax: boolean) {
+    if (cell === null || cell === undefined) return;
+    const isBetter = (a: number | string, b: number | string) => (isMax ? a > b : a < b);
+    const number = typeof cell === 'number' ? cell : cell === '' ? NaN : Number(cell);
+    if (!Number.isNaN(number)) {
+        if (extreme.number === null || isBetter(number, extreme.number)) {
+            extreme.number = number;
+            extreme.cell = typeof cell === 'string' ? number : cell;
         }
+    } else if (typeof cell === 'string' && (extreme.text === null || isBetter(cell, extreme.text))) {
+        extreme.text = cell;
     }
-    return (bestNumber === null ? bestText : best) as number | null;
+}
+
+function pick(cells: Cells, isMax: boolean): number | null {
+    const extreme = newExtreme();
+    for (const cell of cells) extendExtreme(extreme, cell, isMax);
+    return extremeOf(extreme);
 }
 
 export function max(cells: Cells): number | null {
-    return pick(cells, (a, b) => a > b);
+    return pick(cells, true);
 }
 
 export function min(cells: Cells): number | null {
-    return pick(cells, (a, b) => a < b);
+    return pick(cells, false);
 }
 
 export function count(nums: any[]): number {

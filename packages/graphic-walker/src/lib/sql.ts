@@ -16,6 +16,17 @@ const aggregatorMap = {
     distinctCount,
 };
 
+/** Whether a call folds many values into one here, as opposed to a function the client cannot run. */
+export function isAggregateCall(call: parser.ExprCall): boolean {
+    return call.function.name in aggregatorMap;
+}
+
+/** `count(*)` is the number of rows. Anywhere else `*` stands for the first column. */
+export function isRowCount({ function: { name }, args }: parser.ExprCall): boolean {
+    const [argument] = args;
+    return name === 'count' && argument?.type === 'ref' && argument.name === '*';
+}
+
 export function parseSQLExpr(sql: string): parser.Expr {
     const ast = parser.parse(sql, 'expr');
     return ast;
@@ -656,7 +667,11 @@ const isSingleTruly = (x: unknown | [unknown]) => {
     return !!x;
 };
 
-function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (string | number | boolean | null) | (string | number | boolean | null)[] {
+/** Evaluates a parsed expression over rows or a data frame. Throws on what the client does not support. */
+export function evaluateExpr(
+    item: parser.Expr,
+    datas: IRow[] | Record<string, any[]>
+): (string | number | boolean | null) | (string | number | boolean | null)[] {
     const exec = (i: parser.Expr) => {
         switch (i.type) {
             case 'ref': {
@@ -665,8 +680,7 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                         throw new Error(`there is no field named ${i.name}`);
                     }
                     if (i.name === '*') {
-                        // stands for the rows themselves: a column could have missing values, which count() leaves out
-                        return datas.map(() => 1);
+                        return datas.map((r) => r[Object.keys(r)[0]]);
                     }
 
                     return datas.map((r) => r[i.name]);
@@ -675,7 +689,7 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                         throw new Error(`there is no field named ${i.name}`);
                     }
                     if (i.name === '*') {
-                        return datas[Object.keys(datas)[0]].map(() => 1);
+                        return datas[Object.keys(datas)[0]];
                     }
                     return datas[i.name];
                 }
@@ -776,8 +790,14 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                 }
             }
             case 'call': {
+                if (isRowCount(i)) {
+                    return datas instanceof Array ? datas.length : Object.values(datas)[0]?.length ?? 0;
+                }
                 if (i.function.name in aggregatorMap) {
-                    return aggregatorMap[i.function.name](exec(i.args[0]));
+                    const values = exec(i.args[0]);
+                    // A `case` over a single row gives its value instead of a list of one.
+                    const isSingleValue = !(values instanceof Array) && datas instanceof Array && datas.length === 1;
+                    return aggregatorMap[i.function.name](isSingleValue ? [values] : values);
                 } else if (i.function.name === 'coalesce' && i.args.length > 0) {
                     return i.args.map(exec).reduce((a, b) => performOp((x, y) => (isNotEmpty(x) ? x : y), a, b));
                 } else {
@@ -794,10 +814,10 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                             return i.else ? exec(i.else) : null;
                         }
                     } else {
-                        return datas.flatMap((r) => exprSQL(i, [r]));
+                        return datas.flatMap((r) => evaluateExpr(i, [r]));
                     }
                 } else {
-                    return exprSQL(i, dataframe2Dataset(datas));
+                    return evaluateExpr(i, dataframe2Dataset(datas));
                 }
             }
             default: {
@@ -809,5 +829,5 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
 }
 
 export function expr(sql: string, datas: IRow[] | Record<string, any[]>) {
-    return exprSQL(parseSQLExpr(sql), datas);
+    return evaluateExpr(parseSQLExpr(sql), datas);
 }

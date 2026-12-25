@@ -1,15 +1,13 @@
 import React, { useRef, useCallback, useState } from 'react';
-import { FileReader } from '@kanaries/web-data-loader';
 import { ArrowUpTrayIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 import { observer } from 'mobx-react-lite';
 import { useTranslation } from 'react-i18next';
-import { IRow } from '../../interfaces';
 import DropdownSelect from '../../components/dropdownSelect';
 import Spinner from '../../components/spinner';
+import { Button } from '@/components/ui/button';
 import { classNames } from '../../utils';
 import { charsetOptions } from './config';
-import { jsonReader } from './utils';
-import { dropBlankTail } from '../utils';
+import { goesToColumns, loadFileInto } from './loadFile';
 import { CommonStore } from '../../store/commonStore';
 
 interface IFileUploadProps {
@@ -20,7 +18,10 @@ const FileUpload: React.FC<IFileUploadProps> = ({ commonStore }) => {
     const fileRef = useRef<HTMLInputElement>(null);
     const dragCountRef = useRef(0);
     const [dragOver, setDragOver] = useState(false);
-    const [parsingFile, setParsingFile] = useState<string | null>(null);
+    const [parsingFile, setParsingFile] = useState<File | null>(null);
+    /** Share of a large file read so far, in whole percent. Null while unknown, as for files that are read in one go. */
+    const [percent, setPercent] = useState<number | null>(null);
+    const loadingRef = useRef<AbortSignal | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [encoding, setEncoding] = useState<string>('utf-8');
 
@@ -36,36 +37,40 @@ const FileUpload: React.FC<IFileUploadProps> = ({ commonStore }) => {
                 setError(t('unsupported', { file: name }));
                 return;
             }
+            const isLarge = goesToColumns(file, commonStore.provider);
+            const signal = commonStore.startLoading();
+            loadingRef.current = signal;
             setError(null);
-            setParsingFile(name);
-            const parsed: Promise<unknown> = isJSON
-                ? jsonReader(file)
-                : (FileReader.csvReader({
-                      file,
-                      config: { type: 'reservoirSampling', size: Infinity },
-                      onLoading: () => {},
-                      encoding,
-                  }).then((rows) => dropBlankTail(rows as IRow[])) as Promise<unknown>);
-            parsed
-                .then((data) => {
-                    if (!Array.isArray(data) || data.length === 0) {
-                        throw new Error('empty data');
-                    }
-                    commonStore.updateTempDS(data as IRow[]);
-                    if (commonStore.tmpDSRawFields.length === 0) {
-                        throw new Error('no fields');
-                    }
-                    commonStore.updateTempName(name.replace(/\.(csv|tsv|txt|json)$/i, ''));
-                })
-                .catch(() => {
-                    setError(t('read_error', { file: name }));
+            setParsingFile(file);
+            setPercent(null);
+            loadFileInto(commonStore, file, {
+                format: isJSON ? 'json' : 'csv',
+                encoding,
+                signal,
+                onProgress: (done) => {
+                    if (!signal.aborted) setPercent(Math.floor(done * 100));
+                },
+            })
+                .catch((err) => {
+                    if (signal.aborted) return;
+                    const message = isLarge && err instanceof Error ? err.message : '';
+                    setError(message ? t('read_error_reason', { file: name, message }) : t('read_error', { file: name }));
                 })
                 .finally(() => {
-                    setParsingFile(null);
+                    if (loadingRef.current === signal) {
+                        setParsingFile(null);
+                    }
                 });
         },
         [commonStore, encoding, t]
     );
+
+    const cancel = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        loadingRef.current = null;
+        commonStore.cancelLoading();
+        setParsingFile(null);
+    };
 
     const onDrop = useCallback(
         (e: React.DragEvent) => {
@@ -113,6 +118,7 @@ const FileUpload: React.FC<IFileUploadProps> = ({ commonStore }) => {
                 )}
                 onClick={openFilePicker}
                 onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         openFilePicker();
@@ -139,7 +145,14 @@ const FileUpload: React.FC<IFileUploadProps> = ({ commonStore }) => {
                 {parsingFile ? (
                     <>
                         <Spinner className="h-8 w-8 text-primary" />
-                        <p className="mt-2 font-medium text-foreground">{t('parsing', { file: parsingFile })}</p>
+                        <p className="mt-2 font-medium tabular-nums text-foreground">
+                            {percent === null ? t('parsing', { file: parsingFile.name }) : t('parsing_progress', { file: parsingFile.name, percent })}
+                        </p>
+                        {goesToColumns(parsingFile, commonStore.provider) && (
+                            <Button className="mt-1" size="sm" variant="outline" onClick={cancel}>
+                                {t('cancel')}
+                            </Button>
+                        )}
                     </>
                 ) : (
                     <>

@@ -1,5 +1,7 @@
-import type { IDataQueryPayload, IDataQueryWorkflowStep, IFilterFiledSimple, IRow } from "../interfaces";
+import type { IComputationFunction, IDataQueryPayload, IDataQueryWorkflowStep, IFilterFiledSimple, IRow } from "../interfaces";
 import { applyFilter, applySort, applyViewQuery, transformDataService } from "../services";
+import { isLargeData } from "../utils/largeRows";
+import { createRowsComputation, EngineUnavailableError } from "./engine";
 
 export const dataQueryClient = async (
     rawData: IRow[],
@@ -47,4 +49,32 @@ export const dataQueryClient = async (
     return res.slice(offset ?? 0, limit && limit > 0 ? (offset ?? 0) + limit : undefined);
 };
 
-export const getComputation = (rawData: IRow[]) => (payload: IDataQueryPayload) => dataQueryClient(rawData, payload.workflow, payload.offset, payload.limit)
+export interface IComputationOptions {
+    /**
+     * Where queries run:
+     * - `rows`: every step of a query copies its rows to a worker of its own.
+     * - `columnar`: the rows are copied once, as columns, to a worker that answers all queries.
+     * - `auto` (default): `columnar` from 200,000 cells on, `rows` below.
+     */
+    engine?: 'auto' | 'rows' | 'columnar';
+}
+
+/**
+ * Computes queries on an array of rows in the browser.
+ *
+ * With the columnar engine, every query checks whether the array was changed in place since it was copied: its length and the values of up to
+ * 512 rows spread over it. Changes to other rows are not noticed, so pass a new array after an edit, or use the `rows` engine.
+ */
+export const getComputation = (rawData: IRow[], { engine = 'auto' }: IComputationOptions = {}): IComputationFunction => {
+    const computeOnRows: IComputationFunction = (payload) => dataQueryClient(rawData, payload.workflow, payload.offset, payload.limit);
+    if (engine === 'rows') return computeOnRows;
+    return async (payload) => {
+        if (engine === 'auto' && !isLargeData(rawData)) return computeOnRows(payload);
+        try {
+            return await createRowsComputation(rawData)(payload);
+        } catch (error) {
+            if (error instanceof EngineUnavailableError) return computeOnRows(payload);
+            throw error;
+        }
+    };
+};

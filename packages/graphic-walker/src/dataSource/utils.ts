@@ -1,5 +1,5 @@
 import type { IMutField, IRow } from '../interfaces';
-import { IColumnNotice, IColumnOptions, readColumn } from '../lib/inferColumn';
+import { IColumnNotice, IColumnOptions, IColumnReading, readColumn } from '../lib/inferColumn';
 
 export interface IImportedDataset {
     dataSource: IRow[];
@@ -33,40 +33,71 @@ const MAX_NESTED_KEYS = 100;
  */
 const isKeyedByData = (node: IPathNode) => node.children.size > MAX_NESTED_KEYS && node.children.size > node.widest * 4;
 
+/** Where the cells of a column are within a row. */
+export interface IColumnPlace {
+    path: string[];
+    /** Records in its cells stay whole, as JSON text. Otherwise their keys are columns of their own. */
+    whole: boolean;
+}
+
 /**
- * The paths of all columns, over all rows: a JSON export leaves out the keys a record has no value for,
+ * Finds the columns, over all rows: a JSON export leaves out the keys a record has no value for,
  * so the first record alone does not tell. Nested objects are columns by their own keys.
  */
-export function columnPaths(rows: readonly unknown[]): string[][] {
-    const root = newNode();
-    const collect = (node: IPathNode, object: object) => {
+export class ColumnFinder {
+    private readonly root = newNode();
+    /** Goes up when a row may have changed the columns. */
+    version = 0;
+
+    add(rows: readonly unknown[]) {
+        for (const row of rows) {
+            // a row can also be a list of cells
+            if (isRecord(row) || Array.isArray(row)) this.collect(this.root, row);
+        }
+    }
+
+    private collect(node: IPathNode, object: object) {
         const keys = Object.keys(object);
-        if (keys.length > node.widest) node.widest = keys.length;
+        if (keys.length > node.widest) {
+            node.widest = keys.length;
+            this.version++;
+        }
         for (const key of keys) {
             let child = node.children.get(key);
-            if (!child) node.children.set(key, (child = newNode()));
+            if (!child) {
+                node.children.set(key, (child = newNode()));
+                this.version++;
+            }
             const value = object[key];
             if (value === null || value === undefined) continue;
-            if (isRecord(value)) collect(child, value);
-            else child.leaf = true;
+            if (isRecord(value)) this.collect(child, value);
+            else if (!child.leaf) {
+                child.leaf = true;
+                this.version++;
+            }
         }
-    };
-    for (const row of rows) {
-        // a row can also be a list of cells
-        if (isRecord(row) || Array.isArray(row)) collect(root, row);
     }
-    const paths: string[][] = [];
-    const list = (node: IPathNode, path: string[]) => {
-        node.children.forEach((child, key) => {
-            const childPath = path.concat(key);
-            // An object that is missing in some rows is no column of its own.
-            const whole = isKeyedByData(child);
-            if (child.leaf || whole || child.children.size === 0) paths.push(childPath);
-            if (!whole) list(child, childPath);
-        });
-    };
-    list(root, []);
-    return paths;
+
+    get columns(): IColumnPlace[] {
+        const columns: IColumnPlace[] = [];
+        const list = (node: IPathNode, path: string[]) => {
+            node.children.forEach((child, key) => {
+                const childPath = path.concat(key);
+                // An object that is missing in some rows is no column of its own.
+                const whole = isKeyedByData(child);
+                if (child.leaf || whole || child.children.size === 0) columns.push({ path: childPath, whole });
+                if (!whole) list(child, childPath);
+            });
+        };
+        list(this.root, []);
+        return columns;
+    }
+}
+
+export function columnPaths(rows: readonly unknown[]): string[][] {
+    const finder = new ColumnFinder();
+    finder.add(rows);
+    return finder.columns.map(({ path }) => path);
 }
 
 function cellAt(row: unknown, path: string[]): unknown {
@@ -79,7 +110,14 @@ function cellAt(row: unknown, path: string[]): unknown {
     return value;
 }
 
-/** The cells of one column. A record in a cell is either split into columns of its own, or kept as JSON text. */
+/** The cell of a row. A record in it is either split into columns of its own, or kept as JSON text. */
+export function readCell(row: unknown, { path, whole }: IColumnPlace): unknown {
+    const cell = cellAt(row, path);
+    if (!isRecord(cell)) return cell;
+    return whole ? JSON.stringify(cell) : undefined;
+}
+
+/** The cells of one column. */
 function cellsOf(rows: readonly unknown[], path: string[]): unknown[] {
     const cells = rows.map((row) => cellAt(row, path));
     if (!cells.some(isRecord)) return cells;
@@ -94,7 +132,24 @@ function cellsOf(rows: readonly unknown[], path: string[]): unknown[] {
     return cells.map((cell) => (isRecord(cell) ? (whole ? JSON.stringify(cell) : undefined) : cell));
 }
 
-const nameOf = (path: string[]) => path[path.length - 1];
+export const nameOf = (path: string[]) => path[path.length - 1];
+
+/** Names from a file can hold any character, so columns are stored under a safe id. */
+export const fidOf = (index: number) => `gwc_${index}`;
+
+export function fieldOf(path: string[], fid: string, { semanticType, analyticType, geoRole }: Pick<IColumnReading, 'semanticType' | 'analyticType' | 'geoRole'>, offset: number): IMutField {
+    return {
+        fid,
+        key: fid,
+        name: path.join('.'),
+        basename: nameOf(path),
+        semanticType,
+        analyticType,
+        path,
+        offset: semanticType === 'temporal' ? offset : undefined,
+        ...(geoRole ? { geoRole } : {}),
+    };
+}
 
 /** The line break at the end of a CSV file reads as one more row, which has as many cells as the others when there is one column. */
 export function dropBlankTail(rows: IRow[]): IRow[] {
@@ -115,21 +170,10 @@ export function transData(rows: readonly unknown[]): IImportedDataset {
     const notices: IImportedDataset['notices'] = {};
     if (paths.length === 0) return { dataSource: [], fields, notices };
     paths.forEach((path, i) => {
-        // Names from a file can hold any character, so columns are stored under a safe id.
-        const fid = `gwc_${i}`;
-        const { values, semanticType, analyticType, geoRole, notices: columnNotices } = importColumn(rows, path, { offset });
+        const fid = fidOf(i);
+        const { values, notices: columnNotices, ...role } = importColumn(rows, path, { offset });
         for (let r = 0; r < values.length; r++) dataSource[r][fid] = values[r];
-        fields.push({
-            fid,
-            key: fid,
-            name: path.join('.'),
-            basename: nameOf(path),
-            semanticType,
-            analyticType,
-            path,
-            offset: semanticType === 'temporal' ? offset : undefined,
-            ...(geoRole ? { geoRole } : {}),
-        });
+        fields.push(fieldOf(path, fid, role, offset));
         if (columnNotices.length > 0) notices[fid] = columnNotices;
     });
     return { dataSource, fields, notices };

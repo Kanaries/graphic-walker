@@ -13,6 +13,9 @@ import TransformDataWorker from './workers/transform.worker?worker&inline';
 import ViewQueryWorker from './workers/viewQuery.worker?worker&inline';
 import BuildMetricTableWorker from './workers/buildMetricTable.worker?worker&inline';
 import SortWorker from './workers/sort.worker?worker&inline';
+import EngineWorker from './computation/engine/engine.worker?worker&inline';
+
+export const createEngineWorker = (): Worker => new EngineWorker();
 
 function workerService<T, R>(worker: Worker, data: R): Promise<T> {
     return new Promise<T>((resolve, reject) => {

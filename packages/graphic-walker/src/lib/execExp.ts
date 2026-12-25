@@ -144,10 +144,15 @@ function execSQL(resKey: string, params: IExpParameter[], data: IDataFrame): IDa
     }
 }
 
+/** The columns are the keys of all rows, in the order they first appear. A row without a key gets `undefined` there. */
 export function dataset2DataFrame(dataset: IRow[]): IDataFrame {
     const dataFrame: IDataFrame = {};
     if (dataset.length === 0) return dataFrame;
-    Object.keys(dataset[0]).forEach((k) => {
+    const keys = new Set<string>();
+    for (const row of dataset) {
+        for (const key of Object.keys(row)) keys.add(key);
+    }
+    keys.forEach((k) => {
         dataFrame[k] = dataset.map((row) => row[k]);
     });
     return dataFrame;

@@ -24,24 +24,32 @@ function groupKeyOf(value: unknown): string {
     return `v${value}`;
 }
 
-/** The lengths keep the keys apart, whatever they contain. */
-function groupKeyOfRow(row: IRow, groupBy: string[]): string {
+/** Rows whose group-by values give the same key belong to one group. The lengths keep the keys apart, whatever they contain. */
+export function getGroupKey(values: readonly any[]): string {
+    if (values.length === 1) return groupKeyOf(values[0]);
     let key = '';
-    for (const field of groupBy) {
-        const part = groupKeyOf(row[field]);
+    for (const value of values) {
+        const part = groupKeyOf(value);
         key += `${part.length}:${part}`;
     }
     return key;
+}
+
+/** Dates as numbers. A missing or unreadable date has no time. */
+export function toTimes(values: readonly any[], offset?: number): (number | null)[] {
+    const toDate = newOffsetDate(offset);
+    return values.map((value) => {
+        const time = toDate(value as string | null)?.getTime();
+        return time === undefined || Number.isNaN(time) ? null : time;
+    });
 }
 
 export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
     const { groupBy, measures } = query;
     const ans: Map<string, IRow> = new Map();
     const groups: Map<string, IRow[]> = new Map();
-    const [onlyKey] = groupBy;
-    const keyOf = groupBy.length === 1 ? (row: IRow) => groupKeyOf(row[onlyKey]) : (row: IRow) => groupKeyOfRow(row, groupBy);
     for (let row of data) {
-        const gk = keyOf(row);
+        const gk = getGroupKey(groupBy.map((k) => row[k]));
 
         if (!groups.has(gk)) {
             groups.set(gk, []);
@@ -68,17 +76,8 @@ export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
                 }
                 aggRow[aggMeaKey] = result;
             } else {
-                const newDate = newOffsetDate(mea.offset);
-                const values: (number | null)[] = subGroup
-                    .map((r) => r[mea.field])
-                    .map((x) => {
-                        if (mea.format !== undefined) {
-                            // a missing or unreadable date has no time
-                            const time = newDate(x as string | null)?.getTime();
-                            return time === undefined || Number.isNaN(time) ? null : time;
-                        }
-                        return x;
-                    });
+                const cells = subGroup.map((r) => r[mea.field]);
+                const values: (number | null)[] = mea.format === undefined ? cells : toTimes(cells, mea.offset);
                 const aggregator = aggregatorMap[mea.agg] ?? sum;
                 aggRow[aggMeaKey] = aggregator(values);
             }
