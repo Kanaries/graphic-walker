@@ -164,6 +164,42 @@ npm i veaury -S
 
 完成。
 
+### 大数据集
+
+Graphic Walker 会把较大的数据按列保存在同一个 web worker 中，所有查询都由它完成。内存占用超过 256 MB 后，worker 会在页面打开期间把一部分数据转存到 IndexedDB。无需任何配置，以下数据会自动使用这种方式：
+
+- 在 `DataSourceSegmentComponent` 中通过**创建数据集**打开的 8 MB 及以上的 CSV 或 JSON 文件，页面不会持有它们的全部行数据。如果你使用自己实现的 data source provider，它需要提供 `addDataset` 方法。
+- 导入到本包自带 data source provider 的 8 MB 及以上的 Graphic Walker 文件，其中较小的数据集仍会成为普通的行数据，没有 `$schema` 的旧格式文件则全部成为行数据。
+- 单元格数（行数 × 字段数）达到 200,000 的行数组，无论是作为 `data` 传入，还是传给 `getComputation`。
+
+在自己的代码中打开文件，可以使用 `openFileDataset`：
+
+```tsx
+import { createRoot } from 'react-dom/client';
+import { GraphicWalker, openFileDataset } from '@kanaries/graphic-walker';
+
+async function exploreFile(file: File, container: HTMLElement) {
+    const dataset = await openFileDataset(file, { format: 'csv' }); // or 'json'
+    const root = createRoot(container);
+    root.render(<GraphicWalker fields={dataset.meta} computation={dataset.computation} />);
+
+    // 不再需要数据时调用，释放内存和磁盘空间。
+    return () => {
+        root.unmount();
+        dataset.dispose();
+    };
+}
+```
+
+`openFileDataset` 还支持 `encoding`（CSV 文件的编码）、`onProgress` 回调和用于取消的 `signal`。worker 无法启动时，它会以 `EngineUnavailableError` 拒绝；对已释放的数据集发起查询，会以 `DatasetClosedError` 拒绝。
+
+需要注意的限制：
+
+- 对从文件打开的数据集，结果超过 500 万个单元格的查询会被拒绝。请先聚合、筛选或设置行数上限。
+- 为了发现对行数组的原地修改，对大数组的每次查询都会检查数组长度，以及均匀分布的最多 512 行的值。其他修改不会被发现，所以修改后请传入新数组，或使用 `getComputation(rows, { engine: 'rows' })`。`engine` 默认为 `'auto'`；设为 `'columnar'` 时，小数组也会按列计算。
+- `createMemoryProvider()` 的 `exportData()` 不包含大数据集（按列保存的数据集）的行数据，`onExportFile()` 则包含全部内容。出于同样的原因，`createLocalStorageProvider()` 不会为下次访问保留这些行数据。
+- 如果页面设置了 Content Security Policy，需要允许 `blob:` worker（`worker-src blob:`），这与 Graphic Walker 的其他 worker 相同。
+
 ### TerseSpec：可手写的图表描述文法 🆕
 
 Graphic Walker 内部存储图表使用的是一种冗长的、面向机器的规范格式（`IChart`）：字段带生成的 id，每个通道、字段池、布局项都是显式的。**TerseSpec** 是叠在它上面的一层可手写文法——按字段*名*引用，由 `normalize()` 展开为任何组件都能接受的完整图表：

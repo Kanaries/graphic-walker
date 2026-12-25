@@ -12,7 +12,7 @@ interface IDataPreviewProps {
 }
 
 const DataPreview: React.FC<IDataPreviewProps> = ({ commonStore }) => {
-    const { tmpDSName, tmpDataSource, tmpDSRawFields } = commonStore;
+    const { tmpDSName, tmpRowCount, tmpDSRawFields } = commonStore;
     const { t } = useTranslation('translation', { keyPrefix: 'DataSource.dialog.preview' });
 
     return (
@@ -39,7 +39,7 @@ const DataPreview: React.FC<IDataPreviewProps> = ({ commonStore }) => {
                     className="w-48"
                 />
                 <span className="text-xs text-muted-foreground">
-                    {t('meta', { rows: tmpDataSource.length.toLocaleString(), cols: tmpDSRawFields.length })}
+                    {t('meta', { rows: tmpRowCount.toLocaleString(), cols: tmpDSRawFields.length })}
                 </span>
                 <Button
                     className="ml-auto"

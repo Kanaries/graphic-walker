@@ -281,6 +281,11 @@
             "export_as_file": "ファイルとして保存",
             "import_file": "Graphic Walkerファイルをインポート"
         },
+        "errors": {
+            "add": "データセットを追加できませんでした。{{message}}",
+            "import": "ファイルをインポートできませんでした。{{message}}",
+            "export": "ファイルを保存できませんでした。{{message}}"
+        },
         "dialog": {
             "create_data_source": "新しいデータソース",
             "or_demo": "またはサンプルデータセットを試す",
@@ -289,8 +294,11 @@
                 "drop_desc": "またはクリックしてファイルを選択",
                 "charset": "文字コード",
                 "parsing": "{{file}} を読み込み中…",
+                "parsing_progress": "{{file}} を読み込み中… {{percent}}%",
+                "cancel": "キャンセル",
                 "unsupported": "「{{file}}」は対応していない形式です。.csv または .json を選択してください。",
-                "read_error": "「{{file}}」を読み込めませんでした。有効な CSV / JSON ファイルか確認してください。"
+                "read_error": "「{{file}}」を読み込めませんでした。有効な CSV / JSON ファイルか確認してください。",
+                "read_error_reason": "「{{file}}」を読み込めませんでした。{{message}}"
             },
             "public": {
                 "loading": "読み込み中…",

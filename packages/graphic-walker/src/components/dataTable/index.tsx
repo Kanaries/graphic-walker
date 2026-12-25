@@ -298,13 +298,18 @@ const DataTable = forwardRef(
                     ],
                 }).then((v) => (v[0]?.count ?? 0) as number);
             let alive = true;
+            const onError = (err: unknown) => {
+                if (!alive) return;
+                console.error(err);
+                setStatLoading(false);
+            };
             countOf(filterRules).then((count) => {
                 if (!alive) return;
                 setTotal(count);
                 setStatLoading(false);
-            });
+            }, onError);
             if (filterRules.length > 0) {
-                countOf([]).then((count) => alive && setUnfilteredTotal(count));
+                countOf([]).then((count) => alive && setUnfilteredTotal(count), onError);
             }
             return () => {
                 alive = false;

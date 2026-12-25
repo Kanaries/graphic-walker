@@ -82,6 +82,28 @@ describe('explain engine', () => {
         expect(byType['unique-mark'].explanations).toHaveLength(1);
     });
 
+    it('skips a candidate whose query fails and still analyzes the others', async () => {
+        const computation = async (payload: IDataQueryPayload): Promise<IRow[]> => {
+            if (JSON.stringify(payload) === JSON.stringify(PAYLOAD_A)) throw new Error('too many groups');
+            return [{ x: 1 }];
+        };
+        const analyze = jest.fn((_ctx: IExplainContext, results: IRow[][]) => makeExplainer('unique-mark', []).analyze(_ctx, results.filter((rows) => rows.length > 0)));
+        const explainer: IExplainer = { ...makeExplainer('unique-mark', [PAYLOAD_A, PAYLOAD_B]), analyze };
+        const [result] = await explainMarkAll(CTX, computation, [explainer]);
+        expect(analyze).toHaveBeenCalledWith(CTX, [[], [{ x: 1 }]]);
+        expect(result.status).toBe('ok');
+        expect(result.explanations).toHaveLength(1);
+    });
+
+    it('reports a failed query when the explainer found nothing', async () => {
+        const computation = async (): Promise<IRow[]> => {
+            throw new Error('too many groups');
+        };
+        const explainer: IExplainer = { ...makeExplainer('extreme-value', [PAYLOAD_A, PAYLOAD_B]), analyze: () => [] };
+        const [result] = await explainMarkAll(CTX, computation, [explainer]);
+        expect(result).toEqual({ explainer: 'extreme-value', status: 'error', reason: 'too many groups', explanations: [] });
+    });
+
     it('streams results in completion order, not registration order', async () => {
         const computation = async (payload: IDataQueryPayload): Promise<IRow[]> => {
             const isSlow = JSON.stringify(payload).includes('slow');

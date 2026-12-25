@@ -288,6 +288,11 @@
             "export_as_file": "Save As File",
             "import_file": "Import Graphic Walker File"
         },
+        "errors": {
+            "add": "The dataset could not be added. {{message}}",
+            "import": "The file could not be imported. {{message}}",
+            "export": "The file could not be saved. {{message}}"
+        },
         "dialog": {
             "create_data_source": "New Data Source",
             "or_demo": "or try a sample dataset",
@@ -296,8 +301,11 @@
                 "drop_desc": "or click to browse your files",
                 "charset": "Charset",
                 "parsing": "Reading {{file}}…",
+                "parsing_progress": "Reading {{file}}… {{percent}}%",
+                "cancel": "Cancel",
                 "unsupported": "\"{{file}}\" is not supported. Please choose a .csv or .json file.",
-                "read_error": "Could not read \"{{file}}\". Make sure it is a valid CSV or JSON file."
+                "read_error": "Could not read \"{{file}}\". Make sure it is a valid CSV or JSON file.",
+                "read_error_reason": "Could not read \"{{file}}\". {{message}}"
             },
             "public": {
                 "loading": "Loading…",

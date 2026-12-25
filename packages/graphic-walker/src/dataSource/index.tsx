@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import { useTranslation } from 'react-i18next';
+import { ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 import { downloadBlob } from '../utils/save';
 import GwFile from './dataSelection/gwFile';
 import DataSelection from './dataSelection';
 import DropdownSelect from '../components/dropdownSelect';
 import { IUIThemeConfig, IComputationFunction, IDarkMode, IDataSourceEventType, IDataSourceProvider, IMutField, IThemeKey } from '../interfaces';
+import { sweepOrphanedStorage } from '../computation/engine';
 import { syncProviderSpecs } from './syncSpecs';
 import { ShadowDom } from '../shadow-dom';
 import { CommonStore } from '../store/commonStore';
@@ -23,18 +25,41 @@ interface DSSegmentProps {
     selectedId: string;
     onSelectId: (value: string) => void;
     onSave?: () => Promise<Blob>;
-    onLoad?: (file: File) => void;
+    onLoad?: (file: File) => Promise<void>;
+}
+
+interface IFileError {
+    task: 'import' | 'export';
+    message: string;
 }
 
 const DataSourceSegment: React.FC<DSSegmentProps> = observer((props) => {
     const { commonStore, dataSources, onSelectId, selectedId, onLoad, onSave } = props;
     const gwFileRef = useRef<HTMLInputElement>(null);
     const { t } = useTranslation();
+    const [fileError, setFileError] = useState<IFileError | null>(null);
+    const [runningTask, setRunningTask] = useState<IFileError['task'] | null>(null);
 
-    const { showDSPanel } = commonStore;
+    const runFileTask = async (task: IFileError['task'], run: () => Promise<void>) => {
+        setFileError(null);
+        commonStore.clearCommitError();
+        setRunningTask(task);
+        try {
+            await run();
+        } catch (error) {
+            setFileError({ task, message: error instanceof Error ? error.message : String(error) });
+        } finally {
+            setRunningTask(null);
+        }
+    };
+
+    const { showDSPanel, commitError } = commonStore;
+    const errorText = fileError
+        ? t(`DataSource.errors.${fileError.task}`, { message: fileError.message })
+        : commitError !== null && t('DataSource.errors.add', { message: commitError });
     return (
         <div className="font-sans gap-2 flex flex-wrap items-center m-4 p-4 border rounded-md">
-            {props.onLoad && <GwFile onImport={props.onLoad} fileRef={gwFileRef} />}
+            {onLoad && <GwFile onImport={(file) => runFileTask('import', () => onLoad(file))} fileRef={gwFileRef} />}
             {/* <label className="text-xs mr-1 whitespace-nowrap self-center h-4">
                 {t("DataSource.labels.cur_dataset")}
             </label> */}
@@ -51,6 +76,7 @@ const DataSourceSegment: React.FC<DSSegmentProps> = observer((props) => {
             <Button
                 size="sm"
                 onClick={() => {
+                    setFileError(null);
                     commonStore.startDSBuildingTask();
                 }}
             >
@@ -60,18 +86,17 @@ const DataSourceSegment: React.FC<DSSegmentProps> = observer((props) => {
                 <Button
                     size="sm"
                     variant="outline"
-                    onClick={async () => {
-                        const blob = await onSave();
-                        downloadBlob(blob, 'graphic-walker-notebook.json');
-                    }}
+                    disabled={runningTask !== null}
+                    onClick={() => runFileTask('export', async () => downloadBlob(await onSave(), 'graphic-walker-notebook.json'))}
                 >
                     {t('DataSource.buttons.export_as_file')}
                 </Button>
             )}
-            {props.onLoad && (
+            {onLoad && (
                 <Button
                     size="sm"
                     variant="outline"
+                    disabled={runningTask !== null}
                     onClick={() => {
                         if (gwFileRef.current) {
                             gwFileRef.current.click();
@@ -80,6 +105,12 @@ const DataSourceSegment: React.FC<DSSegmentProps> = observer((props) => {
                 >
                     {t('DataSource.buttons.import_file')}
                 </Button>
+            )}
+            {errorText && (
+                <p role="alert" className="flex items-center gap-1 text-xs text-destructive">
+                    <ExclamationTriangleIcon className="h-4 w-4 shrink-0" />
+                    {errorText}
+                </p>
             )}
             <Dialog
                 onOpenChange={() => {
@@ -98,14 +129,20 @@ const DataSourceSegment: React.FC<DSSegmentProps> = observer((props) => {
     );
 });
 
-function once<T extends (...args: any[]) => any>(register: (x: T) => () => void, cb: T) {
-    const disposer = { current: () => {} };
-    const newCB = (...args: Parameters<T>) => {
-        const result = cb(...args);
-        disposer.current();
-        return result;
-    };
-    disposer.current = register(newCB as T);
+/** Imports a file and gives the first dataset of the new list. The list event tells when it is there, as `onImportFile` need not return a promise. */
+async function importInto(provider: IDataSourceProvider, importFile: (file: File) => unknown, file: File, onImported: (datasetId: string) => void) {
+    const stopListening = provider.registerCallback((e) => {
+        if (e & IDataSourceEventType.updateList) {
+            stopListening();
+            provider.getDataSourceList().then(([first]) => first && onImported(first.id));
+        }
+    });
+    try {
+        await importFile(file);
+    } catch (error) {
+        stopListening();
+        throw error;
+    }
 }
 
 const DataSourceThemeContext = composeContext({ themeContext, vegaThemeContext, portalContainerContext });
@@ -133,6 +170,10 @@ export function DataSourceSegmentComponent(props: {
         syncSpecs: () => void;
     }) => React.ReactNode;
 }) {
+    useEffect(() => {
+        sweepOrphanedStorage();
+    }, []);
+
     const [selectedId, setSelectedId] = useState('');
     const [datasetList, setDatasetList] = useState<{ name: string; id: string }[]>([]);
     useEffect(() => {
@@ -200,17 +241,12 @@ export function DataSourceSegmentComponent(props: {
         commonStore.setDisplayOffset(props.displayOffset);
     }, [props.displayOffset, commonStore]);
 
+    useEffect(() => () => commonStore.releaseTempDataset(), [commonStore]);
+
     const onLoad = useMemo(() => {
         const importFile = props.provider.onImportFile;
         if (importFile) {
-            return (file: File) => {
-                importFile(file);
-                once(props.provider.registerCallback, (e) => {
-                    if (e & IDataSourceEventType.updateList) {
-                        props.provider.getDataSourceList().then(([first]) => setSelectedId(first.id));
-                    }
-                });
-            };
+            return (file: File) => importInto(props.provider, importFile, file, setSelectedId);
         }
     }, [props.provider]);
 

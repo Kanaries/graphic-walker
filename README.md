@@ -209,6 +209,42 @@ const YourChart: React.FC<IYourChartProps> = props => {
 export default YourChart;
 ```
 
+### Large datasets
+
+Graphic Walker keeps large data in columns in a single web worker, which answers all queries on it. Past 256 MB of memory, the worker moves part of the data to IndexedDB while the page is open. You don't have to turn this on. It applies to:
+
+- CSV and JSON files of 8 MB and more opened with **Create Dataset** in `DataSourceSegmentComponent`. The page never holds all of their rows. If you wrote your own data source provider, it needs the `addDataset` method for this.
+- Graphic Walker files of 8 MB and more imported into the data source providers of this package. Their small datasets become ordinary rows, as do all datasets of files in the old format without a `$schema`.
+- Arrays of rows with 200,000 cells (rows × fields) and more, whether you pass them as `data` or to `getComputation`.
+
+Use `openFileDataset` to open a file from your own code:
+
+```tsx
+import { createRoot } from 'react-dom/client';
+import { GraphicWalker, openFileDataset } from '@kanaries/graphic-walker';
+
+async function exploreFile(file: File, container: HTMLElement) {
+    const dataset = await openFileDataset(file, { format: 'csv' }); // or 'json'
+    const root = createRoot(container);
+    root.render(<GraphicWalker fields={dataset.meta} computation={dataset.computation} />);
+
+    // Call this when the data is no longer needed. It frees the memory and the disk space.
+    return () => {
+        root.unmount();
+        dataset.dispose();
+    };
+}
+```
+
+`openFileDataset` also takes an `encoding` for CSV files, an `onProgress` callback and an abort `signal`. It rejects with an `EngineUnavailableError` if the worker cannot start. Queries on a disposed dataset reject with a `DatasetClosedError`.
+
+Some limits to know about:
+
+- Queries on a dataset opened from a file are refused if their result has more than 5 million cells. Aggregate, filter or set a row limit instead.
+- To notice rows you edited in place, each query on a large array checks its length and the values of up to 512 rows spread over it. Other edits go unnoticed, so pass a new array after an edit, or use `getComputation(rows, { engine: 'rows' })`. The `engine` option is `'auto'` by default; `'columnar'` uses columns for small arrays too.
+- `exportData()` of `createMemoryProvider()` leaves out the rows of large datasets, those kept in columns. `onExportFile()` contains everything. For the same reason `createLocalStorageProvider()` does not keep these rows for the next visit.
+- If your page has a Content Security Policy, it has to allow `blob:` workers (`worker-src blob:`), as for the other workers of Graphic Walker.
+
 ### TerseSpec: write charts by hand 🆕
 
 Charts in Graphic Walker are stored in a canonical spec format (`IChart`) that is verbose and machine-oriented: fields carry generated ids, and every channel, pool and layout knob is explicit. **TerseSpec** is a hand-writable authoring grammar on top of it — you reference fields by *name*, and `normalize()` expands the terse spec into a full canonical chart that any component accepts:
