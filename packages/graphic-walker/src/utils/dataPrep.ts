@@ -1,5 +1,6 @@
 import { IMutField, IRow } from "../interfaces";
 import { isPlainObject } from "./is-plain-object";
+import { fingerprintRows, isLargeData, matchesFingerprint, type IRowsFingerprint } from "./largeRows";
 
 function updateRowKeys(data: IRow[], keyEncodeList: { from: string[]; to: string }[]): IRow[] {
     return data.map((row) => {
@@ -27,6 +28,19 @@ function parseColumnMetas(metas: IMutField[]) {
     });
 }
 
+/** The last guarded copy of each large array. Making it again would cost time, and a second copy in the engine. */
+const guardedCopies = new WeakMap<IRow[], { mapping: string; fingerprint: IRowsFingerprint; safeData: IRow[] }>();
+
+function guardRows(data: IRow[], keyEncodeList: { from: string[]; to: string }[]): IRow[] {
+    if (!isLargeData(data)) return updateRowKeys(data, keyEncodeList);
+    const mapping = JSON.stringify(keyEncodeList);
+    const copy = guardedCopies.get(data);
+    if (copy?.mapping === mapping && matchesFingerprint(data, copy.fingerprint)) return copy.safeData;
+    const safeData = updateRowKeys(data, keyEncodeList);
+    guardedCopies.set(data, { mapping, fingerprint: fingerprintRows(data), safeData });
+    return safeData;
+}
+
 export function guardDataKeys(
     data: IRow[],
     metas: IMutField[]
@@ -39,7 +53,7 @@ export function guardDataKeys(
         from: metas[i].path ?? [metas[i].fid],
         to: f.fid,
     }));
-    const safeData = updateRowKeys(data, keyEncodeList);
+    const safeData = guardRows(data, keyEncodeList);
     return {
         safeData,
         safeMetas,
