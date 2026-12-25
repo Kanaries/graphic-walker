@@ -1,5 +1,7 @@
 import React, { useContext, useMemo, useEffect, createContext } from 'react';
 import { VizSpecStore } from './visualSpecStore';
+import { computeWithin } from '../computation/engine/activity';
+import { DatasetClosedError } from '../computation/engine/client';
 import { IComputationFunction, IDefaultConfig, IDefaultUIConfig, IMutField, IRow, ISegmentKey } from '../interfaces';
 
 function createKeepAliveContext<T, U extends any[]>(create: (...args: U) => T) {
@@ -104,19 +106,14 @@ export function useCompututaion() {
 }
 
 export function withTimeout<T extends any[], U>(f: (...args: T) => Promise<U>, timeout: number) {
-    return (...args: T) =>
-        Promise.race([
-            f(...args),
-            new Promise<never>((_, reject) => {
-                setTimeout(() => reject(new Error('timeout')), timeout);
-            }),
-        ]);
+    return (...args: T) => computeWithin(timeout, () => f(...args), 'timeout');
 }
 
 export function withErrorReport<T extends any[], U>(f: (...args: T) => Promise<U>, onError: (err: string | Error) => void) {
     return (...args: T) =>
         f(...args).catch((err) => {
-            onError(err);
+            // Whoever closed the dataset does not need its results any more.
+            if (!(err instanceof DatasetClosedError)) onError(err);
             throw err;
         });
 }

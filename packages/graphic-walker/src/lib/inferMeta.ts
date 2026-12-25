@@ -34,40 +34,31 @@ export function getTimeFormat(data: string | number) {
     return '';
 }
 
+/** Whether the text is written in one of the common date formats. */
+export function isDateTimeText(text: string): boolean {
+    return COMMON_TIME_FORMAT.some((format) => format.test(text));
+}
+
 /**
  * check if this array is a date time array based on some common date format
  * @param data string array
  * @returns
  */
 export function isDateTimeArray(data: string[]): boolean {
-    let isDateTime = true;
-    for (let d of data) {
-        let isDateTimeItem = false;
-        for (let r of COMMON_TIME_FORMAT) {
-            if (r.test(d)) {
-                isDateTimeItem = true;
-                break;
-            }
-        }
-        if (!isDateTimeItem) {
-            isDateTime = false;
-            break;
-        }
+    return data.every((text) => isDateTimeText(text));
+}
+
+/** Whether the value is a number already or can be converted into one. */
+export function isNumericValue(item: any): boolean {
+    if (typeof item === 'number') {
+        return true;
     }
-    return isDateTime;
+    const number = Number(item);
+    return !isNaN(number) && isFinite(item);
 }
 
 export function isNumericArray(data: any[]): boolean {
-    return data.every((item) => {
-        // Check if the item is already a number
-        if (typeof item === 'number') {
-            return true;
-        }
-
-        // Check if the item can be converted into a number
-        const number = Number(item);
-        return !isNaN(number) && isFinite(item);
-    });
+    return data.every((item) => isNumericValue(item));
 }
 
 function inferAnalyticTypeFromSemanticType(semanticType: ISemanticType): IAnalyticType {

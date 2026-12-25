@@ -128,6 +128,42 @@ const YourChart: React.FC = props => {
 export default YourChart;
 ```
 
+### 大規模データセット
+
+Graphic Walker は大きなデータを 1 つの Web Worker の中に列単位で保持し、すべてのクエリをそこで計算します。メモリ使用量が 256 MB を超えると、ページを開いている間、Worker はデータの一部を IndexedDB に移します。設定は不要で、次のデータに自動的に適用されます：
+
+- `DataSourceSegmentComponent` の**データセットを作成**から開いた 8 MB 以上の CSV・JSON ファイル。ページがすべての行データを保持することはありません。独自の data source provider を使う場合は、`addDataset` メソッドが必要です。
+- 本パッケージの data source provider にインポートした 8 MB 以上の Graphic Walker ファイル。その中の小さなデータセットは通常の行データになります。`$schema` のない旧形式のファイルでは、すべてのデータセットが行データになります。
+- セル数（行数 × フィールド数）が 200,000 以上の行の配列。`data` として渡した場合も、`getComputation` に渡した場合も対象です。
+
+自分のコードからファイルを開くには、`openFileDataset` を使います：
+
+```tsx
+import { createRoot } from 'react-dom/client';
+import { GraphicWalker, openFileDataset } from '@kanaries/graphic-walker';
+
+async function exploreFile(file: File, container: HTMLElement) {
+    const dataset = await openFileDataset(file, { format: 'csv' }); // or 'json'
+    const root = createRoot(container);
+    root.render(<GraphicWalker fields={dataset.meta} computation={dataset.computation} />);
+
+    // データが不要になったら呼び出し、メモリとディスク領域を解放します。
+    return () => {
+        root.unmount();
+        dataset.dispose();
+    };
+}
+```
+
+`openFileDataset` には、CSV ファイルの `encoding`、`onProgress` コールバック、中断用の `signal` も渡せます。Worker を起動できない場合は `EngineUnavailableError` で、解放済みのデータセットへのクエリは `DatasetClosedError` で reject されます。
+
+次の制限があります：
+
+- ファイルから開いたデータセットでは、結果が 500 万セルを超えるクエリは拒否されます。集計やフィルターを使うか、行数の上限を設定してください。
+- 配列を直接書き換えた場合に備えて、大きな配列へのクエリは毎回、配列の長さと、全体から均等に選んだ最大 512 行の値を確認します。それ以外の変更は検出されないため、変更後は新しい配列を渡すか、`getComputation(rows, { engine: 'rows' })` を使ってください。`engine` の既定値は `'auto'` です。`'columnar'` にすると、小さな配列も列単位で計算します。
+- `createMemoryProvider()` の `exportData()` には、大規模データセット（列単位で保持しているもの）の行データは含まれません。`onExportFile()` にはすべてが含まれます。同じ理由で、`createLocalStorageProvider()` はこれらの行データを次回の訪問まで保持しません。
+- ページに Content Security Policy を設定している場合は、Graphic Walker の他の Worker と同じく、`blob:` の Worker を許可する必要があります（`worker-src blob:`）。
+
 ### TerseSpec：手書きできるチャート記述文法 🆕
 
 Graphic Walker が内部で保存するチャート仕様（`IChart`）は、生成された id や明示的なチャネル・レイアウト項目を持つ、機械向けの冗長な形式です。**TerseSpec** はその上に載る手書き用の文法で、フィールドを*名前*で参照し、`normalize()` がどのコンポーネントでも受け付けられる完全なチャートに展開します：

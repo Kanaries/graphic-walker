@@ -9,7 +9,7 @@ export function sum(nums: number[]): number {
 }
 
 export function median(nums: number[]): number {
-    const sorted = nums.sort((a, b) => a - b);
+    const sorted = nums.slice().sort((a, b) => a - b);
     const mid = Math.floor(sorted.length / 2);
     return sorted.length % 2 === 0 ? (sorted[mid] + sorted[mid - 1]) / 2 : sorted[mid];
 }

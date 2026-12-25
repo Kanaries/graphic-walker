@@ -11,11 +11,12 @@ const GWFile: React.FC<GWFileProps> = (props) => {
             type="file"
             ref={props.fileRef}
             onChange={(e) => {
-                const files = e.target.files;
-                if (files !== null) {
-                    const file = files[0];
+                const file = e.target.files?.[0];
+                if (file) {
                     props.onImport(file);
                 }
+                // The same file can be chosen again, for example after an error.
+                e.target.value = '';
             }}
         />
     );

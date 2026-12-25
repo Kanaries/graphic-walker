@@ -1123,8 +1123,26 @@ export const IDataSourceEventType = {
 
 export type IDataSourceListener = (event: number, datasetId: string) => void;
 
+/** A dataset kept in columns outside the main thread. Made for files too large to hold as an array of rows. */
+export interface IColumnarDataset {
+    readonly rowCount: number;
+    readonly meta: IMutField[];
+    readonly computation: IComputationFunction;
+    /** Reads a run of rows, for hosts that store or send the data themselves. */
+    readRows(offset: number, limit: number): Promise<IRow[]>;
+    /** Frees the data. Safe to call twice; queries fail afterwards. */
+    dispose(): void;
+}
+
 export interface IDataSourceProvider {
     addDataSource(data: IRow[], meta: IMutField[], name: string): Promise<string>;
+    /**
+     * Takes a large uploaded file as a dataset in columns. Once the promise resolves the provider owns the dataset: it stays in memory, and
+     * partly on disk, until the provider calls its `dispose` or the page is closed. The providers of this package do so for datasets that an
+     * import replaces. For the others the host calls `dispose()` of the provider when it stops using it.
+     * Without this method large files are read into rows and go through `addDataSource`, as small ones always do.
+     */
+    addDataset?(dataset: IColumnarDataset, meta: IMutField[], name: string): Promise<string>;
     getDataSourceList(): Promise<{ name: string; id: string }[]>;
 
     getMeta(datasetId: string): Promise<IMutField[]>;

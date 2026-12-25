@@ -32,8 +32,7 @@ import GeoConfigPanel from './components/leafletRenderer/geoConfigPanel';
 import AskViz from './components/askViz';
 import { renderSpec } from './store/visualSpecStore';
 import FieldsContextWrapper from './fields/fieldsContext';
-import { guardDataKeys } from './utils/dataPrep';
-import { getComputation } from './computation/clientComputation';
+import { useDataSource } from './utils/useDataSource';
 import LogPanel from './fields/datasetFields/logPanel';
 import BinPanel from './fields/datasetFields/binPanel';
 import RenamePanel from './components/renameField';
@@ -312,38 +311,11 @@ export function VizAppWithContext(props: IVizAppProps & IComputationProps) {
     // @TODO remove deprecated props
     const appearance = props.appearance ?? props.dark;
     const data = props.data ?? props.dataSource;
-    const fields = props.fields ?? props.rawFields ?? [];
     const {
         computation: safeComputation,
         safeMetas,
         onMetaChange: safeOnMetaChange,
-    } = useMemo(() => {
-        if (data) {
-            if (props.fieldKeyGuard) {
-                const { safeData, safeMetas } = guardDataKeys(data, fields);
-                return {
-                    safeMetas,
-                    computation: getComputation(safeData),
-                    onMetaChange: (safeFID, meta) => {
-                        const index = safeMetas.findIndex((x) => x.fid === safeFID);
-                        if (index >= 0) {
-                            props.onMetaChange?.(fields[index].fid, meta);
-                        }
-                    },
-                };
-            }
-            return {
-                safeMetas: fields,
-                computation: getComputation(data),
-                onMetaChange: props.onMetaChange,
-            };
-        }
-        return {
-            safeMetas: fields,
-            computation: props.computation,
-            onMetaChange: props.onMetaChange,
-        };
-    }, [fields, data ? data : props.computation, props.fieldKeyGuard, props.onMetaChange]);
+    } = useDataSource({ data, fields: props.fields ?? props.rawFields, computation, fieldKeyGuard, onMetaChange });
 
     const darkMode = useCurrentMediaTheme(appearance);
 
