@@ -503,13 +503,48 @@ describe('workflow computation conformance', () => {
         );
     });
 
-    test.failing('DVG-010: sort uses explicit client null ordering', async () => {
+    test('sort places null after text that comes before it in the alphabet', async () => {
         await expectConformance(baseRows, {
             workflow: [
                 { type: 'view', query: [{ op: 'raw', fields: ['id', 'category', 'segment', 'value', 'value2', 'ts', 'nullable', 'field (quoted)', '中文'] }] },
                 { type: 'sort', by: ['segment', 'value'], sort: 'ascending' },
             ],
         });
+    });
+
+    test.each(['ascending', 'descending'] as const)('DVG-010: %s sort places null last', async (sort) => {
+        await expectConformance(
+            [
+                { segment: 'z', value: 1 },
+                { segment: null, value: 2 },
+                { segment: 'a', value: 3 },
+            ],
+            {
+                workflow: [
+                    { type: 'view', query: [{ op: 'raw', fields: ['segment', 'value'] }] },
+                    { type: 'sort', by: ['segment'], sort },
+                ],
+            },
+        );
+    });
+
+    test('count(*) in an expression counts rows, those without a value included', async () => {
+        await expectConformance(
+            [
+                { value: null, segment: 'A' },
+                { value: 4, segment: 'A' },
+                { value: 6, segment: 'B' },
+            ],
+            {
+                workflow: [
+                    {
+                        type: 'view',
+                        query: [{ op: 'aggregate', groupBy: ['segment'], measures: [{ field: 'sum(value) / count(*)', agg: 'expr', asFieldKey: 'mean' }] }],
+                    },
+                ],
+            },
+            { ordered: false },
+        );
     });
 
     test('special-character fields survive SQL quoting', async () => {

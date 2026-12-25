@@ -1,4 +1,5 @@
 import { IExpParameter, IExpression, IPaintMap, IPaintMapV2, IRow } from '../interfaces';
+import { extendBinRange, newBinRange, transformBinIndex, transformBinInterval } from './op/bin';
 import dateTimeDrill from './op/dateTimeDrill';
 import dateTimeFeature from './op/dateTimeFeature';
 import { calcPaintMap, calcPaintMapV2 } from './paint';
@@ -60,22 +61,8 @@ export async function execExpression(exp: IExpression, dataFrame: IDataFrame): P
 function bin(resKey: string, params: IExpParameter[], data: IDataFrame, binSize: number | undefined = 10): IDataFrame {
     const { value: fieldKey } = params[0];
     const fieldValues = data[fieldKey] as number[];
-    let _min = Infinity;
-    let _max = -Infinity;
-    for (let i = 0; i < fieldValues.length; i++) {
-        let val = fieldValues[i];
-        if (val > _max) _max = val;
-        if (val < _min) _min = val;
-    }
-    const step = (_max - _min) / binSize;
-    const newValues = fieldValues.map((v: number) => {
-        let bIndex = Math.floor((v - _min) / step);
-        if (bIndex === binSize) bIndex = binSize - 1;
-        if (Number.isNaN(bIndex)) {
-            bIndex = 0;
-        }
-        return [Number((bIndex * step + _min)), Number(((bIndex + 1) * step + _min))];
-    });
+    const range = extendBinRange(newBinRange(), fieldValues);
+    const newValues = fieldValues.map((v) => transformBinInterval(transformBinIndex(v, range, binSize), range, binSize));
     return {
         ...data,
         [resKey]: newValues,
@@ -171,10 +158,15 @@ function execSQL(resKey: string, params: IExpParameter[], data: IDataFrame): IDa
     }
 }
 
+/** The columns are the keys of all rows, in the order they first appear. A row without a key gets `undefined` there. */
 export function dataset2DataFrame(dataset: IRow[]): IDataFrame {
     const dataFrame: IDataFrame = {};
     if (dataset.length === 0) return dataFrame;
-    Object.keys(dataset[0]).forEach((k) => {
+    const keys = new Set<string>();
+    for (const row of dataset) {
+        for (const key of Object.keys(row)) keys.add(key);
+    }
+    keys.forEach((k) => {
         dataFrame[k] = dataset.map((row) => row[k]);
     });
     return dataFrame;

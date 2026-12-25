@@ -19,12 +19,17 @@ const aggregatorMap = {
 
 const KEY_JOINER = '___';
 
+/** Rows whose group-by values give the same key belong to one group. */
+export function getGroupKey(values: readonly any[]): string {
+    return values.join(KEY_JOINER);
+}
+
 export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
     const { groupBy, measures } = query;
     const ans: Map<string, IRow> = new Map();
     const groups: Map<string, IRow[]> = new Map();
     for (let row of data) {
-        const gk = groupBy.map((k) => row[k]).join(KEY_JOINER);
+        const gk = getGroupKey(groupBy.map((k) => row[k]));
 
         if (!groups.has(gk)) {
             groups.set(gk, []);

@@ -15,6 +15,17 @@ const aggregatorMap = {
     distinctCount,
 };
 
+/** Whether a call folds many values into one here, as opposed to a function the client cannot run. */
+export function isAggregateCall(call: parser.ExprCall): boolean {
+    return call.function.name in aggregatorMap;
+}
+
+/** `count(*)` is the number of rows. Anywhere else `*` stands for the first column. */
+export function isRowCount({ function: { name }, args }: parser.ExprCall): boolean {
+    const [argument] = args;
+    return name === 'count' && argument?.type === 'ref' && argument.name === '*';
+}
+
 export function parseSQLExpr(sql: string): parser.Expr {
     const ast = parser.parse(sql, 'expr');
     return ast;
@@ -639,7 +650,11 @@ const isSingleTruly = (x: unknown | [unknown]) => {
     return !!x;
 };
 
-function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (string | number | boolean | null) | (string | number | boolean | null)[] {
+/** Evaluates a parsed expression over rows or a data frame. Throws on what the client does not support. */
+export function evaluateExpr(
+    item: parser.Expr,
+    datas: IRow[] | Record<string, any[]>
+): (string | number | boolean | null) | (string | number | boolean | null)[] {
     const exec = (i: parser.Expr) => {
         switch (i.type) {
             case 'ref': {
@@ -730,13 +745,13 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
             case 'unary': {
                 switch (i.op) {
                     case '+': {
-                        return fmap((a) => +a, exec(i.operand));
+                        return fmap(exec(i.operand), (a) => +a);
                     }
                     case '-': {
-                        return fmap((a) => -a, exec(i.operand));
+                        return fmap(exec(i.operand), (a) => -a);
                     }
                     case 'NOT': {
-                        return fmap((a) => !a, exec(i.operand));
+                        return fmap(exec(i.operand), (a) => !a);
                     }
                     default: {
                         throw new Error(`unsupport unary ${i.op}, calculating ${parser.toSql.expr(i)}`);
@@ -744,8 +759,14 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                 }
             }
             case 'call': {
+                if (isRowCount(i)) {
+                    return datas instanceof Array ? datas.length : Object.values(datas)[0]?.length ?? 0;
+                }
                 if (i.function.name in aggregatorMap) {
-                    return aggregatorMap[i.function.name](exec(i.args[0]));
+                    const values = exec(i.args[0]);
+                    // A `case` over a single row gives its value instead of a list of one.
+                    const isSingleValue = !(values instanceof Array) && datas instanceof Array && datas.length === 1;
+                    return aggregatorMap[i.function.name](isSingleValue ? [values] : values);
                 } else {
                     throw new Error(`unsupport function ${i.function.name}, calculating ${parser.toSql.expr(i)}`);
                 }
@@ -760,10 +781,10 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                             return i.else ? exec(i.else) : null;
                         }
                     } else {
-                        return datas.flatMap((r) => exprSQL(i, [r]));
+                        return datas.flatMap((r) => evaluateExpr(i, [r]));
                     }
                 } else {
-                    return exprSQL(i, dataframe2Dataset(datas));
+                    return evaluateExpr(i, dataframe2Dataset(datas));
                 }
             }
             default: {
@@ -775,5 +796,5 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
 }
 
 export function expr(sql: string, datas: IRow[] | Record<string, any[]>) {
-    return exprSQL(parseSQLExpr(sql), datas);
+    return evaluateExpr(parseSQLExpr(sql), datas);
 }

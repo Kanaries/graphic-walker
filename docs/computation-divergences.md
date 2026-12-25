@@ -225,7 +225,7 @@ Normative decision: client ISO calendar semantics.
 
 Test handling: `test.failing`.
 
-## DVG-008: Client Raw View Does Not Project Fields
+## DVG-008: Client Row Executor Does Not Project Raw Fields
 
 Minimal payload:
 
@@ -241,7 +241,7 @@ Data:
 [{ "a": 1, "b": 2 }]
 ```
 
-Client result: `{ "a": 1, "b": 2 }`.
+Client result: `{ "a": 1, "b": 2 }` from the row executor. The columnar engine used for large datasets returns `{ "a": 1 }`.
 
 SQL result: `{ "a": 1 }`.
 
@@ -290,7 +290,7 @@ Normative decision: client semantics, because `computation.md` defines populatio
 
 Test handling: `test.failing`.
 
-## DVG-010: Null Sort Ordering Differs
+## DVG-010: Null Sort Ordering (Resolved For `null`)
 
 Minimal payload:
 
@@ -298,7 +298,7 @@ Minimal payload:
 {
     "workflow": [
         { "type": "view", "query": [{ "op": "raw", "fields": ["segment", "value"] }] },
-        { "type": "sort", "by": ["segment", "value"], "sort": "ascending" }
+        { "type": "sort", "by": ["segment"], "sort": "ascending" }
     ]
 }
 ```
@@ -307,18 +307,19 @@ Data:
 
 ```json
 [
-    { "segment": "A", "value": 1 },
-    { "segment": null, "value": 2 }
+    { "segment": "z", "value": 1 },
+    { "segment": null, "value": 2 },
+    { "segment": "a", "value": 3 }
 ]
 ```
 
-Client result: nullish values are compared by `String(value)`.
+Client result: `a`, `z`, `null`; descending: `z`, `a`, `null`.
 
-SQL result: DuckDB uses database null ordering unless the generated SQL makes null ordering explicit.
+SQL result: the same. The generated SQL does not state where nulls go, and DuckDB places them last in both directions by default.
 
-Normative decision: client comparator semantics; SQL generation should make null position explicit. This decision intentionally documents current behavior, but a future spec revision should consider explicit `NULLS FIRST` / `NULLS LAST` semantics instead of stringifying nullish values.
+Normative decision: `null`, `undefined`, and `NaN` come last in both directions. SQL generated for databases with another default, such as PostgreSQL, must say `NULLS LAST`. DuckDB takes `NaN` for the largest number, so a descending sort there starts with it; `NaN` is not covered by the conformance suite, whose data is passed as JSON.
 
-Test handling: `test.failing`.
+Test handling: ordinary conformance tests for both directions.
 
 ## DVG-012: Aggregate Null Handling Differs For Common Aggregators
 

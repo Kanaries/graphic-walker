@@ -23,7 +23,7 @@ Workflow steps may include multiple `view` steps. They cascade exactly like any 
 
 ## 2. Value And Type Semantics
 
-Missing fields evaluate to `undefined`. `null` and `undefined` are nullish values. Unless a rule below says otherwise, nullish input propagates to a nullish or failed result rather than being coerced to a useful value.
+The columns of a set of rows are the keys of all its rows, in the order they first appear. Missing fields evaluate to `undefined`. `null` and `undefined` are nullish values. Unless a rule below says otherwise, nullish input propagates to a nullish or failed result rather than being coerced to a useful value.
 
 Numeric operators coerce with JavaScript `Number(value)` semantics for strings and booleans when the value is explicitly converted by the workflow builder. Direct executor comparisons use the stored value; relational comparisons with nullish values fail. SQL backends must match these observable results, including numeric strings that participate in numeric arithmetic.
 
@@ -162,7 +162,7 @@ Nullish input returns `null`.
 
 ### `expr`
 
-Transform-level `expr` evaluates the SQL-like expression supplied in the `sql` parameter against each row. If the expression returns an array, it must have exactly one value per input row. If it returns a scalar, the scalar is broadcast to every row. The expression language is the shared expression subset accepted by `pgsql-ast-parser` in the client and the SQL backend. Backends must reject expressions outside their supported subset.
+Transform-level `expr` evaluates the SQL-like expression supplied in the `sql` parameter against each row. If the expression returns an array, it must have exactly one value per input row. If it returns a scalar, the scalar is broadcast to every row. `count(*)` is the number of rows that reach the transform. The expression language is the shared expression subset accepted by `pgsql-ast-parser` in the client and the SQL backend. Backends must reject expressions outside their supported subset.
 
 ## 6. View Step
 
@@ -191,8 +191,8 @@ Aggregators:
 -   `median`: middle value after ascending numeric sort, or the average of the two middle values. Nullish rows are retained under the same comparator; this means `null` sorts as a numeric zero in the current client implementation.
 -   `variance`: population variance, `mean((x - mean(values)) ** 2)`.
 -   `stdev`: square root of population variance.
--   `distinctCount`: count of distinct values using SameValueZero semantics; `null` counts as one distinct value and `undefined` counts as one distinct value.
--   `expr`: evaluate the SQL-like aggregate expression over the group. It must return a scalar; returning an array is an error.
+-   `distinctCount`: count of distinct values using SameValueZero semantics; `null` counts as one distinct value and `undefined` counts as one distinct value. Objects are compared by identity: every bin interval counts by itself, and so does every date object that is not the same instance as another.
+-   `expr`: evaluate the SQL-like aggregate expression over the group. It must return a scalar; returning an array is an error. `count(*)` is the number of rows in the group, while `count(field)` counts the rows where the field is not nullish.
 
 Aggregators other than `count`, `distinctCount`, and `expr` require numeric inputs. The current normative null behavior follows the client executor for compatibility: nullish rows are not excluded before aggregation unless an operator explicitly says so. SQL-style null exclusion would be a future breaking semantic revision; current backend differences are recorded in `docs/computation-divergences.md`.
 
@@ -206,7 +206,7 @@ View-level `bin` has the same bin boundary semantics as transform `bin`, but it 
 
 ### `raw`
 
-`raw` projects fields listed in `fields` and preserves row order. Conforming implementations should not expose unlisted fields in raw output.
+`raw` projects fields listed in `fields` and preserves row order. Conforming implementations should not expose unlisted fields in raw output. The projection applies to the end result: steps after the view may read unlisted fields, and columns they add are part of the output.
 
 ## 7. Sort Step
 
@@ -220,7 +220,7 @@ export interface ISortWorkflowStep {
 
 Sort is lexicographic over `by`. For each key, numbers compare numerically; other values compare by `String(value).localeCompare(String(other))`. Direction applies to every key. The sort is stable: rows with equal sort keys preserve their input relative order.
 
-Nullish values sort by their string representation under the same comparator. Implementations should avoid database-default null ordering and must make null ordering explicit when compiling to SQL.
+`null`, `undefined`, and `NaN` come after every other value in both directions, so that a descending sort with a limit returns the largest values. They are equal to each other: such rows are ordered by the next key, or else keep their input order. Implementations that compile to SQL must place nulls last for both directions, explicitly where the database default differs.
 
 ## 8. Coverage Notes
 
