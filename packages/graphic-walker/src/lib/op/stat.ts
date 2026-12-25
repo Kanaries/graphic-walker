@@ -37,14 +37,27 @@ export function stdev(cells: Cells): number | null {
     return v === null ? null : Math.sqrt(v);
 }
 
-function pick(cells: Cells, better: (a: number, b: number) => boolean): number | null {
-    let ans: number | null = null;
-    for (const n of cells) {
-        // NaN compares to nothing, so it would stay if it came first
-        if (n === null || n === undefined || Number.isNaN(n)) continue;
-        if (ans === null || better(n, ans)) ans = n;
+/**
+ * The extreme of the cells that are numbers, or that can be read as one. Text such as "N/A" next to numbers is no extreme;
+ * a column of nothing but text, like days written as 2024-01-31, is compared as text.
+ */
+function pick(cells: Cells, better: (a: number | string, b: number | string) => boolean): number | null {
+    let best: unknown = null;
+    let bestNumber: number | null = null;
+    let bestText: string | null = null;
+    for (const cell of cells as readonly unknown[]) {
+        if (cell === null || cell === undefined) continue;
+        const n = typeof cell === 'number' ? cell : cell === '' ? NaN : Number(cell);
+        if (!Number.isNaN(n)) {
+            if (bestNumber === null || better(n, bestNumber)) {
+                bestNumber = n;
+                best = typeof cell === 'string' ? n : cell;
+            }
+        } else if (typeof cell === 'string' && (bestText === null || better(cell, bestText))) {
+            bestText = cell;
+        }
     }
-    return ans;
+    return (bestNumber === null ? bestText : best) as number | null;
 }
 
 export function max(cells: Cells): number | null {

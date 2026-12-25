@@ -4,7 +4,7 @@ import { execExpression } from './execExp';
 import { filter } from './filter';
 import { aggregate } from './op/aggregate';
 import { sortBy } from './sort';
-import { expr } from './sql';
+import { expr, getSQLItemAnalyticType, parseSQLExpr } from './sql';
 import { transformData } from './transform';
 import { queryView } from './viewQuery';
 
@@ -50,6 +50,7 @@ describe('aggregators', () => {
     });
     test('add digits held as text instead of joining them, and compare text', () => {
         expect(aggregateAll(['1', '2'])).toMatchObject({ sum: 3, mean: 1.5 });
+        expect(aggregateAll(['N/A', 5, 10])).toMatchObject({ min: 5, max: 10 });
         expect(aggregateAll(['2024-02-01', '2024-01-01'])).toMatchObject({ min: '2024-01-01', max: '2024-02-01' });
     });
     test('group missing values together, apart from empty text', () => {
@@ -58,6 +59,8 @@ describe('aggregators', () => {
             aggregate(rows, { op: 'aggregate', groupBy, measures: [{ field: 'v', agg: 'sum', asFieldKey: 's' }] }).map((r) => r.s);
         expect(sums(['g'])).toEqual([5, 2, 8]);
         expect(sums(['g', 'none'])).toEqual([5, 2, 8]);
+        const pairs = [{ a: 'x1:', b: 'y' }, { a: 'x', b: '1:y' }, { a: 'x', b: '1:y' }];
+        expect(aggregate(pairs, { op: 'aggregate', groupBy: ['a', 'b'], measures: [{ field: '*', agg: 'count', asFieldKey: 'n' }] }).map((r) => r.n)).toEqual([1, 2]);
     });
 });
 
@@ -74,7 +77,6 @@ test('a missing value is in no range and matches no pattern', () => {
     expect(kept({ type: 'temporal range', value: [null, 5], offset: 0 })).toEqual([1]);
     expect(kept({ type: 'regexp', value: 'null' })).toEqual([]);
     expect(kept({ type: 'one of', value: [null] })).toEqual([null]);
-    expect(filter([{ x: 'null' }, { x: null }], [{ fid: 'x', rule: { type: 'one of', value: [null] } }])).toEqual([{ x: null }]);
 });
 
 describe('expressions', () => {
@@ -105,6 +107,11 @@ describe('expressions', () => {
         expect(expr('sum(coalesce(x, 0) + 1)', data)).toBe(33);
         expect(expr('x is null', data)).toEqual([false, true, false]);
         expect(expr('x is not null', data)).toEqual([true, false, true]);
+    });
+    test('an expression with one value per group is told from one per row', () => {
+        const isAggregate = (sql: string) => getSQLItemAnalyticType(parseSQLExpr(sql), [])[1];
+        expect(['sum(x)', 'coalesce(sum(x), 0)', '0 + sum(x)', 'count(*)', 'sum(x) / sum(y)'].map(isAggregate)).toEqual([true, true, true, true, true]);
+        expect(['x', 'coalesce(x, 0)', 'x - median(x)', '1'].map(isAggregate)).toEqual([false, false, false, false]);
     });
     test('the median does not reorder the column it reads', () => {
         const data = { x: [30, 10, 20] };

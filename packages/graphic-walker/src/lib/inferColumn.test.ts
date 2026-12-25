@@ -48,19 +48,33 @@ describe('numbers', () => {
         const ids = ['12345678901234567890', '12345678901234567891'];
         expect(read(ids)).toMatchObject({ semanticType: 'nominal', values: ids });
     });
+    test('a decimal comma is not a separator of thousands', () => {
+        const cells = ['0,250', '1,500', '0,125'];
+        expect(read(cells)).toMatchObject({ semanticType: 'nominal', values: cells });
+    });
+    test('numbers in brackets are losses next to other numbers, and labels on their own', () => {
+        expect(read(['12', '(3)']).values).toEqual([12, -3]);
+        expect(read(['(1,200)', '(3.5)']).values).toEqual([-1200, -3.5]);
+        expect(read(['(1994)', '(2001)'])).toMatchObject({ semanticType: 'nominal', values: ['(1994)', '(2001)'] });
+    });
+    test('long runs of digits are read in no time', () => {
+        const start = Date.now();
+        read(new Array(200).fill(`${'1'.repeat(20000)};`));
+        expect(Date.now() - start).toBeLessThan(1000);
+    });
     test('a few other words keep the column as text, and are reported', () => {
         const cells = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'unknown'];
         expect(read(cells)).toMatchObject({
             semanticType: 'nominal',
             values: cells,
-            notice: { type: 'mostly_number', invalid: 1, total: 10, sample: 'unknown' },
+            notices: [{ type: 'mostly_number', invalid: 1, total: 10, sample: 'unknown' }],
         });
-        expect(read(['1', 'a', 'b', 'c', 'd', 'e']).notice).toBeUndefined();
+        expect(read(['1', 'a', 'b', 'c', 'd', 'e']).notices).toEqual([]);
     });
     test('a wrong cell that the sample misses is still found', () => {
         const cells = Array.from({ length: 5001 }, (_, i) => String(i * 1.5));
         cells[3] = 'x';
-        expect(read(cells)).toMatchObject({ semanticType: 'nominal', notice: { invalid: 1, total: 5001 } });
+        expect(read(cells)).toMatchObject({ semanticType: 'nominal', notices: [{ invalid: 1, total: 5001 }] });
     });
 });
 
@@ -86,25 +100,40 @@ describe('dates', () => {
         expect(read(['2024-01-05', '2024-01-05 10:00'], 'value', { offset }).values).toEqual([utc - 10 * 3600000, utc]);
     });
     test('one day above 12 settles the order for the whole column', () => {
-        const { values, notice } = read(['01/02/2024', '13/02/2024']);
+        const { values, notices } = read(['01/02/2024', '13/02/2024']);
         expect(values).toEqual(['2024-02-01', '2024-02-13']);
-        expect(notice).toBeUndefined();
+        expect(notices).toEqual([]);
     });
     test('an open order is month first, reported, and can be switched', () => {
         const cells = ['01/02/2024', '03/04/2024'];
-        expect(read(cells)).toMatchObject({ values: ['2024-01-02', '2024-03-04'], notice: { type: 'ambiguous_date', order: 'mdy', sample: '01/02/2024' } });
+        expect(read(cells)).toMatchObject({ values: ['2024-01-02', '2024-03-04'], notices: [{ type: 'ambiguous_date', order: 'mdy', sample: '01/02/2024' }] });
         expect(read(cells, 'value', { semanticType: 'temporal', dateOrder: 'dmy' })).toMatchObject({
             values: ['2024-02-01', '2024-04-03'],
-            notice: { order: 'dmy' },
+            notices: [{ order: 'dmy' }],
         });
     });
     test('dots are day first; the same day and month need no question', () => {
-        expect(read(['01.02.2024'])).toMatchObject({ values: ['2024-02-01'], notice: undefined });
-        expect(read(['01/01/2024', '02/02/2024']).notice).toBeUndefined();
+        expect(read(['01.02.2024'])).toMatchObject({ values: ['2024-02-01'], notices: [] });
+        expect(read(['01/01/2024', '02/02/2024']).notices).toEqual([]);
     });
     test('orders that contradict each other stay text', () => {
         const cells = ['13/01/2024', '01/13/2024'];
         expect(read(cells)).toMatchObject({ semanticType: 'nominal', values: cells });
+    });
+    test('seasons are not months', () => {
+        for (const cells of [['2008/09', '2009/10', '2010/11'], ['2003-04', '2004-05']]) {
+            expect(read(cells)).toMatchObject({ semanticType: 'nominal', values: cells });
+        }
+        expect(read(['2010/11', '2010/12']).values).toEqual(['2010-11-01', '2010-12-01']);
+    });
+    test('a column turned into dates still follows the days that settle the order, or asks', () => {
+        const some = read(['13/01/2024', '02/01/2024', 'tbd', 'open'], 'value', { semanticType: 'temporal' });
+        expect(some.values).toEqual(['2024-01-13', '2024-01-02', null, null]);
+        const open = read(['01/02/2024', '02/02/2024', 'tbd'], 'value', { semanticType: 'temporal' });
+        expect(open.notices).toEqual([
+            { type: 'ambiguous_date', order: 'mdy', sample: '01/02/2024' },
+            { type: 'unreadable', invalid: 1, total: 3, sample: 'tbd' },
+        ]);
     });
     test('days that do not exist stay text', () => {
         expect(role(['2024-02-31', '2024-01-01'])).toBe('nominal dimension');
@@ -117,6 +146,8 @@ describe('what a number is for', () => {
         ['birthYear', [1990, 1985], 'ordinal dimension'],
         ['年份', ['2019', '2020'], 'ordinal dimension'],
         ['month', ['1', '12'], 'ordinal dimension'],
+        ['order_month', ['1', '12'], 'ordinal dimension'],
+        ['day_of_week', ['1', '7'], 'ordinal dimension'],
         ['survived', ['0', '1', '1'], 'nominal dimension'],
         ['user_id', ['1', '2', '3'], 'nominal dimension'],
         ['userId', [11, 12], 'nominal dimension'],
@@ -139,6 +170,10 @@ describe('what a number is for', () => {
         ['children', ['0', '1', '2', '3']],
         ['mobile', ['120', '340']],
         ['paid', ['10', '20']],
+        ['orders_this_week', ['3', '12', '40']],
+        ['downloads last month', ['3', '12', '5']],
+        ['total_time', [1200000000, 3100000000]],
+        ['amount', ['20201010', '20201111']],
         ['cost per hour', ['10', '20']],
         ['days', ['3', '20']],
         ['flat', ['12.5', '80.1']],
@@ -167,7 +202,7 @@ describe('a type chosen by the user', () => {
             semanticType: 'quantitative',
             analyticType: 'measure',
             values: [1, 2, null, null],
-            notice: { type: 'unreadable', invalid: 1, total: 3, sample: 'x' },
+            notices: [{ type: 'unreadable', invalid: 1, total: 3, sample: 'x' }],
         });
     });
     test('codes to numbers', () => {
@@ -178,6 +213,12 @@ describe('a type chosen by the user', () => {
         expect(read(['3', '1'], 'value', { semanticType: 'nominal' })).toMatchObject({ analyticType: 'dimension', values: [3, 1] });
         expect(read(['$3', '$1'], 'value', { semanticType: 'nominal' }).values).toEqual(['$3', '$1']);
         expect(read(['1/5/2024', '2/6/2024'], 'value', { semanticType: 'nominal' }).values).toEqual(['1/5/2024', '2/6/2024']);
+    });
+    test('numbers that would look different stay as written, and so does NA', () => {
+        const versions = ['3.8', '3.10', '3.1', 'NA'];
+        expect(read(versions, 'value', { semanticType: 'nominal' }).values).toEqual(versions);
+        expect(read(['10E3', '55'], 'sku').values).toEqual(['10E3', '55']);
+        expect(read(['3', 'NA'], 'value', { semanticType: 'nominal' }).values).toEqual(['3', 'NA']);
     });
     test('years and unix times to dates', () => {
         expect(read(['2019', '2020'], 'year', { semanticType: 'temporal' }).values).toEqual(['2019-01-01', '2020-01-01']);

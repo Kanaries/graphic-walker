@@ -497,30 +497,29 @@ export function getSQLItemAnalyticType(item: parser.Expr, fields: IMutField[]) {
     fields.forEach((f) => {
         map.set(f.name ?? f.fid, f);
     });
-    const walk = (i: parser.Expr): [ISemanticType, boolean] => {
+    const walk = (i: parser.Expr): ISemanticType => {
         switch (i.type) {
             case 'integer':
             case 'numeric':
-                return ['quantitative', false];
+                return 'quantitative';
             case 'null':
             case 'string':
             case 'boolean':
-                return ['nominal', false];
+                return 'nominal';
             case 'unary':
-                const [_, agg] = walk(i.operand);
                 switch (i.op) {
                     case '+':
                     case '-':
-                        return ['quantitative', agg];
+                        return 'quantitative';
                     default:
-                        return ['nominal', agg];
+                        return 'nominal';
                 }
             case 'ref': {
                 const f = map.get(i.name);
                 if (f) {
-                    return [f.semanticType, false];
+                    return f.semanticType;
                 }
-                return ['nominal', false];
+                return 'nominal';
             }
             case 'case': {
                 if (i.else) {
@@ -534,20 +533,18 @@ export function getSQLItemAnalyticType(item: parser.Expr, fields: IMutField[]) {
                 if (i.expressions.length) {
                     return walk(i.expressions[0]);
                 }
-                return ['nominal', false];
+                return 'nominal';
             }
             case 'binary': {
                 return walk(i.left);
             }
             case 'call': {
                 if (i.function.name === 'count') {
-                    return ['quantitative', true];
+                    return 'quantitative';
                 }
-                const [t] = walk(i.args[0]);
-                return [t, aggFuncs.has(i.function.name.toLowerCase())];
+                return walk(i.args[0]);
             }
             case 'cast': {
-                const [_, agg] = walk(i.operand);
                 if ('name' in i.to) {
                     switch (i.to.name.toLowerCase()) {
                         case 'date':
@@ -556,7 +553,7 @@ export function getSQLItemAnalyticType(item: parser.Expr, fields: IMutField[]) {
                         case 'time':
                         case 'time with time zone':
                         case 'interval':
-                            return ['temporal', agg];
+                            return 'temporal';
                         case 'smallint':
                         case 'integer':
                         case 'bigint':
@@ -567,16 +564,35 @@ export function getSQLItemAnalyticType(item: parser.Expr, fields: IMutField[]) {
                         case 'smallserial':
                         case 'serial':
                         case 'bigserial':
-                            return ['quantitative', agg];
+                            return 'quantitative';
                     }
                 }
-                return ['nominal', agg];
+                return 'nominal';
             }
             default:
-                return ['nominal', false];
+                return 'nominal';
         }
     };
-    return walk(item);
+    return [walk(item), isAggregateExpr(item)] as [ISemanticType, boolean];
+}
+
+/** Whether an expression has one value per group: it aggregates, and reads no field outside of an aggregation. */
+function isAggregateExpr(item: parser.Expr): boolean {
+    let aggregates = false;
+    let readsRows = false;
+    const visit = (node: unknown) => {
+        if (node === null || typeof node !== 'object') return;
+        if (Array.isArray(node)) return node.forEach(visit);
+        const expr = node as parser.Expr;
+        if (expr.type === 'call' && aggFuncs.has(expr.function.name.toLowerCase())) {
+            aggregates = true;
+            return;
+        }
+        if (expr.type === 'ref') readsRows = true;
+        Object.values(node).forEach(visit);
+    };
+    visit(item);
+    return aggregates && !readsRows;
 }
 
 /**

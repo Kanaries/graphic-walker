@@ -98,6 +98,19 @@ describe('dates', () => {
         const { items } = await draw([{ c: 'a', d, v_sum: 7 }], { rows: [value], columns: [category], details: [date], displayOffset });
         expect(items[0].tooltip.d).toBe('Jan 05, 2024');
     });
+
+    test('a mark is selected by the time of a date that is only in the details', async () => {
+        const rows = [
+            { c: 'a', d: '2024-01-05', v_sum: 7 },
+            { c: 'b', d: null, v_sum: 3 },
+        ];
+        for (const dataSource of [rows, rows.slice(0, 1)]) {
+            const { spec, items } = await draw(dataSource, { rows: [value], columns: [category], details: [date] });
+            expect(spec.params[0].select.fields).toContain('d');
+            expect(items.map((item) => item.datum.d)).toEqual([Date.UTC(2024, 0, 5), null].slice(0, dataSource.length));
+            expect(items.map((item) => item.tooltip.d)).toEqual(['Jan 05, 2024', 'null'].slice(0, dataSource.length));
+        }
+    });
 });
 
 describe('missing values in texts', () => {
@@ -142,8 +155,9 @@ describe('missing values in texts', () => {
         ['iso_week', '2024 W01'],
     ] as const)('a tooltip on the time unit %s', async (timeUnit, expected) => {
         const options: Options = { rows: [category], columns: [dimension('d', 'temporal', { timeUnit })], geomType: 'text', text: category };
-        const { items } = await draw([{ c: 'a', d: '2024-01-05' }], options);
-        expect(items[0].tooltip.d).toBe(expected);
+        // the row without a date is filtered out, but brings in the custom format
+        const { items } = await draw([{ c: 'a', d: '2024-01-05' }, { c: 'b', d: null }], options);
+        expect(items.map((item) => item.tooltip.d)).toEqual([expected]);
         // the texts match those of Vega-Lite
         const [spec] = specsOf([{ c: 'a', d: '2024-01-05' }], options);
         const plain: any = new vega.View(vega.parse(compile(spec).spec), { renderer: 'none' });
@@ -160,9 +174,28 @@ describe('missing values in texts', () => {
     });
 
     test('tooltips of a chart with several measures use the number format too', () => {
-        const [spec] = specsOf([{ c: 'a', v_sum: 1, w_sum: 2 }], { rows: [value, measure('w')], columns: [category] });
+        const [spec] = specsOf([{ c: 'a', v_sum: null, w_sum: 2 }], { rows: [value, measure('w')], columns: [category] });
         const { tooltip } = addMissingTooltipFormat(spec, { numberFormat: '.2f' }).encoding;
         expect(tooltip.find((item: any) => item.type === 'quantitative')).toMatchObject({ formatType: 'formatNumberOrNull', format: '.2f' });
+    });
+
+    test('only the fields that miss a value need a format of this app', () => {
+        const options: Options = { rows: [value], columns: [category], color: date, details: [measure('w')] };
+        const formatTypes = (row: IRow) => {
+            const [spec] = specsOf([{ c: 'a', d: '2024-01-05', v_sum: 1, w_sum: 0 }, row], options);
+            const { tooltip } = addMissingTooltipFormat(spec, {}).encoding;
+            return Object.fromEntries(tooltip.filter((item: any) => item.formatType).map((item: any) => [item.field, item.formatType]));
+        };
+        expect(formatTypes({ c: null, d: '2024-01-06', v_sum: 2, w_sum: 3 })).toEqual({});
+        expect(formatTypes({ c: 'b', d: '2024-01-06', v_sum: 2, w_sum: null })).toEqual({ w_sum: 'formatNumberOrNull' });
+        expect(formatTypes({ c: 'b', d: null, v_sum: 2, w_sum: 3 })).toEqual({ d: 'formatTimeOrNull' });
+        expect(formatTypes({ c: 'b', d: 'unknown', v_sum: 2, w_sum: 3 })).toEqual({ d: 'formatTimeOrNull' });
+    });
+
+    test('a field whose name has special characters is found in the rows', () => {
+        const [spec] = specsOf([{ c: 'a', 'v.x_sum': 1 }, { c: 'b', 'v.x_sum': null }], { rows: [measure('v.x')], columns: [category] });
+        const { tooltip } = addMissingTooltipFormat(spec, {}).encoding;
+        expect(tooltip.map((item: any) => item.formatType)).toEqual([undefined, 'formatNumberOrNull']);
     });
 });
 

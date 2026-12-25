@@ -19,9 +19,19 @@ const aggregatorMap = {
 
 /** Rows belong to one group when this is equal: missing values are alike, but differ from an empty text. */
 function groupKeyOf(value: unknown): string {
-    if (value === null || value === undefined) return 'null';
-    if (typeof value === 'object') return JSON.stringify(value);
-    return `${typeof value}:${value}`;
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'object') return `o${JSON.stringify(value, (_, x) => (typeof x === 'bigint' ? `${x}n` : x))}`;
+    return `v${value}`;
+}
+
+/** The lengths keep the keys apart, whatever they contain. */
+function groupKeyOfRow(row: IRow, groupBy: string[]): string {
+    let key = '';
+    for (const field of groupBy) {
+        const part = groupKeyOf(row[field]);
+        key += `${part.length}:${part}`;
+    }
+    return key;
 }
 
 export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
@@ -29,7 +39,7 @@ export function aggregate(data: IRow[], query: IAggQuery): IRow[] {
     const ans: Map<string, IRow> = new Map();
     const groups: Map<string, IRow[]> = new Map();
     const [onlyKey] = groupBy;
-    const keyOf = groupBy.length === 1 ? (row: IRow) => groupKeyOf(row[onlyKey]) : (row: IRow) => JSON.stringify(groupBy.map((k) => groupKeyOf(row[k])));
+    const keyOf = groupBy.length === 1 ? (row: IRow) => groupKeyOf(row[onlyKey]) : (row: IRow) => groupKeyOfRow(row, groupBy);
     for (let row of data) {
         const gk = keyOf(row);
 

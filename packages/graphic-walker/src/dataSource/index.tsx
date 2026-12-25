@@ -84,6 +84,7 @@ const DataSourceSegment: React.FC<DSSegmentProps> = observer((props) => {
             <Dialog
                 onOpenChange={() => {
                     commonStore.setShowDSPanel(false);
+                    commonStore.initTempDS();
                 }}
                 open={showDSPanel}
             >

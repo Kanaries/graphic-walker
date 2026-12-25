@@ -50,6 +50,21 @@ test('the preview asks about unclear columns and reads them the other way', asyn
     await expect(column(dialog, 5)).toHaveText(['1', '2', '3', '4', 'oops']);
 });
 
+test('a filter does not outlive the values it was made for, and a dismissed file is forgotten', async ({ page }) => {
+    const dialog = await upload(page);
+    // the first value in the profile of "score"; this header row has no cell for the row numbers
+    await dialog.locator('thead tr').last().locator('th').nth(5).locator('button[aria-pressed]').first().click();
+    await expect(column(dialog, 0)).toHaveCount(1);
+    await dialog.getByTestId('import-notices').getByRole('button', { name: 'Convert to numbers' }).click();
+    await expect(column(dialog, 0)).toHaveCount(5);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await page.getByRole('button', { name: 'Create Dataset' }).click();
+    await expect(dialog.locator('input[type=file]')).toBeAttached();
+    await expect(dialog.getByRole('button', { name: 'Use This Dataset' })).toHaveCount(0);
+});
+
 test('a type picked in the table header converts the values, and back', async ({ page }) => {
     const dialog = await upload(page);
     await typeOf(dialog, 0).click();

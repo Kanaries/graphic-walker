@@ -22,12 +22,13 @@ test('changing the type in the preview reads the values again, back and forth', 
     store.updateTempDatasetMetas('gwc_0', { semanticType: 'quantitative' });
     expect(column(store)).toEqual([1200, null, null]);
     expect(field(store)).toMatchObject({ semanticType: 'quantitative', analyticType: 'measure' });
-    expect(store.tmpDSNotices.gwc_0).toMatchObject({ type: 'unreadable', invalid: 1, total: 2 });
+    expect(store.tmpDSNotices.gwc_0).toMatchObject([{ type: 'unreadable', invalid: 1, total: 2 }]);
 
     store.updateTempDatasetMetas('gwc_0', { semanticType: 'nominal' });
     expect(column(store)).toEqual(['1,200', 'x', '']);
     expect(field(store)).toMatchObject({ semanticType: 'nominal', analyticType: 'dimension' });
-    expect(store.tmpDSNotices).toEqual({});
+    expect(store.tmpDSNotices.gwc_0).toEqual([]);
+    expect(store.tmpDSReads).toEqual({ gwc_0: 2 });
 });
 
 test('other fields are left alone, and the table sees new data', () => {
@@ -56,7 +57,14 @@ test('the order of day and month can be switched', () => {
     expect(column(store)).toEqual(['2024-01-02']);
     store.readTempField('gwc_0', { semanticType: 'temporal', dateOrder: 'dmy' });
     expect(column(store)).toEqual(['2024-02-01']);
-    expect(store.tmpDSNotices.gwc_0).toMatchObject({ type: 'ambiguous_date', order: 'dmy' });
+    expect(store.tmpDSNotices.gwc_0).toMatchObject([{ type: 'ambiguous_date', order: 'dmy' }]);
+
+    // and is remembered, whether the same type is picked again or another one in between
+    store.updateTempDatasetMetas('gwc_0', { semanticType: 'temporal' });
+    expect(column(store)).toEqual(['2024-02-01']);
+    store.updateTempDatasetMetas('gwc_0', { semanticType: 'nominal' });
+    store.updateTempDatasetMetas('gwc_0', { semanticType: 'temporal' });
+    expect(column(store)).toEqual(['2024-02-01']);
 });
 
 test('demo data keeps its given types, with values that fit them', () => {

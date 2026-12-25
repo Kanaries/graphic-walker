@@ -3,6 +3,7 @@ import {
     IDateOrder,
     IParsedDate,
     isCalendarDate,
+    isEmptyCell,
     isLossyInteger,
     isMissingCell,
     orderDate,
@@ -46,7 +47,7 @@ interface IRole {
 
 export interface IColumn extends IRole {
     values: any[];
-    notice?: IColumnNotice;
+    notices: IColumnNotice[];
 }
 
 /** How dates are written as numbers: 20240131, 202401, 2024 or a unix time. */
@@ -54,10 +55,12 @@ type INumericDate = 'ymd' | 'ym' | 'year' | 'seconds' | 'milliseconds';
 
 interface IColumnProfile {
     kind: IColumnKind;
-    /** numbers are written as bare digits, so the stored numbers show the same as the text */
+    /** the stored numbers show the same as the text */
     plain: boolean;
     numericDate?: INumericDate;
     dateOrder?: IDateOrder;
+    /** a date that could also be read in the other order, when nothing in the column settles it */
+    ambiguous?: string;
     notice?: IColumnNotice;
 }
 
@@ -101,6 +104,7 @@ function profileNumbers(cells: unknown[]): IColumnProfile {
     let plain = true;
     let lossy = false;
     let bare = 0;
+    let bracketed = 0;
     const units = new Set<string>();
     for (const cell of cells) {
         if (isMissingCell(cell)) continue;
@@ -111,7 +115,8 @@ function profileNumbers(cells: unknown[]): IColumnProfile {
             continue;
         }
         if (!parsed.plain) plain = false;
-        else if (!lossy && isLossyInteger(cell)) lossy = true;
+        if (!lossy && isLossyInteger(cell)) lossy = true;
+        if (parsed.bracketed) bracketed++;
         if (parsed.unit) units.add(parsed.unit);
         else bare++;
     }
@@ -119,6 +124,8 @@ function profileNumbers(cells: unknown[]): IColumnProfile {
     if (lossy) return { kind: 'text', plain: true };
     // $5 next to €5, or 5% next to 5, are not on one scale.
     if (units.size > 1 || (units.has('%') && bare > 0)) return { kind: 'text', plain: true };
+    // (1), (2), (3) are labels; between other numbers, (3) is a loss.
+    if (bracketed > 0 && bracketed === total - invalid) return { kind: 'text', plain: true };
     if (invalid === 0) return { kind: 'number', plain };
     return {
         kind: 'text',
@@ -138,6 +145,9 @@ function profileDates(cells: unknown[]): IColumnProfile {
     let unordered = 0;
     let undecided: string | undefined;
     let dotted = true;
+    /** the distinct cells, as long as all of them are like 2010/11: a season, not a month */
+    const seasons = new Set<string>();
+    let onlySeasons = true;
     for (const cell of cells) {
         if (isMissingDate(cell)) continue;
         total++;
@@ -145,6 +155,11 @@ function profileDates(cells: unknown[]): IColumnProfile {
         if (!parsed) {
             if (invalid++ === 0) firstInvalid = cell;
             continue;
+        }
+        if (onlySeasons) {
+            const season = typeof cell === 'string' && /^\s*(\d{4})[-/](\d{2})\s*$/.exec(cell);
+            if (season && (Number(season[1]) + 1) % 100 === Number(season[2])) seasons.add(season[0]);
+            else onlySeasons = false;
         }
         if (!parsed.unordered) continue;
         unordered++;
@@ -171,14 +186,14 @@ function profileDates(cells: unknown[]): IColumnProfile {
             });
         }
         if (fits.mdy === fits.dmy && !dotted && undecided !== undefined) {
-            profile.notice = { type: 'ambiguous_date', order: profile.dateOrder, sample: undecided };
+            profile.ambiguous = undecided;
         }
     }
+    if (onlySeasons && seasons.size > 1) return { kind: 'text', plain: true };
     if (invalid === 0) return profile;
     return {
+        ...profile,
         kind: 'text',
-        plain: true,
-        dateOrder: profile.dateOrder,
         notice:
             total >= MIN_CELLS_FOR_MOSTLY && (total - invalid) / total >= MOSTLY
                 ? { type: 'mostly_date', invalid, total, sample: text(firstInvalid) }
@@ -301,6 +316,15 @@ const TIME_WORDS = new Set(['time', 'timestamp', 'ts', 'date', 'datetime', 'crea
 const TIME_NAME_CJK = /(时间|時間|时间戳|日期|日時|日付|시간|날짜|일시)$/;
 const YEAR_MONTH_WORDS = new Set(['month', 'yearmonth', 'ym', 'yyyymm', 'period', 'date']);
 const YEAR_MONTH_NAME_CJK = /(月份|年月|月|기간|월)$/;
+/** Words that make a calendar word at the end of a name a part of a date: "order month", but not "orders this week". */
+const DATE_WORDS = new Set([
+    'arrival', 'birth', 'calendar', 'checkin', 'checkout', 'close', 'created', 'delivery', 'departure', 'end', 'event', 'fiscal', 'hire', 'invoice',
+    'iso', 'of', 'order', 'payment', 'pickup', 'purchase', 'release', 'report', 'sale', 'sales', 'ship', 'shipping', 'signup', 'start', 'transaction',
+]);
+/** "total time" is a duration. */
+const DURATION_WORDS = new Set(['total', 'elapsed', 'estimated', 'avg', 'average', 'mean', 'max', 'min', 'cpu', 'gpu', 'response', 'run', 'duration', 'wait', 'per']);
+/** Names of amounts and running numbers, which can happen to look like 20240131. */
+const NO_DATE_WORDS = new Set(['amount', 'price', 'cost', 'total', 'sum', 'count', 'qty', 'quantity', 'revenue', 'no', 'num', 'number', 'code', 'batch']);
 const CALENDAR_PARTS: Record<string, [number, number]> = {
     quarter: [1, 4],
     month: [1, 12],
@@ -335,12 +359,12 @@ function roleOfNumbers(cells: unknown[], name: string, numericDate: INumericDate
     const isRate = words.includes('per');
 
     if (whole && (ID_WORDS.has(last) || ID_NAME_CJK.test(name) || (PHONE_WORDS.has(last) && min >= 1e6))) return dimension('nominal');
-    if (numericDate === 'ymd') return dimension('temporal');
+    if (numericDate === 'ymd' && !NO_DATE_WORDS.has(last)) return dimension('temporal');
     if (numericDate === 'ym' && (YEAR_MONTH_WORDS.has(last) || YEAR_MONTH_NAME_CJK.test(name))) return dimension('temporal');
-    if ((numericDate === 'seconds' || numericDate === 'milliseconds') && (TIME_WORDS.has(last) || TIME_NAME_CJK.test(name))) return dimension('temporal');
+    if ((numericDate === 'seconds' || numericDate === 'milliseconds') && (TIME_NAME_CJK.test(name) || (TIME_WORDS.has(last) && !words.some((w) => DURATION_WORDS.has(w))))) return dimension('temporal');
     if (numericDate === 'year' && !isRate && (words.includes('year') || words.includes('yr') || YEAR_NAME_CJK.test(name))) return dimension('ordinal');
     if (flags && min !== max) return dimension('nominal');
-    if (whole && !isRate) {
+    if (whole && words.slice(0, -1).every((w) => DATE_WORDS.has(w) || w in CALENDAR_PARTS)) {
         const range = CALENDAR_PARTS[last];
         if (range && min >= range[0] && max <= range[1]) return dimension('ordinal');
     }
@@ -351,7 +375,7 @@ function roleOfNumbers(cells: unknown[], name: string, numericDate: INumericDate
     return MEASURE;
 }
 
-function countUnreadable(cells: unknown[], values: any[]): IColumnNotice | undefined {
+function unreadable(cells: unknown[], values: any[]): IColumnNotice[] {
     let invalid = 0;
     let total = 0;
     let sample = '';
@@ -360,7 +384,7 @@ function countUnreadable(cells: unknown[], values: any[]): IColumnNotice | undef
         total++;
         if (values[i] === null && invalid++ === 0) sample = text(cell);
     });
-    return invalid > 0 ? { type: 'unreadable', invalid, total, sample } : undefined;
+    return invalid > 0 ? [{ type: 'unreadable', invalid, total, sample }] : [];
 }
 
 /**
@@ -368,10 +392,12 @@ function countUnreadable(cells: unknown[], values: any[]): IColumnNotice | undef
  * @param name the name of the column, used as a hint for what its numbers are for
  */
 export function readColumn(cells: unknown[], name: string, options: IColumnOptions = {}): IColumn {
-    const profile = profileColumn(cells);
+    const chosen = options.semanticType;
+    let profile = profileColumn(cells);
+    // Dates that are too few to make it a date column still tell in which order they are written.
+    if (chosen === 'temporal' && profile.kind === 'text') profile = profileDates(cells);
     const inferred: IRole =
         profile.kind === 'number' ? roleOfNumbers(cells, name, profile.numericDate) : dimension(profile.kind === 'date' ? 'temporal' : 'nominal');
-    const chosen = options.semanticType;
     const role: IRole =
         chosen === undefined || chosen === inferred.semanticType
             ? inferred
@@ -380,18 +406,21 @@ export function readColumn(cells: unknown[], name: string, options: IColumnOptio
     switch (role.semanticType) {
         case 'quantitative': {
             const values = toNumbers(cells);
-            return { ...role, values, notice: countUnreadable(cells, values) };
+            return { ...role, values, notices: unreadable(cells, values) };
         }
         case 'temporal': {
             const values = toDates(cells, profile, options);
-            const notice =
-                profile.notice?.type === 'ambiguous_date' ? { ...profile.notice, order: options.dateOrder ?? profile.notice.order } : countUnreadable(cells, values);
-            return { ...role, values, notice };
+            const notices = unreadable(cells, values);
+            if (profile.ambiguous !== undefined) {
+                notices.unshift({ type: 'ambiguous_date', order: options.dateOrder ?? profile.dateOrder ?? 'mdy', sample: profile.ambiguous });
+            }
+            return { ...role, values, notices };
         }
         default: {
-            // Numbers written with a sign or separators are shown as they were written.
-            const values = profile.kind === 'number' && profile.plain ? toNumbers(cells) : toText(cells);
-            return { ...role, values, notice: chosen === undefined && profile.kind === 'text' ? profile.notice : undefined };
+            // As numbers they sort and average as such, but only when that shows the same as the text. A user who chose
+            // categories may mean "NA" as one of them.
+            const asNumbers = profile.kind === 'number' && profile.plain && !(chosen !== undefined && cells.some((c) => isMissingCell(c) && !isEmptyCell(c)));
+            return { ...role, values: asNumbers ? toNumbers(cells) : toText(cells), notices: chosen === undefined && profile.notice ? [profile.notice] : [] };
         }
     }
 }

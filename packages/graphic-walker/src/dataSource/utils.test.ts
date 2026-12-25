@@ -55,12 +55,41 @@ test('nothing to import', () => {
     expect(transData([1, null, 'x']).fields).toEqual([]);
 });
 
-test('questions about a column are reported by its id', () => {
-    expect(transData([{ n: 1, d: '01/02/2024' }]).notices).toEqual({ gwc_1: { type: 'ambiguous_date', order: 'mdy', sample: '01/02/2024' } });
+test('a file may use the names that JavaScript objects have', () => {
+    const rows: unknown[] = [
+        { driver: 'Hamilton', constructor: 'Mercedes' },
+        { driver: 'Max', constructor: null, toString: 'x' },
+    ];
+    expect(importRows(rows)).toEqual([
+        { driver: 'Hamilton', constructor: 'Mercedes', toString: null },
+        { driver: 'Max', constructor: null, toString: 'x' },
+    ]);
+    expect(importRows([{ d: { length: 10 } }, { d: [] }, { d: 'N/A' }]).map((r) => r['d.length'])).toEqual([10, null, null]);
 });
 
-test('only the blank rows at the end of a single-column file are dropped', () => {
-    expect(dropBlankTail([{ v: '1' }, { v: '' }, { v: '2' }, { v: '' }, { v: '' }])).toEqual([{ v: '1' }, { v: '' }, { v: '2' }]);
+test('rows can be lists of cells', () => {
+    expect(importRows([['a', 1], ['b', 2]])).toEqual([
+        { 0: 'a', 1: 1 },
+        { 0: 'b', 1: 2 },
+    ]);
+});
+
+test('records keyed by ids stay one column', () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ id: i, reactions: { [`u${i}`]: 1 } }));
+    const imported = importRows(rows);
+    expect(Object.keys(imported[0])).toEqual(['id', 'reactions']);
+    expect(imported[7].reactions).toBe('{"u7":1}');
+    const wide = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`k${i}`, i]));
+    expect(columnPaths([{ wide }, { wide }])).toHaveLength(150);
+});
+
+test('questions about a column are reported by its id', () => {
+    expect(transData([{ n: 1, d: '01/02/2024' }]).notices).toEqual({ gwc_1: [{ type: 'ambiguous_date', order: 'mdy', sample: '01/02/2024' }] });
+});
+
+test('only the line break at the end of a single-column file is dropped, not its missing values', () => {
+    expect(dropBlankTail([{ v: '1' }, { v: '' }, { v: '' }, { v: '' }])).toEqual([{ v: '1' }, { v: '' }, { v: '' }]);
+    expect(dropBlankTail([])).toEqual([]);
     const wide = [{ a: '1', b: '2' }, { a: '', b: '' }];
     expect(dropBlankTail(wide)).toBe(wide);
 });

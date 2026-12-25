@@ -16,8 +16,8 @@ interface IDataPreviewProps {
 const FieldNotices: React.FC<IDataPreviewProps> = observer(({ commonStore }) => {
     const { t } = useTranslation('translation', { keyPrefix: 'DataSource.dialog.preview.notice' });
     const notices = commonStore.tmpDSRawFields.flatMap((field) => {
-        const notice = commonStore.tmpDSNotices[field.fid];
-        return notice ? [{ fid: field.fid, name: field.name || field.fid, notice }] : [];
+        const { fid } = field;
+        return (commonStore.tmpDSNotices[fid] ?? []).map((notice) => ({ fid, name: field.name || fid, notice }));
     });
     if (notices.length === 0) return null;
 
@@ -46,12 +46,12 @@ const FieldNotices: React.FC<IDataPreviewProps> = observer(({ commonStore }) => 
             {notices.map(({ fid, name, notice }) => {
                 const { message, action, onAction } = describe(notice);
                 return (
-                    <li key={fid} className="flex items-center gap-2 px-3 py-1.5">
+                    <li key={`${fid}:${notice.type}`} className="flex items-center gap-2 px-3 py-1.5">
                         <ExclamationTriangleIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                         <span className="min-w-0 break-words">
                             <span className="font-medium">{name}</span> <span className="text-muted-foreground">{message}</span>
                         </span>
-                        <Button variant="outline" size="sm" className="ml-auto h-6 shrink-0 px-2" onClick={() => onAction(fid)}>
+                        <Button variant="outline" size="sm" className="ml-auto h-6 shrink-0 px-2" aria-label={`${action}: ${name}`} onClick={() => onAction(fid)}>
                             {action}
                         </Button>
                     </li>

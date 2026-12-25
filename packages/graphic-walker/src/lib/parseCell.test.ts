@@ -23,7 +23,7 @@ describe('parseNumberCell', () => {
         expect(parseNumberCell(cell)?.value).toBe(value);
     });
 
-    test.each(['', 'x', '1 2', '0x1F', '1,23', '1,2345', '12,34,567', '1.2.3', '12 apples', 'Infinity', '(-5)', '$', '%', '--5', '2024-01-01'])('%s is no number', (cell) => {
+    test.each(['', 'x', '1 2', '0x1F', '1,23', '1,2345', '0,250', '12,34,567', '1.2.3', '12 apples', 'Infinity', '(-5)', '$', '%', '--5', '2024-01-01'])('%s is no number', (cell) => {
         expect(parseNumberCell(cell)).toBeNull();
     });
 

@@ -46,7 +46,7 @@ function insertNode(
             kind: 'value',
             key,
             value: key,
-            sort: depth === layerKeys.length - 1 && sort ? nodeData[sort.fid] ?? `_${key}` : key,
+            sort: depth === layerKeys.length - 1 && sort ? (nodeData[sort.fid] === undefined ? `_${key}` : nodeData[sort.fid]) : key,
             uniqueKey: uniqueKey,
             fieldKey: layerKeys[depth],
             children: [],
@@ -68,7 +68,11 @@ function binarySearchIndex(arr: INestNode[], keyVal: PivotTableValue, reverse = 
     while (start <= end) {
         let middle = Math.floor((start + end) / 2);
         let middleVal = arr[middle].sort;
-        if (typeof middleVal === 'number' && typeof keyVal === 'number') {
+        // missing values come last in both directions, as in the sort step
+        if (keyVal === null || middleVal === null) {
+            if (keyVal === null) start = middle + 1;
+            else end = middle - 1;
+        } else if (typeof middleVal === 'number' && typeof keyVal === 'number') {
             if (reverse !== middleVal < keyVal) start = middle + 1;
             else end = middle - 1;
         } else {

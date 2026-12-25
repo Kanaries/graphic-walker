@@ -208,6 +208,15 @@ describe('coordinates typed as dimensions', () => {
         result.items.map((x) => [x.chartType, x.available, x.reason, x.score, x.isDefault, x.matchedFields?.map((f) => f.fid)]);
 
     test.each([
+        ['one coordinate', []],
+        ['one coordinate + measure', [sales]],
+        ['one coordinate + category + measure', [category, sales]],
+    ] as [string, IViewField[]][])('%s: same offers as for a measure coordinate', (_name, rest) => {
+        const asDimension = recommend({ fields: [latDim, ...rest], allFields: DIM_FIELDS });
+        expect(summary(asDimension)).toEqual(summary(recommend({ fields: [lat, ...rest], allFields: ALL_FIELDS })));
+    });
+
+    test.each([
         ['pair', []],
         ['pair + measure', [sales]],
         ['pair + category', [category]],

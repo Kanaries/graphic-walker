@@ -27,12 +27,16 @@ export interface IParsedNumber {
     value: number;
     /** the currency or percent sign written next to the number */
     unit: string;
-    /** written as bare digits, so the number stands for the text without loss */
+    /** the number says all that is written: "3.10" or "1e3" as a number would show as something else */
     plain: boolean;
+    /** nothing but digits in brackets, which can be a negative amount as well as a label */
+    bracketed?: boolean;
 }
 
-const PLAIN_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
-const GROUPED_NUMBER = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/;
+const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+// No group of thousands starts with 0, so 0,250 is not 250 but a quarter written with a decimal comma.
+const GROUPED_NUMBER = /^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/;
+const LONGEST_NUMBER = 400;
 const CURRENCY_BEFORE = /^([+-]?)\s*((?:US|CN|HK|NT|A|C|S)?\$|CN\u00a5|JP\u00a5|[\u20ac\u00a3\u00a5\uffe5\u20a9\u20b9\u20bd])\s*/; // $ € £ ¥ ¥ ₩ ₹ ₽
 const CURRENCY_AFTER = /\s*([$\u20ac\u00a3\u00a5\uffe5\u20a9\u20b9\u20bd元円원])$/;
 
@@ -40,10 +44,11 @@ export function parseNumberCell(cell: unknown): IParsedNumber | null {
     if (typeof cell === 'number') return Number.isFinite(cell) ? { value: cell, unit: '', plain: true } : null;
     if (typeof cell === 'bigint') return { value: Number(cell), unit: '', plain: true };
     if (typeof cell !== 'string') return null;
+    if (cell.length > LONGEST_NUMBER) return null;
     let text = cell.trim();
     if (PLAIN_NUMBER.test(text)) {
         const value = Number(text);
-        return Number.isFinite(value) ? { value, unit: '', plain: true } : null;
+        return Number.isFinite(value) ? { value, unit: '', plain: String(value) === text } : null;
     }
     // Everything below needs a digit; this keeps ordinary words cheap.
     if (!/\d/.test(text) || text.length > 64) return null;
@@ -51,11 +56,13 @@ export function parseNumberCell(cell: unknown): IParsedNumber | null {
     text = text.replace(/^\u2212/, '-');
     let sign = 1;
     let unit = '';
+    let bracketed = false;
     if (text.startsWith('(') && text.endsWith(')')) {
         // accounting style: (1,234) is -1234
         text = text.slice(1, -1).trim();
         if (/^[+-]/.test(text)) return null;
         sign = -1;
+        bracketed = /^\d+$/.test(text);
     }
     if (text.endsWith('%')) {
         unit = '%';
@@ -79,7 +86,7 @@ export function parseNumberCell(cell: unknown): IParsedNumber | null {
         return null;
     }
     const value = sign * Number(text);
-    return Number.isFinite(value) ? { value, unit, plain: false } : null;
+    return Number.isFinite(value) ? { value, unit, plain: false, bracketed } : null;
 }
 
 /** Digits that lose something as a number: a leading zero (zip codes) or more digits than a double can hold (long ids). */

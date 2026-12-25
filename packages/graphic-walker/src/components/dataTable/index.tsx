@@ -28,13 +28,15 @@ interface DataTableProps {
     hideProfiling?: boolean;
     hidePaginationAtOnepage?: boolean;
     displayOffset?: number;
+    /** by fid: changes when the values of a field are replaced by others, which filters written for the old ones do not fit */
+    valueVersions?: Record<string, number>;
 }
 
 const SEMANTIC_TYPE_LIST: ISemanticType[] = ['nominal', 'ordinal', 'quantitative', 'temporal'];
 
 const formatCount = (n: number) => n.toLocaleString();
 
-function useFilters(metas: IMutField[]) {
+function useFilters(metas: IMutField[], valueVersions?: Record<string, number>) {
     const [filters, setFilters] = useState<IFilterField[]>([]);
     const [editingFilterIdx, setEditingFilterIdx] = useState<number | null>(null);
     const options = useMemo(() => {
@@ -92,12 +94,13 @@ function useFilters(metas: IMutField[]) {
         [metas]
     );
     const clearFilters = useCallback(() => setFilters([]), []);
+    const seenVersions = useRef(valueVersions);
     useEffect(() => {
-        // A rule is written for one type of values; after the type of a field changed it would match nothing.
-        const typeOf = new Map(metas.map((x) => [x.fid, x.semanticType]));
-        const outdated = (x: IFilterField) => typeOf.has(x.fid) && typeOf.get(x.fid) !== x.semanticType;
+        const seen = seenVersions.current;
+        seenVersions.current = valueVersions;
+        const outdated = (x: IFilterField) => seen?.[x.fid] !== valueVersions?.[x.fid];
         setFilters((fs) => (fs.some(outdated) ? fs.filter((x) => !outdated(x)) : fs));
-    }, [metas]);
+    }, [valueVersions]);
     return { filters, options, editingFilterIdx, onSelectFilter, onWriteFilter, onClose, setFieldRule, clearFilters };
 }
 
@@ -233,6 +236,7 @@ const DataTable = forwardRef(
             displayOffset,
             hidePaginationAtOnepage,
             hideProfiling,
+            valueVersions,
         } = props;
         const defaultPageSize = Number.isSafeInteger(size) && size > 0 ? size : 10;
         const [pageSize, setPageSize] = useState(defaultPageSize);
@@ -254,7 +258,7 @@ const DataTable = forwardRef(
 
         const [sorting, setSorting] = useState<{ fid: string; sort: ISortDirection } | undefined>();
 
-        const { filters, editingFilterIdx, onClose, onSelectFilter, onWriteFilter, setFieldRule, clearFilters, options } = useFilters(metas);
+        const { filters, editingFilterIdx, onClose, onSelectFilter, onWriteFilter, setFieldRule, clearFilters, options } = useFilters(metas, valueVersions);
 
         const filtersRef = useRef(filters);
         filtersRef.current = filters;

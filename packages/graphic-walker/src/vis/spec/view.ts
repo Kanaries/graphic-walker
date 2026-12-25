@@ -97,7 +97,8 @@ export function getSingleView(props: SingleViewProps) {
                         // the raw data will be parsed as local timezone, so reduce the offset with the local time zone.
                         offsetTime -= new Date().getTimezoneOffset() * 60000;
                     }
-                    if (offsetTime === 0) {
+                    // Vega-Lite parses the texts of a channel, but the details only have a tooltip, and a custom format there turns the parsing off
+                    if (offsetTime === 0 && !temporalDetails.some((other) => other.fid === f.fid)) {
                         return null;
                     }
                     return {

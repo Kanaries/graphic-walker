@@ -18,7 +18,7 @@ export function extractFeatures(fields: IViewField[], geoFeatureReady = false): 
     const lon = selected.find((f) => f.geoRole === 'longitude');
     const lat = selected.find((f) => f.geoRole === 'latitude');
     const lonLat: [IViewField, IViewField] | null = lon && lat ? [lon, lat] : null;
-    const typed = lonLat ? selected.map(asPosition) : selected;
+    const typed = selected.map(asPosition);
     const dimensions = typed.filter((f) => f.analyticType === 'dimension');
     const measures = typed.filter((f) => f.analyticType === 'measure');
     const temporalDims = dimensions.filter((f) => f.semanticType === 'temporal');

@@ -1,6 +1,7 @@
-import { IViewField } from '../../interfaces';
+import { IRow, IViewField } from '../../interfaces';
 import { getMeaAggKey, getMeaAggName } from '../../utils';
 import { produce } from 'immer';
+import { encodeFid } from './encode';
 
 export function addTooltipEncode(encoding: { [key: string]: any }, details: Readonly<IViewField[]> = [], defaultAggregated = false) {
     const encs = Object.keys(encoding)
@@ -42,7 +43,7 @@ export function addTooltipEncode(encoding: { [key: string]: any }, details: Read
 }
 
 /** The texts Vega-Lite gives to the time units of `encodeTimeunit`. */
-const TIME_UNIT_FORMATS: Record<string, string> = {
+export const TIME_UNIT_FORMATS: Record<string, string> = {
     utcyear: '%Y',
     utcyearquarter: '%Y Q%q',
     utcyearmonth: '%b %Y',
@@ -66,9 +67,19 @@ interface ILocale {
     utcFormat(specifier: string): (value: number | Date) => string;
 }
 
+/** Whether a row has no value for the tooltip item. A text that is not a date counts, as it has no time to show. */
+function hasMissing({ field, type }: { field: string; type: string }, rows: readonly IRow[]) {
+    const key = Object.keys(rows[0] ?? {}).find((k) => k === field || encodeFid(k) === field) ?? field;
+    return rows.some((row) => {
+        const value = row[key];
+        return value === null || value === undefined || (type === 'temporal' && typeof value === 'string' && Number.isNaN(Date.parse(value)));
+    });
+}
+
 /**
  * Vega-Lite writes a missing number as 0 and a missing date as 1970 in a tooltip, and a tooltip item takes no condition.
  * Hands these items to `formatNumberOrNull` and `formatTimeOrNull`, which the chart component registers in Vega.
+ * A spec with them only runs in this app, so the items of fields without missing values stay as they are.
  */
 export function addMissingTooltipFormat(spec: any, vegaConfig: any): any {
     const tooltip = spec.encoding?.tooltip;
@@ -78,7 +89,7 @@ export function addMissingTooltipFormat(spec: any, vegaConfig: any): any {
         encoding: {
             ...spec.encoding,
             tooltip: tooltip.map((item) => {
-                if (item.formatType) return item;
+                if (item.formatType || !hasMissing(item, spec.data.values)) return item;
                 if (item.type === 'quantitative') {
                     return { ...item, formatType: 'formatNumberOrNull', format: item.format ?? vegaConfig?.numberFormat };
                 }
@@ -102,5 +113,6 @@ export function formatTimeOrNull(value: number | string | Date | null | undefine
     if (value === null || value === undefined || value === '') return 'null';
     // Vega-Lite does not parse the texts of a field with a custom format type
     const time = typeof value === 'string' ? Date.parse(value) : value;
+    if (Number.isNaN(Number(time))) return 'null';
     return (utc ? locale.utcFormat(specifier) : locale.timeFormat(specifier))(time);
 }

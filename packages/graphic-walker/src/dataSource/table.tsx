@@ -11,7 +11,7 @@ interface TableProps {
 }
 
 const Table: React.FC<TableProps> = ({ commonStore, size = 10 }) => {
-    const { tmpDSRawFields, tmpDataSource, displayOffset } = commonStore;
+    const { tmpDSRawFields, tmpDataSource, tmpDSReads, displayOffset } = commonStore;
 
     const metas = toJS(tmpDSRawFields);
 
@@ -24,6 +24,7 @@ const Table: React.FC<TableProps> = ({ commonStore, size = 10 }) => {
                 metas={metas}
                 computation={computation}
                 displayOffset={displayOffset}
+                valueVersions={tmpDSReads}
                 onMetaChange={(fid, fIndex, diffMeta) => {
                     commonStore.updateTempDatasetMetas(fid, diffMeta);
                 }}
