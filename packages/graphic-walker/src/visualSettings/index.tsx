@@ -48,7 +48,7 @@ import {
     TransposeIcon,
 } from '../components/icons/toolbar';
 import { observer } from 'mobx-react-lite';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ResizeDialog } from '../components/sizeSetting';
 import { GLOBAL_CONFIG } from '../config';
@@ -86,6 +86,38 @@ const KanariesIcon = (props: { className?: string; style?: React.CSSProperties }
     />
 );
 
+function CopyChartBase64({ rendererHandler }: Pick<IVisualSettings, 'rendererHandler'>) {
+    const { t } = useTranslation('translation', { keyPrefix: 'main.tabpanel.settings' });
+    const [status, setStatus] = useState<'copying' | 'copied' | 'failed'>();
+
+    async function copyChart() {
+        setStatus('copying');
+        try {
+            const images = await rendererHandler?.current?.getCanvasData();
+            if (!images?.length) {
+                setStatus('failed');
+                return;
+            }
+            await navigator.clipboard.writeText(images.join(','));
+            setStatus('copied');
+        } catch {
+            setStatus('failed');
+        }
+    }
+
+    return (
+        <>
+            <Button variant="ghost" onClick={copyChart} disabled={status === 'copying'}>
+                {t('button.export_chart_as', { type: 'base64' })}
+            </Button>
+            <p role="status" className="px-2 pb-2 text-center text-xs text-muted-foreground empty:pb-0">
+                {status === 'copied' && t('button.export_chart_copied')}
+                {status === 'failed' && t('button.export_chart_copy_failed')}
+            </p>
+        </>
+    );
+}
+
 const VisualSettings: React.FC<IVisualSettings> = ({ rendererHandler, csvHandler, extra = [], exclude = [], experimentalFeatures }) => {
     const vizStore = useVizStore();
     const { config, layout, canUndo, canRedo, limit, paintInfo } = vizStore;
@@ -116,13 +148,6 @@ const VisualSettings: React.FC<IVisualSettings> = ({ rendererHandler, csvHandler
     const downloadSVG = useCallback(
         throttle(() => {
             rendererHandler?.current?.downloadSVG();
-        }, 200),
-        [rendererHandler]
-    );
-
-    const downloadBase64 = useCallback(
-        throttle(() => {
-            rendererHandler?.current?.getCanvasData().then((x) => navigator.clipboard.writeText(x.join(',')));
         }, 200),
         [rendererHandler]
     );
@@ -366,9 +391,7 @@ const VisualSettings: React.FC<IVisualSettings> = ({ rendererHandler, csvHandler
                                   <Button variant="ghost" aria-label={t('button.export_chart_as', { type: 'svg' })} onClick={() => downloadSVG()}>
                                       {t('button.export_chart_as', { type: 'svg' })}
                                   </Button>
-                                  <Button variant="ghost" aria-label={t('button.export_chart_as', { type: 'base64' })} onClick={() => downloadBase64()}>
-                                      {t('button.export_chart_as', { type: 'base64' })}
-                                  </Button>
+                                  <CopyChartBase64 rendererHandler={rendererHandler} />
                               </div>
                           ),
                       },

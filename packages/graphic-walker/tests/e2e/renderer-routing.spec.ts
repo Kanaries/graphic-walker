@@ -22,6 +22,42 @@ const map = (page: Page) => page.locator('.leaflet-container');
 const status = (page: Page) => page.evaluate(() => window.gw.host.status());
 const saved = (page: Page) => page.evaluate(() => window.gw.saved());
 const shelves = (chart: Awaited<ReturnType<typeof saved>>[number]) => ({ rows: chart.encodings.rows.map((f) => f.fid), columns: chart.encodings.columns.map((f) => f.fid) });
+
+test('base64 export reports the outcome of the clipboard write', async ({ page }) => {
+    await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+            value: {
+                async writeText(data: string) {
+                    if (document.body.dataset.denyClipboard) {
+                        throw new DOMException('Clipboard write denied', 'NotAllowedError');
+                    }
+                    document.body.dataset.copiedChart = data.slice(0, 32);
+                },
+            },
+        });
+    });
+    const errors: Error[] = [];
+    page.on('pageerror', (error) => errors.push(error));
+    await open(page, [bars]);
+    await expect(sheet(page)).toBeVisible();
+    await expect.poll(() => status(page)).toBe('idle');
+    const exportButton = page.locator('button').filter({ has: page.locator('svg path[d="M4 15.5l4-4 4 4"]') });
+    await exportButton.click();
+
+    const copyButton = page.getByRole('button', { name: 'Export as base64' });
+    const copyStatus = page.getByRole('dialog').filter({ has: copyButton }).getByRole('status');
+    await copyButton.click();
+    await expect(page.locator('body')).toHaveAttribute('data-copied-chart', /^data:image\/png;base64,/);
+    await expect(copyStatus).toHaveText('Chart copied to the clipboard.');
+
+    await page.evaluate(() => {
+        document.body.dataset.denyClipboard = 'true';
+    });
+    await copyButton.click();
+    await expect(copyStatus).toHaveText('Could not copy the chart to the clipboard.');
+    expect(errors).toEqual([]);
+});
+
 /** The editor reports every failed query in a dialog of its own, over the chart area. */
 async function dismissErrorDialog(page: Page) {
     const dialog = page.getByRole('dialog').filter({ hasText: 'Computation service' });
