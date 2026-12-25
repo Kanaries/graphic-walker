@@ -492,7 +492,7 @@ const DataTable = forwardRef(
                     )}
                     {loading && <Spinner className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                 </div>
-                <div className="relative min-h-0 flex-1 overflow-auto" style={{ maxHeight: '600px' }}>
+                <div className="relative min-h-0 flex-1 overflow-auto" style={{ maxHeight: 'var(--gw-table-max-height, 600px)' }}>
                     <div className="h-0 w-full" ref={stickyDector}></div>
                     <table className="w-full border-separate border-spacing-0">
                         <thead className={cn('sticky top-0 z-10 bg-background', isSticky && 'shadow-[0_8px_16px_-12px_rgba(0,0,0,0.35)]')}>

@@ -194,6 +194,8 @@ export default YourChart;
 
 You can use `TableWalker` component to make a single table view with your data. it accepts same props as `GraphicWalker`, but you don't need to pass the chart prop, and you can control the page size by pageSize prop(default value is 20).
 
+Give the widget's parent a defined height to make the widget resize with it. In a flex column, pass `style={{ flex: 1, minHeight: 0 }}` to `GraphicWalker`. `TableWalker` caps its scrolling area at `600px` by default. Set `--gw-table-max-height: none` on the parent to let the table use the available height.
+
 ```typescript
 import { TableWalker } from '@kanaries/graphic-walker';
 
