@@ -284,43 +284,23 @@ Data:
 
 Client result: population variance `1` and stdev `1`.
 
-SQL result: generated SQL currently uses DuckDB aggregate behavior that does not match the client for these cases.
+SQL result: sample variance `2` and stdev `1.4142135623730951`, because the generated SQL calls DuckDB's `variance` and `stddev`.
+
+For a group with a single non-null value, such as `1` and `null`, the client returns `0` for both and SQL returns `null`. Nulls are skipped before the formula is applied, so such groups are common in data with missing values. A group without any value gives `null` in both.
 
 Normative decision: client semantics, because `computation.md` defines population variance and stdev. This decision should be revisited before a broader backend-compatibility release because many SQL engines and BI tools default to sample variance/stdev.
 
 Test handling: `test.failing`.
 
-## DVG-010: Null Sort Ordering Differs
+## DVG-010: Null Sort Ordering Differs (Resolved)
 
-Minimal payload:
+The client used to compare nullish values by `String(value)`, while DuckDB put them last.
 
-```json
-{
-    "workflow": [
-        { "type": "view", "query": [{ "op": "raw", "fields": ["segment", "value"] }] },
-        { "type": "sort", "by": ["segment", "value"], "sort": "ascending" }
-    ]
-}
-```
+Resolution: nullish values sort last in both directions, in the client and in DuckDB. The generated SQL does not say `NULLS LAST` and relies on DuckDB's default, so a database with another default would diverge again.
 
-Data:
+Test handling: normal conformance tests.
 
-```json
-[
-    { "segment": "A", "value": 1 },
-    { "segment": null, "value": 2 }
-]
-```
-
-Client result: nullish values are compared by `String(value)`.
-
-SQL result: DuckDB uses database null ordering unless the generated SQL makes null ordering explicit.
-
-Normative decision: client comparator semantics; SQL generation should make null position explicit. This decision intentionally documents current behavior, but a future spec revision should consider explicit `NULLS FIRST` / `NULLS LAST` semantics instead of stringifying nullish values.
-
-Test handling: `test.failing`.
-
-## DVG-012: Aggregate Null Handling Differs For Common Aggregators
+## DVG-012: `count` Counts Rows In The Client And Non-Null Values In SQL
 
 Minimal payload:
 
@@ -329,17 +309,7 @@ Minimal payload:
     "workflow": [
         {
             "type": "view",
-            "query": [
-                {
-                    "op": "aggregate",
-                    "groupBy": ["segment"],
-                    "measures": [
-                        { "field": "value", "agg": "mean", "asFieldKey": "mean_value" },
-                        { "field": "value", "agg": "count", "asFieldKey": "count_value" },
-                        { "field": "value", "agg": "median", "asFieldKey": "median_value" }
-                    ]
-                }
-            ]
+            "query": [{ "op": "aggregate", "groupBy": ["segment"], "measures": [{ "field": "value", "agg": "count", "asFieldKey": "count_value" }] }]
         }
     ]
 }
@@ -351,15 +321,18 @@ Data:
 [
     { "segment": "A", "value": 1 },
     { "segment": "A", "value": null },
-    { "segment": "A", "value": 3 }
+    { "segment": "A", "value": 3 },
+    { "segment": "B", "value": null }
 ]
 ```
 
-Client result: `mean_value = 1.3333333333333333`, `count_value = 3`, `median_value = 1`.
+Client result: `3` for `A` and `1` for `B`.
 
-SQL result: `mean_value = 2`, `count_value = 2`, `median_value = 2`.
+SQL result: `2` for `A` and `0` for `B`, because the generated SQL is `count("value")`. It is `count(*)` only for the field `*`.
 
-Normative decision: client semantics for phase 1. `count` explicitly includes rows where the measured field is nullish; `mean` and `median` currently retain nullish rows and apply the client numeric comparator/coercion behavior. A later SQL-style null-exclusion revision would be breaking and should be made deliberately.
+Normative decision: client semantics. The `count` aggregator counts rows. Inside `expr`, `count(value)` counts non-null values in both backends.
+
+`sum`, `mean`, `median`, `min`, and `max` were part of this entry. They now skip nulls in both backends and are covered by a normal test.
 
 Test handling: `test.failing`.
 
@@ -392,5 +365,106 @@ Client result: numeric string is coerced and returns `2`.
 SQL result: DuckDB rejects `VARCHAR + INTEGER` without an explicit cast.
 
 Normative decision: numeric strings coerce in numeric expression contexts for DSL portability.
+
+Test handling: `test.failing`.
+
+## DVG-013: `bin` And `binCount` Put Null Rows In The Last Bin In SQL
+
+Minimal payload:
+
+```json
+{
+    "workflow": [
+        {
+            "type": "transform",
+            "transform": [{ "key": "value_bin", "expression": { "op": "bin", "as": "value_bin", "num": 2, "params": [{ "type": "field", "value": "value" }] } }]
+        },
+        { "type": "view", "query": [{ "op": "raw", "fields": ["value", "value_bin"] }] }
+    ]
+}
+```
+
+Data:
+
+```json
+[{ "value": 5 }, { "value": null }, { "value": 15 }]
+```
+
+Client result: `[5, 10]`, `null`, and `[10, 15]`. With `binCount` instead of `bin`: `1`, `null`, and `2`.
+
+SQL result: `[5, 10]`, `[10, 15]`, and `[10, 15]`. With `binCount`: `1`, `2`, and `2`. The generated SQL clamps the bin index with `least(index, last)`, and DuckDB's `least` ignores nulls. When every value is null, SQL returns the bin `[null, null]` and the client returns `null`.
+
+Normative decision: client semantics. A missing value belongs to no bin.
+
+Test handling: `test.failing`.
+
+## DVG-014: Temporal Operators Do Not Read Date Strings In SQL
+
+Minimal payload:
+
+```json
+{
+    "workflow": [
+        {
+            "type": "transform",
+            "transform": [
+                {
+                    "key": "month",
+                    "expression": {
+                        "op": "dateTimeDrill",
+                        "as": "month",
+                        "params": [
+                            { "type": "field", "value": "ts" },
+                            { "type": "value", "value": "month" },
+                            { "type": "offset", "value": 0 },
+                            { "type": "displayOffset", "value": 0 }
+                        ]
+                    }
+                }
+            ]
+        },
+        { "type": "view", "query": [{ "op": "raw", "fields": ["ts", "month"] }] }
+    ]
+}
+```
+
+Data:
+
+```json
+[{ "ts": "2024-01-02" }]
+```
+
+Client result: `1704067200000`.
+
+SQL result: DuckDB rejects the query, because the generated SQL calculates with `"ts"` as epoch milliseconds (`VARCHAR - INTEGER`). `dateTimeFeature` fails in the same way. A `temporal range` filter does not fail but matches no row.
+
+Normative decision: client semantics, as section 4 of `computation.md` defines how strings are parsed. Until the SQL backend parses them, only epoch-millisecond columns work with these operators in SQL. `raw`, `one of`, and `not in` work on date strings in both backends.
+
+Test handling: `test.failing`.
+
+## DVG-015: `temporal range` With An Open Bound Matches Nothing In SQL
+
+Minimal payload:
+
+```json
+{
+    "workflow": [
+        { "type": "filter", "filters": [{ "fid": "ts", "rule": { "type": "temporal range", "value": [null, 1706745600000], "offset": 0 } }] },
+        { "type": "view", "query": [{ "op": "raw", "fields": ["ts"] }] }
+    ]
+}
+```
+
+Data:
+
+```json
+[{ "ts": 1704153600000 }, { "ts": 1709596800000 }]
+```
+
+Client result: the first row.
+
+SQL result: no rows. The generated SQL is `"ts" BETWEEN NULL AND 1706745600000`, which is never true.
+
+Normative decision: client semantics. A null bound is open on that side, as for `range`.
 
 Test handling: `test.failing`.
