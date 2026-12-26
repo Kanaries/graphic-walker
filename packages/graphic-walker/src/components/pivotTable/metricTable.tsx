@@ -15,7 +15,7 @@ export interface MetricTableProps {
 
 function getCellData(cell: IRow, measure: IField, defaultAggregated: boolean, formatter: (value: unknown) => string) {
     const meaKey = defaultAggregated ? getMeaAggKey(measure.fid, measure.aggName) : measure.fid;
-    if (cell[meaKey] === undefined) {
+    if (cell[meaKey] === undefined || cell[meaKey] === null) {
         return '--';
     }
     const formattedValue = formatter(cell[meaKey]);

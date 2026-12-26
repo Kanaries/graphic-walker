@@ -58,8 +58,14 @@ jest.mock('@observablehq/plot', () => {
     };
 });
 
+jest.mock('d3-time-format', () => {
+    const { utcFormat } = jest.requireActual('vega').defaultLocale();
+    return { utcFormat };
+});
+
 import * as Plot from '@observablehq/plot';
-import { __test__vegaLiteToPlot } from './observablePlot';
+import type { IViewField } from '../interfaces';
+import { __test__vegaLiteToPlot, toObservablePlotSpec } from './observablePlot';
 
 const expectNoStack = () => {
     expect(Plot.stackX).not.toHaveBeenCalled();
@@ -122,6 +128,60 @@ describe('vegaLiteToPlot', () => {
         const plot = __test__vegaLiteToPlot(vlSpec);
         expect(plot.x.type).toBe('band');
         expect(plot.marks[0].ariaLabel).toBe('bar');
+    });
+
+    describe('labels of temporal bands', () => {
+        const time = Date.UTC(2024, 0, 1, 10);
+        const bar = (values: any[], t: any = {}, displayOffset = 0) =>
+            __test__vegaLiteToPlot(
+                { mark: 'bar', data: { values }, encoding: { x: { field: 't', type: 'temporal', ...t }, y: { field: 'v', type: 'quantitative' } } },
+                displayOffset
+            );
+
+        test('timestamps are written as dates, a missing one has no label', () => {
+            const { tickFormat } = bar([{ t: null, v: 3 }, { t: time, v: 1 }]).x;
+            expect(tickFormat(time)).toBe('2024-01-01 10:00:00');
+            expect(tickFormat(null)).toBeNull();
+        });
+
+        test.each([
+            [{ timeUnit: 'utcyear' }, '2024'],
+            [{ timeUnit: 'utcyearquarter' }, '2024 Q1'],
+            [{ timeUnit: 'utcyearweek', format: '%G W%V' }, '2024 W01'],
+        ])('the time unit %j', (channel, expected) => {
+            expect(bar([{ t: time, v: 1 }], channel).x.tickFormat(time)).toBe(expected);
+        });
+
+        test('texts and continuous axes keep the labels of Plot', () => {
+            expect(bar([{ t: null, v: 3 }, { t: '2024-01-01', v: 1 }]).x.tickFormat).toBeUndefined();
+            const line = __test__vegaLiteToPlot({
+                mark: 'line',
+                data: { values: [{ t: time, v: 1 }] },
+                encoding: { x: { field: 't', type: 'temporal' }, y: { field: 'v', type: 'quantitative' } },
+            });
+            expect(line.x.tickFormat).toBeUndefined();
+        });
+
+        test('horizontal bars and facets use the display offset of the chart', () => {
+            const field = (fid: string, semanticType: IViewField['semanticType']): IViewField => ({ fid, name: fid, semanticType, analyticType: 'dimension' });
+            const [plot] = toObservablePlotSpec({
+                rows: [field('f', 'temporal'), field('t', 'temporal')],
+                columns: [{ fid: 'v', name: 'v', semanticType: 'quantitative', analyticType: 'measure', aggName: 'sum' }],
+                interactiveScale: false,
+                dataSource: [{ f: time, t: time, v_sum: 1 }],
+                layoutMode: 'auto',
+                width: 300,
+                height: 200,
+                defaultAggregated: true,
+                geomType: 'bar',
+                stack: 'stack',
+                mediaTheme: 'light',
+                vegaConfig: {} as any,
+                displayOffset: -480,
+            });
+            expect(plot.y.tickFormat(time)).toBe('2024-01-01 18:00:00');
+            expect(plot.fy.tickFormat(time)).toBe('2024-01-01 18:00:00');
+        });
     });
 
     test('point chart with color is not implicitly stacked', () => {

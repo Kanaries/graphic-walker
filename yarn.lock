@@ -4696,7 +4696,7 @@ pad-left@^2.1.0:
   dependencies:
     repeat-string "^1.5.4"
 
-papaparse@^5.1.1:
+papaparse@^5.1.1, papaparse@~5.4.1:
   version "5.4.1"
   resolved "https://registry.npmjs.org/papaparse/-/papaparse-5.4.1.tgz#f45c0f871853578bd3a30f92d96fdcfb6ebea127"
   integrity sha512-HipMsgJkZu8br23pW15uvo6sib6wne/4woLZPlFf3rpDyMe9ywEXUsuD7+6K9PRkJlVT51j/sCOYDKGGS3ZJrw==

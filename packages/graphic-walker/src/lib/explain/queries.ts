@@ -1,4 +1,4 @@
-import type { IDataQueryPayload, IDataQueryWorkflowStep, IExpression, IRow, IViewField, IVisFilter } from '../../interfaces';
+import type { IAggregator, IDataQueryPayload, IDataQueryWorkflowStep, IExpression, IRow, IViewField, IVisFilter } from '../../interfaces';
 import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID, PAINT_FIELD_ID } from '../../constants';
 import { getMeaAggKey } from '../../utils';
 import { addFilterForQuery, addTransformForQuery, createFilter, processExpression } from '../../utils/workflow';
@@ -94,7 +94,7 @@ export interface IMarkLevelQuery {
  * explainers: group by [view dimensions..., candidate] over ALL marks,
  * fetching row counts plus per-measure sums. Sums and counts are additive,
  * so mark / siblings / totals are all derivable client-side from this one
- * result set.
+ * result set. Means are not: they come from marksWithMeasuresQuery.
  */
 export function markLevelQuery(ctx: IExplainContext, candidate: IViewField): IMarkLevelQuery {
     const isQuant = candidate.semanticType === 'quantitative';
@@ -126,7 +126,9 @@ export function markLevelQuery(ctx: IExplainContext, candidate: IViewField): IMa
             },
         ],
     };
-    return { payload: assemble(ctx, viewStep, { extraTransforms }), candidateKey };
+    // A missing value has no bin, but SQL engines put it in the highest one (`least` ignores NULL).
+    const extraFilters: IVisFilter[] = isQuant ? [{ fid: candidate.fid, rule: { type: 'not in', value: [null] } }] : [];
+    return { payload: assemble(ctx, viewStep, { extraTransforms, extraFilters }), candidateKey };
 }
 
 /**
@@ -156,6 +158,13 @@ export function markPrescreenQuery(ctx: IExplainContext, measureFids: string[]):
     return assemble(ctx, viewStep, { extraFilters: markFilters(ctx) });
 }
 
+/** the number in a result cell, or null when the cell holds none: `Number(null)` would make a missing value 0 */
+export function numberOrNull(value: unknown): number | null {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+}
+
 /** row-level values of the selected mark, for IQR outlier analysis */
 export function markRawQuery(ctx: IExplainContext, fields: string[], limit: number): IDataQueryPayload {
     const viewStep: IDataQueryWorkflowStep = {
@@ -166,13 +175,18 @@ export function markRawQuery(ctx: IExplainContext, fields: string[], limit: numb
 }
 
 /**
- * Marks-level aggregation at the view's level of detail, carrying the view
- * measures plus candidate (unvisualized) measures — the single query behind
- * the contributing-measure explainer.
+ * Marks-level aggregation at the view's level of detail: the target measure
+ * in its own aggregation (the number on the chart) plus the mean of every
+ * candidate (unvisualized) measure. The means have to come from the engine:
+ * they skip missing values, and no query returns how many were present, so
+ * they cannot be derived from sums and row counts.
  */
-export function marksWithMeasuresQuery(ctx: IExplainContext, candidateMeasureFids: string[]): IDataQueryPayload {
-    const viewMeasureFids = [...new Set(ctx.viewMeasures.filter((m) => m.fid !== COUNT_FIELD_ID && m.aggName !== 'expr').map((m) => m.fid))];
-    const fids = [...new Set([...viewMeasureFids, ...candidateMeasureFids])];
+export function marksWithMeasuresQuery(ctx: IExplainContext, target: IViewField, candidateMeasureFids: string[]): IDataQueryPayload {
+    const targetAgg = (target.aggName ?? 'sum') as IAggregator;
+    const measures = [
+        ...(target.fid === COUNT_FIELD_ID ? [] : [{ field: target.fid, agg: targetAgg }]),
+        ...candidateMeasureFids.map((fid) => ({ field: fid, agg: 'mean' as const })),
+    ];
     const viewStep: IDataQueryWorkflowStep = {
         type: 'view',
         query: [
@@ -181,7 +195,7 @@ export function marksWithMeasuresQuery(ctx: IExplainContext, candidateMeasureFid
                 groupBy: ctx.viewDimensions.map((d) => d.fid),
                 measures: [
                     { field: '*', agg: 'count', asFieldKey: EXPLAIN_COUNT_KEY },
-                    ...fids.map((fid) => ({ field: fid, agg: 'sum' as const, asFieldKey: getMeaAggKey(fid, 'sum') })),
+                    ...measures.map(({ field, agg }) => ({ field, agg, asFieldKey: getMeaAggKey(field, agg) })),
                 ],
             },
         ],

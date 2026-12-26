@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import type { IComputationFunction, IErrorHandlerProps, IFilterField, IRenderStatus, IRow, IThemeProps, IViewField } from '../../interfaces';
 import { getComputation } from '../../computation/clientComputation';
+import { computeWithin } from '../../computation/engine/activity';
 import { ShadowDom } from '../../shadow-dom';
 import { useCurrentMediaTheme } from '../../utils/media';
 import type { IPivotTablePath } from './interface';
@@ -56,14 +57,7 @@ function withComputationTimeout(computation: IComputationFunction, timeout: numb
     if (!Number.isFinite(timeout) || timeout <= 0) {
         return computation;
     }
-    return (payload) =>
-        new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error(`PivotTable computation timed out after ${timeout}ms`)), timeout);
-            Promise.resolve()
-                .then(() => computation(payload))
-                .then(resolve, reject)
-                .finally(() => clearTimeout(timer));
-        });
+    return (payload) => computeWithin(timeout, async () => computation(payload), `PivotTable computation timed out after ${timeout}ms`);
 }
 
 /**
@@ -100,7 +94,7 @@ export function PivotTable(props: PivotTableProps) {
     const localData = 'data' in props ? props.data : undefined;
     const remoteComputation = 'computation' in props ? props.computation : undefined;
     const sourceComputation = useMemo<IComputationFunction>(
-        () => (localData !== undefined ? getComputation([...localData]) : remoteComputation!),
+        () => (localData !== undefined ? getComputation(localData as IRow[]) : remoteComputation!),
         [localData, remoteComputation]
     );
     const computation = useMemo(

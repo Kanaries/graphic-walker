@@ -1,5 +1,6 @@
 import React, { forwardRef, useMemo } from 'react';
 import type { DraggableFieldState, IChannelScales, IConfigScaleSet, IRow, IVisualConfigNew, IVisualLayout, VegaGlobalConfig } from '../../interfaces';
+import { findPositionFields } from '../../lib/geo/positionFields';
 import POIRenderer from './POIRenderer';
 import ChoroplethRenderer from './ChoroplethRenderer';
 
@@ -22,8 +23,6 @@ export const LEAFLET_DEFAULT_HEIGHT = 600;
 const LeafletRenderer = forwardRef<ILeafletRendererRef, ILeafletRendererProps>(function LeafletRenderer(props, ref) {
     const { name, draggableFieldState, data, visualConfig, visualLayout, vegaConfig = {}, scales: channelScaleRaw, scale } = props;
     const {
-        latitude: [lat],
-        longitude: [lng],
         geoId: [geoId],
         dimensions,
         measures,
@@ -39,10 +38,7 @@ const LeafletRenderer = forwardRef<ILeafletRendererRef, ILeafletRendererProps>(f
     } = visualConfig;
     const { geojson, geoKey = '', geoUrl, scaleIncludeUnmatchedChoropleth = false, showAllGeoshapeInChoropleth = false, geoMapTileUrl } = visualLayout;
     const allFields = useMemo(() => [...dimensions, ...measures], [dimensions, measures]);
-    const latField = useMemo(() => allFields.find((f) => f.geoRole === 'latitude'), [allFields]);
-    const lngField = useMemo(() => allFields.find((f) => f.geoRole === 'longitude'), [allFields]);
-    const latitude = useMemo(() => lat ?? latField, [lat, latField]);
-    const longitude = useMemo(() => lng ?? lngField, [lng, lngField]);
+    const { latitude, longitude } = useMemo(() => findPositionFields(draggableFieldState), [draggableFieldState]);
     const scales = useMemo(() => {
         const cs = channelScaleRaw ?? {};
         if (scale) {

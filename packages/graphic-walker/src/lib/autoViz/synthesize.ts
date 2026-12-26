@@ -1,5 +1,6 @@
 import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import { IViewField } from '../../interfaces';
+import { isCoordinate } from './features';
 import { IAutoVizDisableReason, IAutoVizRule } from './types';
 
 export type ISynthesizeResult = { fields: IViewField[] } | { reason: IAutoVizDisableReason };
@@ -18,10 +19,10 @@ export type ISynthesizeResult = { fields: IViewField[] } | { reason: IAutoVizDis
  */
 export function synthesizeFields(rule: IAutoVizRule, allFields: IViewField[], geoFeatureReady = false): ISynthesizeResult {
     const usable = allFields.filter((f) => f.fid !== MEA_KEY_ID && f.fid !== MEA_VAL_ID);
-    const dims = usable.filter((f) => f.analyticType === 'dimension');
     // lon/lat only participate when the rule demands them: a coordinate dropped
-    // into a generic measure slot produces a nonsense chart
-    const genericMeas = usable.filter((f) => f.analyticType === 'measure' && f.geoRole !== 'longitude' && f.geoRole !== 'latitude');
+    // into a generic slot produces a nonsense chart
+    const dims = usable.filter((f) => f.analyticType === 'dimension' && !isCoordinate(f));
+    const genericMeas = usable.filter((f) => f.analyticType === 'measure' && !isCoordinate(f));
 
     const pickedDims: IViewField[] = [];
     const pickedMeas: IViewField[] = [];
