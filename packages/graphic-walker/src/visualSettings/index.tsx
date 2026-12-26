@@ -110,7 +110,8 @@ function CopyChartBase64({ rendererHandler }: Pick<IVisualSettings, 'rendererHan
             <Button variant="ghost" onClick={copyChart} disabled={status === 'copying'}>
                 {t('button.export_chart_as', { type: 'base64' })}
             </Button>
-            <p role="status" className="px-2 pb-2 text-center text-xs text-muted-foreground empty:pb-0">
+            {/* The message wraps to the width of the menu, so the menu neither widens nor moves under the pointer. */}
+            <p role="status" className="w-0 min-w-full px-2 pb-2 text-center text-xs text-muted-foreground empty:pb-0">
                 {status === 'copied' && t('button.export_chart_copied')}
                 {status === 'failed' && t('button.export_chart_copy_failed')}
             </p>
