@@ -142,7 +142,7 @@ function NominalProfiling({
 
     const [meta, tops] = stat;
     const render = (value: string | number) => {
-        const displayValue = valueRenderer(value);
+        const displayValue = isNotEmpty(value) ? valueRenderer(value) : '';
         if (!displayValue) {
             return <span className="text-destructive">{t('empty_value')}</span>;
         }

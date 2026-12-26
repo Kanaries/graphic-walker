@@ -4,6 +4,16 @@ interface ArrowTypeLike {
     scale?: number;
 }
 
+// Arrow values are recognised by what the library puts on their prototypes, never by
+// `constructor.name`: minifiers rename classes, so a name check only works in development.
+// `instanceof` is no substitute, because DuckDB-Wasm carries its own copy of Arrow.
+const ARROW_BIG_NUM = Symbol.for('isArrowBigNum');
+
+const isArrowBigNum = (value: any): boolean => value[ARROW_BIG_NUM] === true;
+
+const isArrowVector = (value: any): value is Iterable<unknown> =>
+    value[Symbol.isConcatSpreadable] === true && typeof value[Symbol.iterator] === 'function';
+
 const numberOrExactString = (value: string): number | string => {
     const number = Number(value);
     return Number.isSafeInteger(number) ? number : value;
@@ -23,10 +33,10 @@ export const arrowToJSON = (value: any, type?: ArrowTypeLike): any => {
     if (Array.isArray(value)) return value.map((item) => arrowToJSON(item));
 
     if (typeof value === 'object') {
-        if (value.constructor?.name === 'Vector' && typeof value[Symbol.iterator] === 'function') {
-            return Array.from(value as Iterable<unknown>).map((item) => arrowToJSON(item));
+        if (isArrowVector(value)) {
+            return Array.from(value).map((item) => arrowToJSON(item));
         }
-        if (value.constructor?.name?.includes('BigNum')) {
+        if (isArrowBigNum(value)) {
             const integer = bigNumToString(value);
             if (type?.scale) {
                 const decimal = Number(integer) / 10 ** type.scale;

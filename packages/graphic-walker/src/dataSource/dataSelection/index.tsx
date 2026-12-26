@@ -7,9 +7,9 @@ import DataPreview from './preview';
 import { CommonStore } from '../../store/commonStore';
 
 const DataSelection: React.FC<{ commonStore: CommonStore }> = ({ commonStore }) => {
-    const { tmpDataSource, tmpDSRawFields } = commonStore;
+    const { tmpRowCount, tmpDSRawFields } = commonStore;
     const { t } = useTranslation('translation', { keyPrefix: 'DataSource.dialog' });
-    const dataLoaded = tmpDataSource.length > 0 && tmpDSRawFields.length > 0;
+    const dataLoaded = tmpRowCount > 0 && tmpDSRawFields.length > 0;
 
     return (
         <div className="mt-4 text-sm">

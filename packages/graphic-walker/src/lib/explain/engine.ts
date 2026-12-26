@@ -8,6 +8,9 @@ import { stableStringify } from './queries';
  * - every payload produced by `plan()` is deduplicated by structural hash,
  *   so explainers sharing a query (contributing-dimension / unique-mark)
  *   trigger a single execution;
+ * - a query that fails, for example because its result would be too large,
+ *   counts as one without rows, so the other candidates are still analyzed;
+ *   the error is reported when the explainer has nothing else to show;
  * - query execution is capped by a concurrency limiter;
  * - results stream out per explainer as soon as its queries settle, in
  *   completion order — the UI renders progressively.
@@ -70,8 +73,13 @@ export async function* explainMark(
             (async (): Promise<IExplainerResult> => {
                 try {
                     const payloads = explainer.plan(ctx);
-                    const results = await Promise.all(payloads.map((p) => runQuery(stableStringify(p), p)));
-                    const explanations = explainer.analyze(ctx, results);
+                    const settled = await Promise.allSettled(payloads.map((p) => runQuery(stableStringify(p), p)));
+                    const explanations = explainer.analyze(
+                        ctx,
+                        settled.map((x) => (x.status === 'fulfilled' ? x.value : []))
+                    );
+                    const failure = settled.find((x): x is PromiseRejectedResult => x.status === 'rejected');
+                    if (failure && explanations.length === 0) throw failure.reason;
                     return { explainer: explainer.type, status: 'ok', explanations };
                 } catch (err) {
                     return {
