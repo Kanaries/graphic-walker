@@ -12,6 +12,7 @@ import { parseColorToHex } from '@/utils/colors';
 import ObservablePlotRenderer from '@/vis/observable-plot-renderer';
 import { useCompututaion } from '@/store';
 import { useAppRootContext } from '@/components/appRoot';
+import { vegaFormats } from './vegaFormats';
 import ChartNotice from './chartNotice';
 
 interface SpecRendererProps {
@@ -89,21 +90,10 @@ const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
     const vegaConfig = useMemo<VegaGlobalConfig>(() => {
         const config: VegaGlobalConfig = {
             ...themeConfig,
+            ...vegaFormats(format),
             background: parseColorToHex(uiTheme[mediaTheme].background),
             customFormatTypes: true,
         };
-        if (format.normalizedNumberFormat && format.normalizedNumberFormat.length > 0) {
-            // @ts-ignore
-            config.normalizedNumberFormat = format.normalizedNumberFormat;
-        }
-        if (format.numberFormat && format.numberFormat.length > 0) {
-            // @ts-ignore
-            config.numberFormat = format.numberFormat;
-        }
-        if (format.timeFormat && format.timeFormat.length > 0) {
-            // @ts-ignore
-            config.timeFormat = format.timeFormat;
-        }
         // @ts-ignore
         if (!config.scale) {
             // @ts-ignore
