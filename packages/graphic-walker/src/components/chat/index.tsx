@@ -10,6 +10,7 @@ import SpecRenderer from '@/renderer/specRenderer';
 import { vegaThemeContext } from '@/store/theme';
 import { useRenderer } from '@/renderer/hooks';
 import { getSort, parseErrorMessage } from '@/utils';
+import { isRowPointMap, withPositionFields } from '@/lib/geo/positionFields';
 import { useReporter } from '@/utils/reportError';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible';
 import { Textarea } from '../ui/textarea';
@@ -94,6 +95,7 @@ const AssistantMessage = observer(function AssistantMessage(props: { message: IA
     const { vizThemeConfig } = useContext(vegaThemeContext);
 
     const sort = getSort(encodings);
+    const needsPositions = isRowPointMap(config);
 
     const { allFields, viewDimensions, viewMeasures, filters } = useMemo(() => {
         const viewDimensions: IViewField[] = [];
@@ -113,8 +115,13 @@ const AssistantMessage = observer(function AssistantMessage(props: { message: IA
             }
         }
 
-        return { allFields, viewDimensions, viewMeasures, filters };
-    }, [encodings]);
+        return {
+            allFields,
+            viewDimensions: needsPositions ? withPositionFields(viewDimensions, viewMeasures, encodings) : viewDimensions,
+            viewMeasures,
+            filters,
+        };
+    }, [encodings, needsPositions]);
 
     const { viewData: data, loading: waiting } = useRenderer({
         allFields,

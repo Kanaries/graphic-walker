@@ -21,6 +21,7 @@ import type {
 import type { IReactVegaHandler } from '../vis/react-vega';
 import SpecRenderer from './specRenderer';
 import { useRenderer } from './hooks';
+import { isRowPointMap, withPositionFields } from '../lib/geo/positionFields';
 import { getComputation } from '../computation/clientComputation';
 import { getSort } from '../utils';
 import { GWGlobalConfig } from '../vis/theme';
@@ -116,6 +117,8 @@ const LegacyPureRenderer = forwardRef<IReactVegaHandler, IPureRendererProps & (L
     const limit = visualConfig.limit ?? -1;
     const defaultAggregated = visualConfig?.defaultAggregated ?? false;
 
+    const needsPositions = isRowPointMap(visualConfig);
+
     const [viewData, setViewData] = useState<IRow[]>([]);
     const { allFields, viewDimensions, viewMeasures, filters } = useMemo(() => {
         const viewDimensions: IViewField[] = [];
@@ -135,8 +138,13 @@ const LegacyPureRenderer = forwardRef<IReactVegaHandler, IPureRendererProps & (L
             }
         }
 
-        return { allFields, viewDimensions, viewMeasures, filters };
-    }, [visualState]);
+        return {
+            allFields,
+            viewDimensions: needsPositions ? withPositionFields(viewDimensions, viewMeasures, visualState) : viewDimensions,
+            viewMeasures,
+            filters,
+        };
+    }, [visualState, needsPositions]);
 
     const { viewData: data, loading: waiting } = useRenderer({
         allFields,

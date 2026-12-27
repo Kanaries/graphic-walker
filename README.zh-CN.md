@@ -35,6 +35,16 @@ Graphic Walker 是一个非常规的tableau的开源替代，它可以帮助数�
 
 ![graphic walker dataset upload](https://pub-8e7aa5bf51e049199c78b4bc744533f8.r2.dev/gw-readme-202402%2Fgw-ds-import.png)
 
+**数据列的识别规则**
+
+Graphic Walker 会根据每一列的取值和列名判断它的类型：
+
+- **缺失值**：在数值列和日期列中，空单元格以及 `NA`、`N/A`、`NaN`、`null`、`none`、`-` 等标记都视为缺失。缺失值不会被当作 0，求和与求平均时会跳过。
+- **数值**：`1,234`、`$12.5`、`12%` 分别读取为 1234、12.5、12。
+- **日期**：`01/02/2024` 默认按“月/日/年”读取；如果该列中有大于 12 的日，能看出是日在前，则按“日/月/年”读取。两种读法都成立时，预览页会给出提示，并可一键切换。
+- **维度**：年份、0/1 标记、ID 和经纬度默认作为维度，因为对它们求和没有意义。带前导零的编码和很长的 ID 会保留为文本，不会丢失数字。
+
+如果类型识别有误，可以在导入前点击预览表头中的字段类型图标进行修改。
 
 当数据准备好后，点击确认按钮。进入分析界面。在分析界面的左侧，字段列表中列出来所有的可选字段类型，这些字段都来源于数据源中的列。你可以通过简单的拖拉拽来将他们拖入你想要的视觉通道中（如行、列、颜色、大小等）来通过可视化的方式分析他们。
 
@@ -163,6 +173,42 @@ npm i veaury -S
 ```
 
 完成。
+
+### 大数据集
+
+Graphic Walker 会把较大的数据按列保存在同一个 web worker 中，所有查询都由它完成。内存占用超过 256 MB 后，worker 会在页面打开期间把一部分数据转存到 IndexedDB。无需任何配置，以下数据会自动使用这种方式：
+
+- 在 `DataSourceSegmentComponent` 中通过**创建数据集**打开的 8 MB 及以上的 CSV 或 JSON 文件，页面不会持有它们的全部行数据。如果你使用自己实现的 data source provider，它需要提供 `addDataset` 方法。
+- 导入到本包自带 data source provider 的 8 MB 及以上的 Graphic Walker 文件，其中较小的数据集仍会成为普通的行数据，没有 `$schema` 的旧格式文件则全部成为行数据。
+- 单元格数（行数 × 字段数）达到 200,000 的行数组，无论是作为 `data` 传入，还是传给 `getComputation`。
+
+在自己的代码中打开文件，可以使用 `openFileDataset`：
+
+```tsx
+import { createRoot } from 'react-dom/client';
+import { GraphicWalker, openFileDataset } from '@kanaries/graphic-walker';
+
+async function exploreFile(file: File, container: HTMLElement) {
+    const dataset = await openFileDataset(file, { format: 'csv' }); // or 'json'
+    const root = createRoot(container);
+    root.render(<GraphicWalker fields={dataset.meta} computation={dataset.computation} />);
+
+    // 不再需要数据时调用，释放内存和磁盘空间。
+    return () => {
+        root.unmount();
+        dataset.dispose();
+    };
+}
+```
+
+`openFileDataset` 还支持 `encoding`（CSV 文件的编码）、`onProgress` 回调和用于取消的 `signal`。worker 无法启动时，它会以 `EngineUnavailableError` 拒绝；对已释放的数据集发起查询，会以 `DatasetClosedError` 拒绝。`dataset.notices` 列出各列中不确定的地方，例如既可能是月/日也可能是日/月的日期。`dataset.readAs({ [fid]: { semanticType, dateOrder } })` 会按你选择的类型重新读取文件，并返回一个新的数据集。
+
+需要注意的限制：
+
+- 对从文件打开的数据集，结果超过 500 万个单元格的查询会被拒绝。请先聚合、筛选或设置行数上限。
+- 为了发现对行数组的原地修改，对大数组的每次查询都会检查数组长度，以及均匀分布的最多 512 行的值。其他修改不会被发现，所以修改后请传入新数组，或使用 `getComputation(rows, { engine: 'rows' })`。`engine` 默认为 `'auto'`；设为 `'columnar'` 时，小数组也会按列计算。
+- `createMemoryProvider()` 的 `exportData()` 不包含大数据集（按列保存的数据集）的行数据，`onExportFile()` 则包含全部内容。出于同样的原因，`createLocalStorageProvider()` 不会为下次访问保留这些行数据。
+- 如果页面设置了 Content Security Policy，需要允许 `blob:` worker（`worker-src blob:`），这与 Graphic Walker 的其他 worker 相同。
 
 ### TerseSpec：可手写的图表描述文法 🆕
 

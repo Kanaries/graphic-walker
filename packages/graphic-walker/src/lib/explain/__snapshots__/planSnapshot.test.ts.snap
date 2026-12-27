@@ -9,6 +9,38 @@ exports[`explain plan snapshots contributing-dimension workflow payload stays st
           {
             "groupBy": [
               "region",
+            ],
+            "measures": [
+              {
+                "agg": "count",
+                "asFieldKey": "__explain_row_count",
+                "field": "*",
+              },
+              {
+                "agg": "mean",
+                "asFieldKey": "sales_mean",
+                "field": "sales",
+              },
+              {
+                "agg": "mean",
+                "asFieldKey": "traffic_mean",
+                "field": "traffic",
+              },
+            ],
+            "op": "aggregate",
+          },
+        ],
+        "type": "view",
+      },
+    ],
+  },
+  {
+    "workflow": [
+      {
+        "query": [
+          {
+            "groupBy": [
+              "region",
               "channel",
             ],
             "measures": [
@@ -50,6 +82,20 @@ exports[`explain plan snapshots contributing-dimension workflow payload stays st
           },
         ],
         "type": "transform",
+      },
+      {
+        "filters": [
+          {
+            "fid": "age",
+            "rule": {
+              "type": "not in",
+              "value": [
+                null,
+              ],
+            },
+          },
+        ],
+        "type": "filter",
       },
       {
         "query": [
@@ -97,13 +143,13 @@ exports[`explain plan snapshots contributing-measure workflow payload stays stab
                 "field": "*",
               },
               {
-                "agg": "sum",
-                "asFieldKey": "sales_sum",
+                "agg": "mean",
+                "asFieldKey": "sales_mean",
                 "field": "sales",
               },
               {
-                "agg": "sum",
-                "asFieldKey": "traffic_sum",
+                "agg": "mean",
+                "asFieldKey": "traffic_mean",
                 "field": "traffic",
               },
             ],
@@ -261,6 +307,20 @@ exports[`explain plan snapshots unique-mark workflow payload stays stable: uniqu
           },
         ],
         "type": "transform",
+      },
+      {
+        "filters": [
+          {
+            "fid": "age",
+            "rule": {
+              "type": "not in",
+              "value": [
+                null,
+              ],
+            },
+          },
+        ],
+        "type": "filter",
       },
       {
         "query": [

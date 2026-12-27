@@ -281,6 +281,11 @@
             "export_as_file": "ファイルとして保存",
             "import_file": "Graphic Walkerファイルをインポート"
         },
+        "errors": {
+            "add": "データセットを追加できませんでした。{{message}}",
+            "import": "ファイルをインポートできませんでした。{{message}}",
+            "export": "ファイルを保存できませんでした。{{message}}"
+        },
         "dialog": {
             "create_data_source": "新しいデータソース",
             "or_demo": "またはサンプルデータセットを試す",
@@ -289,8 +294,11 @@
                 "drop_desc": "またはクリックしてファイルを選択",
                 "charset": "文字コード",
                 "parsing": "{{file}} を読み込み中…",
+                "parsing_progress": "{{file}} を読み込み中… {{percent}}%",
+                "cancel": "キャンセル",
                 "unsupported": "「{{file}}」は対応していない形式です。.csv または .json を選択してください。",
-                "read_error": "「{{file}}」を読み込めませんでした。有効な CSV / JSON ファイルか確認してください。"
+                "read_error": "「{{file}}」を読み込めませんでした。有効な CSV / JSON ファイルか確認してください。",
+                "read_error_reason": "「{{file}}」を読み込めませんでした。{{message}}"
             },
             "public": {
                 "loading": "読み込み中…",
@@ -313,7 +321,19 @@
                 "dataset_name": "データセット名",
                 "meta": "{{rows}} 行 · {{cols}} フィールド",
                 "use_data": "このデータセットを使う",
-                "tip": "ヒント：インポート前に表ヘッダーの型アイコンをクリックして調整できます。"
+                "tip": "ヒント：インポート前に表ヘッダーの型アイコンをクリックして調整できます。",
+                "notice": {
+                    "read_as_mdy": "{{sample}} のような日付は「月/日/年」として読み込まれます。",
+                    "read_as_dmy": "{{sample}} のような日付は「日/月/年」として読み込まれます。",
+                    "use_mdy": "月/日/年で読み込む",
+                    "use_dmy": "日/月/年で読み込む",
+                    "mostly_number": "テキストのままです：{{total}} 件中 {{invalid}} 件が数値ではありません（例：「{{sample}}」）。",
+                    "mostly_date": "テキストのままです：{{total}} 件中 {{invalid}} 件を日付として読み取れません（例：「{{sample}}」）。",
+                    "unreadable": "{{total}} 件中 {{invalid}} 件を読み取れず、空の値になりました（例：「{{sample}}」）。",
+                    "use_quantitative": "数値に変換",
+                    "use_temporal": "日付に変換",
+                    "use_nominal": "テキストのままにする"
+                }
             }
         }
     },
@@ -348,6 +368,8 @@
                     "config": "設定",
                     "export_chart": "エクスポート",
                     "export_chart_as": "{{type}}としてエクスポート",
+                    "export_chart_copied": "グラフをクリップボードにコピーしました。",
+                    "export_chart_copy_failed": "グラフをクリップボードにコピーできませんでした。",
                     "export_code": "コードをエクスポート",
                     "geojson": "地理情報設定",
                     "painter": "データキャンバスを開く",

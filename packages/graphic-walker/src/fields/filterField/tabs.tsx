@@ -335,11 +335,12 @@ export const useVisualCount = (
 
             const { values } = result;
             if (!values || values.length === 0) return;
-            const existingValues = new Set(field.rule.value.map((v) => _unstable_encodeRuleValue(v)));
+            // by code, so that the rule holds the values themselves: the code of null is a text
+            const existingValues = new Map(field.rule.value.map((v) => [_unstable_encodeRuleValue(v), v]));
             let totalCount = 0;
             values.forEach((item) => {
                 if (existingValues.has(_unstable_encodeRuleValue(item.value))) return; // Skip if already selected
-                existingValues.add(_unstable_encodeRuleValue(item.value));
+                existingValues.set(_unstable_encodeRuleValue(item.value), item.value);
                 totalCount += item.count;
             });
             if (totalCount === 0) {
@@ -356,7 +357,7 @@ export const useVisualCount = (
 
             onChange({
                 type: field.rule.type,
-                value: Array.from(existingValues),
+                value: Array.from(existingValues.values()),
             });
         } finally {
             setLoadingSelectAll(false);

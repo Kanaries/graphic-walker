@@ -47,6 +47,17 @@ Open the **Data** tab to inspect the underlying rows. Column headers summarize c
 
 ![Graphic Walker's data table with category frequencies, numeric histograms, and field types](https://github.com/user-attachments/assets/4980828b-684a-4f39-9b51-853e53fcddd6)
 
+#### How columns are read
+
+Graphic Walker works out the type of each column from its values and name:
+
+- **Missing values.** Blank cells and marks such as `NA`, `N/A`, `NaN`, `null`, `none`, and `-` in number and date columns count as missing. They are not read as 0, and sums and averages skip them.
+- **Numbers.** `1,234`, `$12.5`, and `12%` are read as 1234, 12.5, and 12.
+- **Dates.** `01/02/2024` is read month first, unless the column contains a day above 12 that shows the day comes first. When both readings are possible, the preview says so and lets you switch.
+- **Dimensions.** Years, 0/1 flags, IDs, and coordinates start as dimensions, because adding them up makes no sense. Codes with leading zeros and very long IDs stay text, so no digit is lost.
+
+If a type is wrong, click its icon in the table header of the preview to correct it before importing.
+
 ### Build a chart with drag and drop
 
 In **Visualization**, drag **month** onto **X-Axis** and **registered** onto **Y-Axis**. Set the measure's aggregation to **mean** to compare average hourly rentals across months. The bars show how registered riders' usage changes through the year.
@@ -209,6 +220,42 @@ const YourChart: React.FC<IYourChartProps> = props => {
 export default YourChart;
 ```
 
+### Large datasets
+
+Graphic Walker keeps large data in columns in a single web worker, which answers all queries on it. Past 256 MB of memory, the worker moves part of the data to IndexedDB while the page is open. You don't have to turn this on. It applies to:
+
+- CSV and JSON files of 8 MB and more opened with **Create Dataset** in `DataSourceSegmentComponent`. The page never holds all of their rows. If you wrote your own data source provider, it needs the `addDataset` method for this.
+- Graphic Walker files of 8 MB and more imported into the data source providers of this package. Their small datasets become ordinary rows, as do all datasets of files in the old format without a `$schema`.
+- Arrays of rows with 200,000 cells (rows × fields) and more, whether you pass them as `data` or to `getComputation`.
+
+Use `openFileDataset` to open a file from your own code:
+
+```tsx
+import { createRoot } from 'react-dom/client';
+import { GraphicWalker, openFileDataset } from '@kanaries/graphic-walker';
+
+async function exploreFile(file: File, container: HTMLElement) {
+    const dataset = await openFileDataset(file, { format: 'csv' }); // or 'json'
+    const root = createRoot(container);
+    root.render(<GraphicWalker fields={dataset.meta} computation={dataset.computation} />);
+
+    // Call this when the data is no longer needed. It frees the memory and the disk space.
+    return () => {
+        root.unmount();
+        dataset.dispose();
+    };
+}
+```
+
+`openFileDataset` also takes an `encoding` for CSV files, an `onProgress` callback and an abort `signal`. It rejects with an `EngineUnavailableError` if the worker cannot start. Queries on a disposed dataset reject with a `DatasetClosedError`. `dataset.notices` lists what is unclear about a column, such as dates that could be month/day or day/month. `dataset.readAs({ [fid]: { semanticType, dateOrder } })` reads the file again with the types you choose and gives a new dataset.
+
+Some limits to know about:
+
+- Queries on a dataset opened from a file are refused if their result has more than 5 million cells. Aggregate, filter or set a row limit instead.
+- To notice rows you edited in place, each query on a large array checks its length and the values of up to 512 rows spread over it. Other edits go unnoticed, so pass a new array after an edit, or use `getComputation(rows, { engine: 'rows' })`. The `engine` option is `'auto'` by default; `'columnar'` uses columns for small arrays too.
+- `exportData()` of `createMemoryProvider()` leaves out the rows of large datasets, those kept in columns. `onExportFile()` contains everything. For the same reason `createLocalStorageProvider()` does not keep these rows for the next visit.
+- If your page has a Content Security Policy, it has to allow `blob:` workers (`worker-src blob:`), as for the other workers of Graphic Walker.
+
 ### TerseSpec: write charts by hand 🆕
 
 Charts in Graphic Walker are stored in a canonical spec format (`IChart`) that is verbose and machine-oriented: fields carry generated ids, and every channel, pool and layout knob is explicit. **TerseSpec** is a hand-writable authoring grammar on top of it — you reference fields by *name*, and `normalize()` expands the terse spec into a full canonical chart that any component accepts:
@@ -336,6 +383,7 @@ export interface IGWProps {
 	data?: IRow[];
 	fields?: IMutField[];
 	spec?: Specification;
+	chart?: IChart[] | IVisSpec[];
 	i18nLang?: string;
 	i18nResources?: { [lang: string]: Record<string, string | any> };
 	keepAlive?: boolean | string;
@@ -363,6 +411,20 @@ Array of fields(columns) of the data. Provide this prop with `data` prop togethe
 #### ~~`spec`: optional _{ [`Specification`](./packages/graphic-walker/src/interfaces.ts) }_~~
 
 Visualization specification. This is an internal prop, you should not provide this prop directly. If you want to control the visualization specification, you can use [`storeRef`](#storeref) prop. To describe charts programmatically, prefer [TerseSpec + `normalize()`](#tersespec-write-charts-by-hand-) with the `chart` prop.
+
+#### `chart`: optional _{ `IChart[] | IVisSpec[]` }_
+
+Pass a nonempty array of chart definitions to load when the editor opens. Supply the `data` and `fields` that match those charts.
+
+To reuse charts from the editor, open **Export Code**, select **Graphic-Walker**, and pass the exported array directly to `chart`. If you have a single chart object, wrap it in an array.
+
+```tsx
+import { GraphicWalker, type IChart, type IMutField, type IRow } from '@kanaries/graphic-walker';
+
+function SavedChart({ data, fields, savedChart }: { data: IRow[]; fields: IMutField[]; savedChart: IChart }) {
+    return <GraphicWalker data={data} fields={fields} chart={[savedChart]} />;
+}
+```
 
 #### `i18nLang`: optional _{ `string = 'en-US'` }_
 

@@ -3,7 +3,7 @@ import { getTestComputation as getComputation } from './testUtils';
 import { explainMarkAll } from './engine';
 import { contributingDimExplainer } from './explainers/contributingDim';
 import { contributingMeasureExplainer } from './explainers/contributingMeasure';
-import type { IExplainContext } from './types';
+import type { IExplainContext, IExplanation, IExplanationType } from './types';
 
 /**
  * Golden tests for the model-based explainers (B/C class), run through real
@@ -103,6 +103,80 @@ describe('golden: clean data produces zero model-based explanations', () => {
             expect(result.status).toBe('ok');
             expect(result.explanations).toHaveLength(0);
         }
+    });
+});
+
+describe('golden: missing values in model-based explainers', () => {
+    const monthIndex = (row: IRow) => Number(String(row.month).slice(1)) - 1;
+
+    /** planted data where the later months miss more of `fid`, on top of the complete rows */
+    const withBlanks = (fid: string): IRow[] =>
+        makeDataset(true).flatMap((row, i) => (i % 12 < monthIndex(row) ? [row, { ...row, [fid]: null }] : [row]));
+
+    const run = async (rows: IRow[], ctx: IExplainContext) => {
+        const results = await explainMarkAll(ctx, getComputation(rows), EXPLAINERS);
+        expect(results.map((r) => r.status)).toEqual(['ok', 'ok']);
+        return (type: IExplanationType, fid: string) => results.find((r) => r.explainer === type)!.explanations.find((e) => e.field.fid === fid);
+    };
+
+    const points = (explanation: IExplanation | undefined) =>
+        (explanation!.evidence.chartSpec!.data as { values: { x: number; y: number; group: string }[] }).values;
+
+    const meanPerMonth = (rows: IRow[], fid: string) => {
+        const byMonth = new Map<string, number[]>();
+        for (const row of rows) {
+            if (row[fid] !== null) byMonth.set(row.month, [...(byMonth.get(row.month) ?? []), row[fid]]);
+        }
+        return [...byMonth.values()].map((values) => values.reduce((a, b) => a + b, 0) / values.length);
+    };
+
+    const expectClose = (actual: number[], expected: number[]) => {
+        expect(actual).toHaveLength(expected.length);
+        actual.forEach((v, i) => expect(v).toBeCloseTo(expected[i], 8));
+    };
+
+    it('the target is the mean the chart shows, not the sum over all records', async () => {
+        const rows = withBlanks('sales');
+        const find = await run(rows, makeContext('M12'));
+        const expected = meanPerMonth(rows, 'sales');
+        expectClose(points(find('contributing-measure', 'traffic')).map((p) => p.y), expected);
+        expectClose(points(find('contributing-dimension', 'channel')).map((p) => p.y), expected);
+    });
+
+    it.each(['mean', 'sum'])('a mark without a target value is left out (%s)', async (aggName) => {
+        const rows = makeDataset(true).map((row) => (row.month === 'M03' ? { ...row, sales: null } : row));
+        const ctx = { ...makeContext('M12'), viewMeasures: [{ ...SALES, aggName }] };
+        const find = await run(rows, ctx);
+        for (const explanation of [find('contributing-measure', 'traffic'), find('contributing-dimension', 'channel')]) {
+            expect(points(explanation)).toHaveLength(11);
+            expect(points(explanation).every((p) => p.y > 0)).toBe(true);
+        }
+        const blankMark = await run(rows, { ...ctx, selectedMark: { month: 'M03' } });
+        expect(blankMark('contributing-measure', 'traffic')).toBeUndefined();
+        expect(blankMark('contributing-dimension', 'channel')).toBeUndefined();
+    });
+
+    it('a candidate measure is compared by its real means, and only where it has one', async () => {
+        const rows = withBlanks('traffic').map((row) => (row.month === 'M03' ? { ...row, traffic: null } : row));
+        const find = await run(rows, makeContext('M12'));
+        expectClose(points(find('contributing-measure', 'traffic')).map((p) => p.x), meanPerMonth(rows, 'traffic'));
+    });
+
+    it('missingness of a measure is not a value effect', async () => {
+        // about 10 wherever present; the share of blanks follows the target
+        const rows = makeDataset(true).map((row, i) => ({ ...row, noise_mea: i % 30 < 2 * monthIndex(row) ? null : 9 + (i % 3) }));
+        const find = await run(rows, makeContext('M12'));
+        expect(find('contributing-measure', 'noise_mea')).toBeUndefined();
+    });
+
+    it.each(['nominal', 'quantitative'] as const)('missingness of a %s dimension is not a category', async (semanticType) => {
+        const HIDDEN = field('hidden', 'dimension', semanticType);
+        const rows = makeDataset(true).flatMap((row, i) => {
+            const complete = { ...row, hidden: i % 2 };
+            return i % 30 < 2 * monthIndex(row) ? [complete, { ...row, hidden: null }] : [complete];
+        });
+        const find = await run(rows, { ...makeContext('M12'), allFields: [...ALL_FIELDS, HIDDEN] });
+        expect(find('contributing-dimension', 'hidden')).toBeUndefined();
     });
 });
 

@@ -45,7 +45,7 @@ function transformResult(table) {
 }
 
 async function main() {
-    const { data, payload, options } = JSON.parse(readStdin());
+    const { tableName, table, payload, options } = JSON.parse(readStdin());
     const duckdb = require('@duckdb/duckdb-wasm/blocking');
     const dist = path.dirname(require.resolve('@duckdb/duckdb-wasm'));
     const bundles = {
@@ -59,18 +59,16 @@ async function main() {
     const parser = await import(pathToFileURL(path.join(parserDir, 'gw_dsl_parser.js')).href);
     await parser.default(fs.readFileSync(path.join(parserDir, 'gw_dsl_parser_bg.wasm')));
 
-    const tableName = 'gw_conf_table';
     const conn = db.connect();
     try {
-        if (data.length === 0 && options.emptySchema) {
+        if (!table) {
             const columns = Object.entries(options.emptySchema)
                 .map(([field, type]) => `${quoteIdentifier(field)} ${type}`)
                 .join(', ');
             conn.query(`CREATE TABLE ${quoteIdentifier(tableName)} (${columns})`);
         } else {
-            const fileName = `${tableName}.json`;
-            db.registerFileText(fileName, JSON.stringify(data));
-            conn.insertJSONFromPath(fileName, { name: tableName });
+            db.registerFileText(table.fileName, table.content);
+            conn.insertJSONFromPath(table.fileName, table.insertOptions);
         }
 
         const sql = compileWorkflowToSQL(parser.parser_dsl_with_table, tableName, payload);

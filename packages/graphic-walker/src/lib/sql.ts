@@ -2,6 +2,7 @@ import * as parser from 'pgsql-ast-parser';
 import { IMutField, IRow, ISemanticType } from '../interfaces';
 import { sum, mean, median, stdev, variance, max, min, countTruly, distinctCount } from './op/stat';
 import { dataframe2Dataset } from './execExp';
+import { isNotEmpty } from '../utils';
 
 const aggregatorMap = {
     sum,
@@ -14,6 +15,17 @@ const aggregatorMap = {
     count: countTruly,
     distinctCount,
 };
+
+/** Whether a call folds many values into one here, as opposed to a function the client cannot run. */
+export function isAggregateCall(call: parser.ExprCall): boolean {
+    return call.function.name in aggregatorMap;
+}
+
+/** `count(*)` is the number of rows. Anywhere else `*` stands for the first column. */
+export function isRowCount({ function: { name }, args }: parser.ExprCall): boolean {
+    const [argument] = args;
+    return name === 'count' && argument?.type === 'ref' && argument.name === '*';
+}
 
 export function parseSQLExpr(sql: string): parser.Expr {
     const ast = parser.parse(sql, 'expr');
@@ -496,30 +508,29 @@ export function getSQLItemAnalyticType(item: parser.Expr, fields: IMutField[]) {
     fields.forEach((f) => {
         map.set(f.name ?? f.fid, f);
     });
-    const walk = (i: parser.Expr): [ISemanticType, boolean] => {
+    const walk = (i: parser.Expr): ISemanticType => {
         switch (i.type) {
             case 'integer':
             case 'numeric':
-                return ['quantitative', false];
+                return 'quantitative';
             case 'null':
             case 'string':
             case 'boolean':
-                return ['nominal', false];
+                return 'nominal';
             case 'unary':
-                const [_, agg] = walk(i.operand);
                 switch (i.op) {
                     case '+':
                     case '-':
-                        return ['quantitative', agg];
+                        return 'quantitative';
                     default:
-                        return ['nominal', agg];
+                        return 'nominal';
                 }
             case 'ref': {
                 const f = map.get(i.name);
                 if (f) {
-                    return [f.semanticType, false];
+                    return f.semanticType;
                 }
-                return ['nominal', false];
+                return 'nominal';
             }
             case 'case': {
                 if (i.else) {
@@ -533,20 +544,18 @@ export function getSQLItemAnalyticType(item: parser.Expr, fields: IMutField[]) {
                 if (i.expressions.length) {
                     return walk(i.expressions[0]);
                 }
-                return ['nominal', false];
+                return 'nominal';
             }
             case 'binary': {
                 return walk(i.left);
             }
             case 'call': {
                 if (i.function.name === 'count') {
-                    return ['quantitative', true];
+                    return 'quantitative';
                 }
-                const [t] = walk(i.args[0]);
-                return [t, aggFuncs.has(i.function.name.toLowerCase())];
+                return walk(i.args[0]);
             }
             case 'cast': {
-                const [_, agg] = walk(i.operand);
                 if ('name' in i.to) {
                     switch (i.to.name.toLowerCase()) {
                         case 'date':
@@ -555,7 +564,7 @@ export function getSQLItemAnalyticType(item: parser.Expr, fields: IMutField[]) {
                         case 'time':
                         case 'time with time zone':
                         case 'interval':
-                            return ['temporal', agg];
+                            return 'temporal';
                         case 'smallint':
                         case 'integer':
                         case 'bigint':
@@ -566,16 +575,35 @@ export function getSQLItemAnalyticType(item: parser.Expr, fields: IMutField[]) {
                         case 'smallserial':
                         case 'serial':
                         case 'bigserial':
-                            return ['quantitative', agg];
+                            return 'quantitative';
                     }
                 }
-                return ['nominal', agg];
+                return 'nominal';
             }
             default:
-                return ['nominal', false];
+                return 'nominal';
         }
     };
-    return walk(item);
+    return [walk(item), isAggregateExpr(item)] as [ISemanticType, boolean];
+}
+
+/** Whether an expression has one value per group: it aggregates, and reads no field outside of an aggregation. */
+function isAggregateExpr(item: parser.Expr): boolean {
+    let aggregates = false;
+    let readsRows = false;
+    const visit = (node: unknown) => {
+        if (node === null || typeof node !== 'object') return;
+        if (Array.isArray(node)) return node.forEach(visit);
+        const expr = node as parser.Expr;
+        if (expr.type === 'call' && aggFuncs.has(expr.function.name.toLowerCase())) {
+            aggregates = true;
+            return;
+        }
+        if (expr.type === 'ref') readsRows = true;
+        Object.values(node).forEach(visit);
+    };
+    visit(item);
+    return aggregates && !readsRows;
 }
 
 /**
@@ -639,7 +667,11 @@ const isSingleTruly = (x: unknown | [unknown]) => {
     return !!x;
 };
 
-function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (string | number | boolean | null) | (string | number | boolean | null)[] {
+/** Evaluates a parsed expression over rows or a data frame. Throws on what the client does not support. */
+export function evaluateExpr(
+    item: parser.Expr,
+    datas: IRow[] | Record<string, any[]>
+): (string | number | boolean | null) | (string | number | boolean | null)[] {
     const exec = (i: parser.Expr) => {
         switch (i.type) {
             case 'ref': {
@@ -667,6 +699,9 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
             case 'string':
             case 'boolean': {
                 return i.value;
+            }
+            case 'null': {
+                return null;
             }
             case 'binary': {
                 let op: (x: any, y: any) => any;
@@ -725,18 +760,29 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                     default:
                         throw new Error(`unsupport op ${i.op}, calculating ${parser.toSql.expr(i)}`);
                 }
+                if (i.op !== 'AND' && i.op !== 'OR') {
+                    // Nothing is known about a missing value, not even that it is less than 5. JavaScript would take it for 0.
+                    const known = op;
+                    op = (x, y) => (isNotEmpty(x) && isNotEmpty(y) ? known(x, y) : null);
+                }
                 return performOp(op, exec(i.left), exec(i.right));
             }
             case 'unary': {
                 switch (i.op) {
                     case '+': {
-                        return fmap((a) => +a, exec(i.operand));
+                        return fmap(exec(i.operand), (a) => (isNotEmpty(a) ? +a : null));
                     }
                     case '-': {
-                        return fmap((a) => -a, exec(i.operand));
+                        return fmap(exec(i.operand), (a) => (isNotEmpty(a) ? -a : null));
                     }
                     case 'NOT': {
-                        return fmap((a) => !a, exec(i.operand));
+                        return fmap(exec(i.operand), (a) => (isNotEmpty(a) ? !a : null));
+                    }
+                    case 'IS NULL': {
+                        return fmap(exec(i.operand), (a) => !isNotEmpty(a));
+                    }
+                    case 'IS NOT NULL': {
+                        return fmap(exec(i.operand), (a) => isNotEmpty(a));
                     }
                     default: {
                         throw new Error(`unsupport unary ${i.op}, calculating ${parser.toSql.expr(i)}`);
@@ -744,8 +790,16 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                 }
             }
             case 'call': {
+                if (isRowCount(i)) {
+                    return datas instanceof Array ? datas.length : Object.values(datas)[0]?.length ?? 0;
+                }
                 if (i.function.name in aggregatorMap) {
-                    return aggregatorMap[i.function.name](exec(i.args[0]));
+                    const values = exec(i.args[0]);
+                    // A `case` over a single row gives its value instead of a list of one.
+                    const isSingleValue = !(values instanceof Array) && datas instanceof Array && datas.length === 1;
+                    return aggregatorMap[i.function.name](isSingleValue ? [values] : values);
+                } else if (i.function.name === 'coalesce' && i.args.length > 0) {
+                    return i.args.map(exec).reduce((a, b) => performOp((x, y) => (isNotEmpty(x) ? x : y), a, b));
                 } else {
                     throw new Error(`unsupport function ${i.function.name}, calculating ${parser.toSql.expr(i)}`);
                 }
@@ -760,10 +814,10 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
                             return i.else ? exec(i.else) : null;
                         }
                     } else {
-                        return datas.flatMap((r) => exprSQL(i, [r]));
+                        return datas.flatMap((r) => evaluateExpr(i, [r]));
                     }
                 } else {
-                    return exprSQL(i, dataframe2Dataset(datas));
+                    return evaluateExpr(i, dataframe2Dataset(datas));
                 }
             }
             default: {
@@ -775,5 +829,5 @@ function exprSQL(item: parser.Expr, datas: IRow[] | Record<string, any[]>): (str
 }
 
 export function expr(sql: string, datas: IRow[] | Record<string, any[]>) {
-    return exprSQL(parseSQLExpr(sql), datas);
+    return evaluateExpr(parseSQLExpr(sql), datas);
 }
