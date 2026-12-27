@@ -20,8 +20,7 @@ import ReactiveRenderer from './renderer/index';
 import { ComputationContext, VizStoreWrapper, useCompututaion, useVizStore, withErrorReport, withTimeout } from './store';
 import { mergeLocaleRes, setLocaleLanguage } from './locales/i18n';
 import { renderSpec } from './store/visualSpecStore';
-import { guardDataKeys } from './utils/dataPrep';
-import { getComputation } from './computation/clientComputation';
+import { useDataSource } from './utils/useDataSource';
 import { ErrorContext } from './utils/reportError';
 import { ErrorBoundary } from 'react-error-boundary';
 import Errorpanel from './components/errorpanel';
@@ -282,39 +281,11 @@ export function RendererAppWithContext(
     // @TODO remove deprecated props
     const appearance = props.appearance ?? props.dark;
     const data = props.data ?? props.dataSource;
-    const fields = props.fields ?? props.rawFields ?? [];
-
     const {
         computation: safeComputation,
         safeMetas,
         onMetaChange: safeOnMetaChange,
-    } = useMemo(() => {
-        if (data) {
-            if (props.fieldKeyGuard) {
-                const { safeData, safeMetas } = guardDataKeys(data, fields);
-                return {
-                    safeMetas,
-                    computation: getComputation(safeData),
-                    onMetaChange: (safeFID, meta) => {
-                        const index = safeMetas.findIndex((x) => x.fid === safeFID);
-                        if (index >= 0) {
-                            props.onMetaChange?.(fields[index].fid, meta);
-                        }
-                    },
-                };
-            }
-            return {
-                safeMetas: fields,
-                computation: getComputation(data),
-                onMetaChange: props.onMetaChange,
-            };
-        }
-        return {
-            safeMetas: fields,
-            computation: props.computation,
-            onMetaChange: props.onMetaChange,
-        };
-    }, [fields, data ? data : props.computation, props.fieldKeyGuard, props.onMetaChange]);
+    } = useDataSource({ data, fields: props.fields ?? props.rawFields, computation, fieldKeyGuard, onMetaChange });
 
     const darkMode = useCurrentMediaTheme(appearance);
 

@@ -1,6 +1,6 @@
 import type { IDataQueryPayload, IDataSourceListener, IDataSourceProvider, IMutField, IRow } from '@kanaries/graphic-walker';
 import { nanoid } from 'nanoid';
-import { createListenerRegistry, loadJSONTable } from './runtime';
+import { createListenerRegistry, loadJSONTable, type JSONTableOptions } from './runtime';
 import { transformData } from './result';
 
 interface ProviderDatabase {
@@ -9,7 +9,7 @@ interface ProviderDatabase {
 }
 
 interface ProviderConnection {
-    insertJSONFromPath(fileName: string, options: { name: string }): Promise<unknown>;
+    insertJSONFromPath(fileName: string, options: JSONTableOptions): Promise<unknown>;
     query(sql: string): Promise<any>;
     close(): Promise<void>;
 }

@@ -109,6 +109,21 @@ describe('pivot table model utilities', () => {
         expect(matrix.slice(1).map((row) => row[0]?.sales_sum).sort()).toEqual([10, 20]);
     });
 
+    test.each([
+        ['ascending', ['E', 'C', 'A', 'B', 'F']],
+        ['descending', ['A', 'C', 'E', 'B', 'F']],
+    ] as const)('sorts groups without a value last when %s', (type, order) => {
+        const data = [
+            { r: 'A', x_sum: 30 },
+            { r: 'B', x_sum: null },
+            { r: 'C', x_sum: 10 },
+            { r: 'E', x_sum: -5 },
+            { r: 'F', x_sum: null },
+        ];
+        const tree = buildNestTree(['r'], data, [], false, { fid: 'x_sum', type });
+        expect(tree.children.map((node) => node.key)).toEqual(order);
+    });
+
     test('uses an exact subtotal record for a collapsed path', () => {
         const westPath = [{ key: 'region', value: 'West' }] as const;
         const leftTree = buildNestTree(['region', 'city'], rows, [createPivotPathKey(westPath)], false);

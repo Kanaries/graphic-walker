@@ -3,7 +3,7 @@ import { getMeaAggKey } from '../../../utils';
 import { formatMeasureValue } from '../format';
 import { ACCENT_COLOR, CONTEXT_COLOR, LEGEND_BOTTOM } from '../vizTheme';
 import { detectIqrOutliers, outlierImpact, type ISensitiveAggregator } from '../stats/quantile';
-import { EXPLAIN_COUNT_KEY, markPrescreenQuery, markRawQuery } from '../queries';
+import { EXPLAIN_COUNT_KEY, markPrescreenQuery, markRawQuery, numberOrNull } from '../queries';
 import type { IExplainContext, IExplainer, IExplanation, IExplanationStrength } from '../types';
 
 /**
@@ -144,8 +144,8 @@ export const extremeValueExplainer: IExplainer = {
             }
 
             const valueRows: { value: number; row: IRow }[] = rawRows
-                .map((row) => ({ value: Number(row[measure.fid]), row }))
-                .filter((x) => Number.isFinite(x.value));
+                .map((row) => ({ value: numberOrNull(row[measure.fid]), row }))
+                .filter((x): x is { value: number; row: IRow } => x.value !== null);
             if (valueRows.length < MIN_ROWS) continue;
             const values = valueRows.map((x) => x.value);
             const { lowerFence, upperFence, outlierIndices } = detectIqrOutliers(values);

@@ -24,7 +24,7 @@ import { download } from '../utils/save';
 import { useChartIndexControl } from '../utils/chartIndexControl';
 import { LEAFLET_DEFAULT_HEIGHT, LEAFLET_DEFAULT_WIDTH } from '../components/leafletRenderer';
 import { emptyEncodings, emptyVisualConfig } from '../utils/save';
-import { getMeaAggKey, getMeaAggName } from '../utils';
+import { getMeaAggKey, getMeaAggName, isNotEmpty } from '../utils';
 import { COUNT_FIELD_ID } from '../constants';
 import { GWGlobalConfig } from '../vis/theme';
 import { GLOBAL_CONFIG } from '../config';
@@ -32,6 +32,7 @@ import { Item } from 'vega';
 import { Resizable } from 're-resizable';
 import { viewEncodingKeys } from '@/models/visSpec';
 import LoadingLayer from '@/components/loadingLayer';
+import { isRowPointMap, withPositionFields } from '@/lib/geo/positionFields';
 import { getTimeFormat } from '@/lib/inferMeta';
 import { unexceptedUTCParsedPatternFormats } from '@/lib/op/offset';
 import type { NativeRendererColors, NativeRendererHandle } from './nativeTypes';
@@ -85,9 +86,14 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps>(function (props, r
     const [encodings, setEncodings] = useState<DraggableFieldState>(emptyEncodings);
     const [viewData, setViewData] = useState<IRow[]>([]);
 
+    const queriedDimensions = useMemo(
+        () => (isRowPointMap(visualConfig) ? withPositionFields(viewDimensions, viewMeasures, draggableFieldState) : viewDimensions),
+        [viewDimensions, viewMeasures, draggableFieldState, visualConfig]
+    );
+
     const { viewData: data, loading: waiting } = useRenderer({
         allFields,
-        viewDimensions,
+        viewDimensions: queriedDimensions,
         viewMeasures,
         filters: viewFilters,
         defaultAggregated: visualConfig.defaultAggregated,
@@ -164,9 +170,12 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps>(function (props, r
                 if (selectedTemporalFields.length > 0) {
                     const displayOffset = visualConfig.timezoneDisplayOffset ?? new Date().getTimezoneOffset();
                     selectedTemporalFields.forEach((f) => {
+                        // a mark without a date stands for the rows without a date
+                        if (!isNotEmpty(selectedMarkObject[f.fid])) return;
                         const offset = f.offset ?? new Date().getTimezoneOffset();
                         const set = new Set(viewData.map((x) => x[f.fid] as string | number));
                         selectedMarkObject[f.fid] = Array.from(set).find((x) => {
+                            if (!isNotEmpty(x)) return false;
                             const format = getTimeFormat(x);
                             let offsetTime = displayOffset * -60000;
                             if (format !== 'timestamp') {
