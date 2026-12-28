@@ -116,6 +116,9 @@
         "config": {
             "type": "object",
             "properties": {
+                "baseDataset": {
+                    "type": "string"
+                },
                 "defaultAggregated": {
                     "type": "boolean"
                 },
@@ -148,6 +151,9 @@
         "layout": {
             "type": "object",
             "properties": {
+                "baseDataset": {
+                    "type": "string"
+                },
                 "showTableSummary": {
                     "type": "boolean"
                 },

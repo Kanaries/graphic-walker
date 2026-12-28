@@ -1,3 +1,4 @@
+import { getFieldIdentifier } from '../../utils';
 import { BarsArrowDownIcon, BarsArrowUpIcon, ChevronUpDownIcon } from '@heroicons/react/24/outline';
 import { observer } from 'mobx-react-lite';
 import React, { useMemo } from 'react';
@@ -34,7 +35,7 @@ const OBPill: React.FC<PillProps> = (props) => {
     const foldOptions = useMemo<ISelectContextOption[]>(() => {
         const validFoldBy = allFields.filter((f) => f.analyticType === 'measure' && f.fid !== MEA_VAL_ID);
         return validFoldBy.map<ISelectContextOption>((f) => ({
-            key: f.fid,
+            key: getFieldIdentifier(f),
             label: f.name,
         }));
     }, [allFields]);
@@ -44,7 +45,7 @@ const OBPill: React.FC<PillProps> = (props) => {
     return (
         <Pill
             ref={refMapper(provided.innerRef)}
-            colType={field.analyticType === 'dimension' ? 'discrete' : 'continuous'}
+            $colType={field.analyticType === 'dimension' ? 'discrete' : 'continuous'}
             className={`${field.aggName === 'expr' && !config.defaultAggregated ? '!opacity-50 touch-none' : 'touch-none'}`}
             {...provided.draggableProps}
             {...provided.dragHandleProps}

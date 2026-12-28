@@ -194,7 +194,7 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
                                     )}
                                     <TabsContent value={ISegmentKey.data}>
                                         <div className="mx-4 -mt-px p-4 border rounded-md rounded-t-none">
-                                            <DatasetConfig hideProfiling={hideProfiling} />
+                                            <DatasetConfig datasetNames={props.datasetNames} hideProfiling={hideProfiling} />
                                         </div>
                                     </TabsContent>
                                     <TabsContent value={ISegmentKey.vis} className="flex-1 min-h-0 flex flex-col">
@@ -234,7 +234,7 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
                                             <LogPanel />
                                             <BinPanel />
                                             <RenamePanel />
-                                            <ComputedFieldDialog />
+                                            <ComputedFieldDialog datasetNames={props.datasetNames} />
                                             <Painter themeConfig={appliedThemeConfig} themeKey={appliedThemeKey} />
                                             {vizStore.showGeoJSONConfigPanel && <GeoConfigPanel geoList={props.geoList} />}
                                             <div className="sm:flex flex-1 min-h-0">
@@ -244,7 +244,7 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
                                                     className="min-w-[100%] max-w-full sm:min-w-[96px] sm:max-w-[35%] flex-shrink-0 sm:min-h-full flex flex-col"
                                                     handlerClassName="hidden sm:block"
                                                 >
-                                                    <DatasetFields />
+                                                    <DatasetFields datasetNames={props.datasetNames} />
                                                 </SideResize>
                                                 <SideResize
                                                     defaultWidth={180}

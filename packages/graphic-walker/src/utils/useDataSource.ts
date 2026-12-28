@@ -5,7 +5,7 @@ import { guardDataKeys } from './dataPrep';
 import { fingerprintRows, isLargeData, matchesFingerprint, type IRowsFingerprint } from './largeRows';
 
 interface IDataSourceProps {
-    data?: IRow[];
+    data?: IRow[] | Record<string, IRow[]>;
     /** Hosts without type checks also pass null while they load their fields. */
     fields?: IMutField[] | null;
     computation?: IComputationFunction;
@@ -30,11 +30,11 @@ function getLocalComputation(rows: IRow[]): IComputationFunction {
 /** The computation and fields of a component that takes either rows or a computation, with field keys replaced by safe ones on demand. */
 export function useDataSource({ data, fields: givenFields, computation, fieldKeyGuard, onMetaChange }: IDataSourceProps) {
     const fields = givenFields ?? NO_FIELDS;
-    const isGuarded = Boolean(data && fieldKeyGuard);
+    const isGuarded = Boolean(Array.isArray(data) && fieldKeyGuard);
     const safeMetas = useMemo(() => (isGuarded ? guardDataKeys([], fields).safeMetas : fields), [isGuarded, fields]);
     // A host that edits its rows in place sees the result once it passes new `fields` or a new `onMetaChange`.
     const localComputation = useMemo(
-        () => data && getLocalComputation(isGuarded ? guardDataKeys(data, fields).safeData : data),
+        () => data && (Array.isArray(data) ? getLocalComputation(isGuarded ? guardDataKeys(data, fields).safeData : data) : getComputation(data)),
         [data, isGuarded, fields, onMetaChange],
     );
     const safeOnMetaChange = useMemo(() => {

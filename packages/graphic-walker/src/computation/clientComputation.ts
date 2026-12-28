@@ -1,3 +1,4 @@
+import { join } from '../lib/join';
 import type { IComputationFunction, IDataQueryPayload, IDataQueryWorkflowStep, IFilterFiledSimple, IRow } from "../interfaces";
 import { applyFilter, applySort, applyViewQuery, transformDataService } from "../services";
 import { isLargeData } from "../utils/largeRows";
@@ -15,6 +16,8 @@ export const dataQueryClient = async (
     let res = rawData;
     for await (const step of workflow) {
         switch (step.type) {
+            case 'join':
+                throw new Error('A join requires named datasets');
             case 'filter': {
                 res = await applyFilter(res, step.filters.map(filter => {
                     const res: IFilterFiledSimple = {
@@ -65,7 +68,18 @@ export interface IComputationOptions {
  * With the columnar engine, every query checks whether the array was changed in place since it was copied: its length and the values of up to
  * 512 rows spread over it. Changes to other rows are not noticed, so pass a new array after an edit, or use the `rows` engine.
  */
-export const getComputation = (rawData: IRow[], { engine = 'auto' }: IComputationOptions = {}): IComputationFunction => {
+export const getComputation = (rawData: IRow[] | Record<string, IRow[]>, { engine = 'auto' }: IComputationOptions = {}): IComputationFunction => {
+    if (!Array.isArray(rawData)) {
+        return async ({ workflow, datasets, ...options }) => {
+            const first = workflow[0];
+            if (first?.type === 'join') {
+                return getComputation(join(rawData, first.foreigns), { engine })({ ...options, workflow: workflow.slice(1) });
+            }
+            const id = datasets?.[0] ?? Object.keys(rawData)[0];
+            if (!Object.prototype.hasOwnProperty.call(rawData, id)) throw new Error(`Unknown dataset: ${id}`);
+            return getComputation(rawData[id], { engine })({ ...options, workflow });
+        };
+    }
     const computeOnRows: IComputationFunction = (payload) => dataQueryClient(rawData, payload.workflow, payload.offset, payload.limit);
     if (engine === 'rows') return computeOnRows;
     return async (payload) => {

@@ -1,3 +1,5 @@
+import { datasetComputation, planDatasets } from '../utils/datasets';
+import { getAllFields, getViewEncodingFields } from '../store/storeStateLib';
 // A direct dependency: production bundlers must retain the default renderer.
 import { worksheetRenderer } from './native';
 import { observer } from 'mobx-react-lite';
@@ -55,20 +57,20 @@ interface RendererProps {
  * Renderer of GraphicWalker editor.
  * Depending on global store.
  */
-const Renderer = forwardRef<IReactVegaHandler, RendererProps>(function (props, ref) {
+const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart: import('../interfaces').IChart }>(function (props, ref) {
     const { computationFunction, vizThemeConfig, csvRef, overrideSize } = props;
     const vizStore = useVizStore();
-    const {
-        allFields,
-        viewFilters,
-        viewDimensions,
-        viewMeasures,
-        config: visualConfig,
-        layout,
-        currentVis: chart,
-        sort,
-        limit,
-    } = vizStore;
+    const chart = props.projectedChart;
+    const { layout, sort, limit } = vizStore;
+    const { config: visualConfig, encodings: { filters: viewFilters } } = chart;
+    const { allFields, viewDimensions, viewMeasures } = useMemo(() => {
+        const view = getViewEncodingFields(chart.encodings, chart.config.geoms[0]);
+        return {
+            allFields: getAllFields(chart.encodings),
+            viewDimensions: view.filter((x) => x.analyticType === 'dimension'),
+            viewMeasures: view.filter((x) => x.analyticType === 'measure'),
+        };
+    }, [chart]);
 
     const visualLayout = useMemo(
         () => ({
@@ -278,7 +280,11 @@ function saveDataURL(url: string, filename: string) {
  */
 const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (props, ref) {
     const vizStore = useVizStore();
-    const chart = vizStore.currentVis;
+    const source = vizStore.currentVis;
+    const plan = useMemo(() => planDatasets(source), [source]);
+    const { chart } = plan;
+    const computation = useMemo(() => datasetComputation(plan, props.computationFunction), [plan, props.computationFunction]);
+    const fields = useMemo(() => getAllFields(chart.encodings), [chart.encodings]);
     const { i18n } = useTranslation();
     // The host's chart count, chart index and openChart. They are registered here, above every renderer,
     // so they stay in place whichever one draws and while one is swapped for the other.
@@ -328,7 +334,9 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
     const onError = useCallback((reason: string) => setFailed({ shape, reason }), [shape]);
     const retry = useCallback(() => setFailed(undefined), []);
     useEffect(() => setFailed(undefined), [props.computationFunction]);
-    const planned = useMemo(() => routeChart(chart, worksheetRenderer), [chart]);
+    const planned = useMemo<ChartRoute>(() => plan.error
+        ? { to: 'notice', notice: { state: 'unsupported', reason: plan.error } }
+        : routeChart(chart, worksheetRenderer), [chart, plan.error]);
     const route: ChartRoute = planned.to === 'native' && failed?.shape === shape ? { to: 'notice', notice: { state: 'failed', reason: failed.reason } } : planned;
 
     // Who answers the export buttons and the host: the worksheet renderer, the editor's own renderers,
@@ -432,7 +440,7 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
         [vizStore]
     );
 
-    if (route.to === 'classic' || route.to === 'dedicated') return <ObservedRenderer {...props} ref={innerHandle} />;
+    if (route.to === 'classic' || route.to === 'dedicated') return <ObservedRenderer {...props} projectedChart={chart} computationFunction={computation} ref={innerHandle} />;
     if (route.to !== 'native') {
         return (
             <div className="w-full h-full relative overflow-auto" ref={container} data-testid="chart-not-drawn">
@@ -449,8 +457,8 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
     const sheet = (
         <Native
             chart={chart}
-            fields={vizStore.allFields}
-            computation={props.computationFunction}
+            fields={fields}
+            computation={computation}
             colors={colors}
             locale={i18n.language}
             fill={size.mode !== 'auto'}

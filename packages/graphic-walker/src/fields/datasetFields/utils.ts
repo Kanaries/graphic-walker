@@ -1,3 +1,4 @@
+import { getFieldIdentifier } from '../../utils';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCompututaion, useVizStore } from '../../store';
@@ -10,17 +11,28 @@ const keepTrue = <T extends string | number | object | Function | symbol>(array:
     return array.filter(Boolean) as T[];
 };
 
-export const useMenuActions = (channel: 'dimensions' | 'measures'): IActionMenuItem[][] => {
+export const useMenuActions = (channel: 'dimensions' | 'measures', datasetNames?: Record<string, string>): IActionMenuItem[][] => {
     const vizStore = useVizStore();
     const fields = vizStore.currentVis.encodings[channel];
     const { t } = useTranslation('translation', { keyPrefix: 'field_menu' });
     const computation = useCompututaion();
+    const { allFields, datasets } = vizStore;
 
     return useMemo<IActionMenuItem[][]>(() => {
         return fields.map((f, index) => {
             const isDateTimeDrilled = f.expression?.op === 'dateTimeDrill';
             const isInnerField = [COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID, PAINT_FIELD_ID].includes(f.fid);
             return keepTrue<IActionMenuItem>([
+                !!f.dataset && datasets.length > 1 && !f.computed && {
+                    label: 'Link field to',
+                    children: datasets.filter((id) => id !== f.dataset).map((id) => ({
+                        label: datasetNames?.[id] || id,
+                        children: allFields.filter((target) => target.dataset === id && !target.computed).map((target) => ({
+                            label: target.name || target.fid,
+                            onPress: () => vizStore.linkField(f, { dataset: id, fid: target.fid }),
+                        })),
+                    })),
+                },
                 channel === 'dimensions' && {
                     label: t('to_mea'),
                     disabled: isInnerField,
@@ -105,11 +117,11 @@ export const useMenuActions = (channel: 'dimensions' | 'measures'): IActionMenuI
                         onPress() {
                             const originField =
                                 (isDateTimeDrilled
-                                    ? vizStore.allFields.find((field) => field.fid === f.expression?.params.find((p) => p.type === 'field')?.value)
+                                    ? vizStore.allFields.find((field) => field.dataset === f.dataset && field.fid === f.expression?.params.find((p) => p.type === 'field')?.value)
                                     : null) ?? f;
                             const originChannel = originField.analyticType === 'dimension' ? 'dimensions' : 'measures';
-                            const originIndex = vizStore.allFields.findIndex((x) => x.fid === originField.fid);
-                            getSample(computation, originField.fid)
+                            const originIndex = vizStore.currentEncodings[originChannel].findIndex((x) => getFieldIdentifier(x) === getFieldIdentifier(originField));
+                            getSample(f.dataset ? (q) => computation({ ...q, datasets: [f.dataset!] }) : computation, originField.fid)
                                 .then(getTimeFormat)
                                 .then((format) =>
                                     vizStore.createDateTimeDrilledField(
@@ -133,11 +145,11 @@ export const useMenuActions = (channel: 'dimensions' | 'measures'): IActionMenuI
                         onPress() {
                             const originField =
                                 (isDateTimeDrilled
-                                    ? vizStore.allFields.find((field) => field.fid === f.expression?.params.find((p) => p.type === 'field')?.value)
+                                    ? vizStore.allFields.find((field) => field.dataset === f.dataset && field.fid === f.expression?.params.find((p) => p.type === 'field')?.value)
                                     : null) ?? f;
                             const originChannel = originField.analyticType === 'dimension' ? 'dimensions' : 'measures';
-                            const originIndex = vizStore.allFields.findIndex((x) => x.fid === originField.fid);
-                            getSample(computation, originField.fid)
+                            const originIndex = vizStore.currentEncodings[originChannel].findIndex((x) => getFieldIdentifier(x) === getFieldIdentifier(originField));
+                            getSample(f.dataset ? (q) => computation({ ...q, datasets: [f.dataset!] }) : computation, originField.fid)
                                 .then(getTimeFormat)
                                 .then((format) =>
                                     vizStore.createDateFeatureField(
@@ -164,7 +176,7 @@ export const useMenuActions = (channel: 'dimensions' | 'measures'): IActionMenuI
                     f.expression?.op === 'expr' && {
                         label: 'Edit Computed Field',
                         onPress() {
-                            vizStore.setComputedFieldFid(f.fid);
+                            vizStore.setComputedFieldFid(getFieldIdentifier(f));
                         },
                     },
                 f.computed &&
@@ -177,5 +189,5 @@ export const useMenuActions = (channel: 'dimensions' | 'measures'): IActionMenuI
                     },
             ]);
         });
-    }, [channel, fields, vizStore, t, computation]);
+    }, [channel, fields, vizStore, t, computation, allFields, datasets, datasetNames]);
 };

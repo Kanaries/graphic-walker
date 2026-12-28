@@ -6,7 +6,7 @@ import MeaFields from './meaFields';
 import { refMapper } from '../fieldsContext';
 import { useVizStore } from '../../store';
 
-const DatasetFields: React.FC = (props) => {
+const DatasetFields: React.FC<{ datasetNames?: Record<string, string> }> = (props) => {
     const { t } = useTranslation('translation', { keyPrefix: 'main.tabpanel.DatasetFields' });
     const vizStore = useVizStore();
 
@@ -36,7 +36,7 @@ const DatasetFields: React.FC = (props) => {
                 {(provided, snapshot) => (
                     <div className="flex-shrink min-w-[0px] min-h-[100px] sm:max-h-[380px] sm:overflow-y-auto" {...provided.droppableProps} ref={refMapper(provided.innerRef)}>
                         <div className="pd-1">
-                            <DimFields />
+                            <DimFields datasetNames={props.datasetNames} />
                         </div>
                     </div>
                 )}
@@ -45,7 +45,7 @@ const DatasetFields: React.FC = (props) => {
                 {(provided, snapshot) => (
                     <div className="flex-shrink flex-grow min-w-[0px] min-h-[200px] sm:overflow-y-auto flex-1" {...provided.droppableProps} ref={refMapper(provided.innerRef)}>
                         <div className="border-t flex-grow pd-1 overflow-y-auto h-full">
-                            <MeaFields />
+                            <MeaFields datasetNames={props.datasetNames} />
                         </div>
                     </div>
                 )}

@@ -1,3 +1,4 @@
+import { datasetComputation, planDatasets } from '../utils/datasets';
 import React, { useState, useEffect, forwardRef, useMemo, useRef, useImperativeHandle } from 'react';
 import { unstable_batchedUpdates } from 'react-dom';
 import { observer } from 'mobx-react-lite';
@@ -32,6 +33,7 @@ import { GraphicRenderer } from '../root';
 import { emptyVisualConfig, emptyVisualLayout, download } from '../utils/save';
 
 type IPureRendererProps = {
+    datasetNames?: Record<string, string>;
     className?: string;
     name?: string;
     /** @deprecated use vizThemeConfig instead */
@@ -252,9 +254,16 @@ const NativePureRenderer = forwardRef<IReactVegaHandler, IPureRendererProps & (L
 const PureRenderer = forwardRef<IReactVegaHandler, IPureRendererProps & (LocalProps | RemoteProps)>(function PureRenderer(props, ref) {
     const layout = props.visualLayout ?? (props.visualConfig as IVisualConfig & { renderer?: IVisualLayout['renderer'] });
     const dedicated = props.visualConfig.coordSystem === 'geographic' || props.visualConfig.geoms[0] === 'table';
-    return !dedicated && (layout.renderer ?? 'native') === 'native'
-        ? <NativePureRenderer {...props} ref={ref} />
-        : <LegacyPureRenderer {...props} ref={ref} />;
+    const native = !dedicated && (layout.renderer ?? 'native') === 'native';
+    const legacy = useMemo(() => {
+        if (native || props.type !== 'remote') return props;
+        const plan = planDatasets({
+            visId: 'pure-renderer', name: props.name ?? '', encodings: props.visualState,
+            config: { ...emptyVisualConfig, ...props.visualConfig }, layout: { ...emptyVisualLayout, ...layout },
+        });
+        return { ...props, visualState: plan.chart.encodings, visualConfig: plan.chart.config, computation: datasetComputation(plan, props.computation) };
+    }, [native, props, layout]);
+    return native ? <NativePureRenderer {...props} ref={ref} /> : <LegacyPureRenderer {...legacy} ref={ref} />;
 });
 
 export default observer(withAppRoot<IPureRendererProps>(PureRenderer)) as {

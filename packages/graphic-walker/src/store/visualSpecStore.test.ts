@@ -52,6 +52,37 @@ describe('VizSpecStore', () => {
         }
     });
 
+    test('links and edits only the selected dataset and reopens the exported chart', () => {
+        const onMetaChange = jest.fn();
+        const fields = [{ ...META[0], dataset: 'a' }, { ...META[0], dataset: 'b' }, { ...META[1], dataset: 'b' }];
+        const store = new VizSpecStore(fields, { onMetaChange });
+        store.linkField(store.dimensions[1], { dataset: 'a', fid: 'category' });
+        expect(onMetaChange).toHaveBeenCalledWith('["category","b"]', { foreign: { dataset: 'a', fid: 'category' } });
+        expect(store.meta[0].foreign).toBeUndefined();
+        store.moveField('dimensions', 0, 'rows', 0);
+        store.moveField('dimensions', 1, 'rows', 1);
+        store.moveField('measures', 0, 'columns', 0);
+        store.renameFieldInChart('dimensions', 1, 'Second');
+        expect(store.rows.map((f) => f.name)).toEqual(['Category', 'Second']);
+        expect(store.rows[1].joinPath).toEqual([{ from: 'b', fid: 'category', to: 'a', tid: 'category' }]);
+        const saved = JSON.stringify(store.exportCode());
+        const reopened = new VizSpecStore(fields);
+        reopened.importCode(JSON.parse(saved));
+        expect(reopened.datasets).toEqual(['a', 'b']);
+        expect(reopened.query).toEqual(store.query);
+        expect(reopened.workflow.map((s) => s.type)).toEqual(['join', 'view']);
+        expect(store.query.datasets).toEqual(['a', 'b']);
+    });
+
+    test('scopes computed field creation and editing to the chosen table', () => {
+        const store = new VizSpecStore([{ ...META[1], dataset: 'b' }, { ...META[1], dataset: 'a', semanticType: 'nominal' }]);
+        store.upsertComputedField('', 'Double', '"Sales" * 2', 'b');
+        const field = store.measures.find((f) => f.name === 'Double')!;
+        expect(field.dataset).toEqual('b');
+        store.upsertComputedField(JSON.stringify([field.fid, 'b']), 'Triple', '"Sales" * 3', 'b');
+        expect(store.measures.find((f) => f.name === 'Triple')?.expression?.as).toEqual(field.fid);
+    });
+
     test('hydrates the initial chart when asynchronous metadata first arrives', () => {
         const store = new VizSpecStore([]);
         const initialVisId = store.currentVis.visId;

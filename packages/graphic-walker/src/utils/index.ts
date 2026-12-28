@@ -55,8 +55,9 @@ export function createVirtualFields(): IViewField[] {
     ];
 }
 
-export function getFieldIdentifier(field: IField): FieldIdentifier {
-    return field.fid as FieldIdentifier;
+export function getFieldIdentifier(field: { fid: string; dataset?: string; originalFid?: string }): FieldIdentifier {
+    const fid = field.originalFid ?? field.fid;
+    return (field.dataset === undefined ? fid : JSON.stringify([fid, field.dataset])) as FieldIdentifier;
 }
 
 export function getRange(nums: number[]): [number, number] {
