@@ -176,7 +176,7 @@ export const useMenuActions = (channel: 'dimensions' | 'measures', datasetNames?
                     f.expression?.op === 'expr' && {
                         label: 'Edit Computed Field',
                         onPress() {
-                            vizStore.setComputedFieldFid(f.fid);
+                            vizStore.setComputedFieldFid(getFieldIdentifier(f));
                         },
                     },
                 f.computed &&

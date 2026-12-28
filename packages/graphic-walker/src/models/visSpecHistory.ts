@@ -89,7 +89,7 @@ export type PropsMap = {
     [Methods.setFilterAggregator]: [number, IAggregator | ''];
     [Methods.addFoldField]: [normalKeys, number, normalKeys, number, string, number | null];
     [Methods.upsertPaintField]: [IPaintMap | IPaintMapV2 | null, string];
-    [Methods.addSQLComputedField]: [string, string, string];
+    [Methods.addSQLComputedField]: [string, string, string, string?];
     [Methods.removeAllField]: [string];
     [Methods.editAllField]: [string, Partial<IField>];
     [Methods.replaceWithNLPQuery]: [string, string];
@@ -417,14 +417,16 @@ const actions: {
             return result;
         });
     },
-    [Methods.addSQLComputedField]: (data, fid, name, sql) => {
-        const [type, isAgg] = getSQLItemAnalyticType(parseSQLExpr(sql), data.encodings.dimensions.concat(data.encodings.measures));
+    [Methods.addSQLComputedField]: (data, fid, name, sql, dataset) => {
+        const fields = data.encodings.dimensions.concat(data.encodings.measures);
+        const [type, isAgg] = getSQLItemAnalyticType(parseSQLExpr(sql), dataset ? fields.filter((f) => f.dataset === dataset) : fields);
         const analyticType = type === 'quantitative' ? 'measure' : 'dimension';
         return mutPath(data, `encodings.${analyticType}s`, (f) =>
             f.concat({
                 analyticType,
                 fid,
                 name,
+                ...(dataset && { dataset }),
                 semanticType: type,
                 computed: true,
                 aggName: isAgg ? 'expr' : analyticType === 'dimension' ? undefined : 'sum',

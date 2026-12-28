@@ -39,3 +39,41 @@ test('the table switches datasets without mixing identically named columns', asy
     await expect(page.getByText('Figs', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('Alicia', { exact: true })).toHaveCount(0);
 });
+
+test('a host can link two sources without preconfigured foreign keys from the field menu', async ({ page }) => {
+    await page.goto('/tests/e2e/datasets.html?unlinked');
+    await page.getByText('Orders · Owner', { exact: true }).first().click({ button: 'right' });
+    await page.getByText('Link field to', { exact: true }).hover();
+    await page.getByText('Customers', { exact: true }).hover();
+    await page.getByText('ID', { exact: true }).click();
+    expect(await page.evaluate(() => window.datasets.changes)).toEqual([
+        { id: '["customer","orders"]', diff: { foreign: { dataset: 'customers', fid: 'id' } } },
+    ]);
+    await page.evaluate(() => window.datasets.addFields());
+    const svg = () => page.evaluate(() => window.datasets.svg());
+    await expect.poll(svg).toContain('Figs');
+    const saved = await page.evaluate(() => window.datasets.save());
+    expect(JSON.parse(saved).encodings.rows[1].joinPath).toEqual([{ from: 'orders', fid: 'customer', to: 'customers', tid: 'id' }]);
+    await page.evaluate((text) => window.datasets.reopen(text), saved);
+    expect(await page.evaluate(() => window.datasets.query())).toEqual(await page.evaluate(() => window.datasets.savedQuery));
+    await expect.poll(svg).toContain('Bruno');
+});
+
+test('view data keeps the joined columns and the selected mark', async ({ page }) => {
+    await page.goto('/tests/e2e/datasets.html');
+    await expect(page.getByTestId('worksheet-scroll')).toBeVisible();
+    await page.evaluate(() => window.datasets.inspect());
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('tbody')).toContainText('Alicia');
+    await expect(dialog.locator('tbody')).toContainText('Figs');
+    await expect(dialog.locator('tbody')).not.toContainText('Bruno');
+});
+
+test('an aggregated filter is profiled at the joined view grain', async ({ page }) => {
+    await page.goto('/tests/e2e/datasets.html');
+    await expect(page.getByTestId('worksheet-scroll')).toBeVisible();
+    await page.evaluate(() => window.datasets.aggregateFilter());
+    await expect.poll(() => page.evaluate(() => window.datasets.queries.some((q) =>
+        q.workflow[0]?.type === 'join' && q.datasets?.length === 2 && q.workflow.filter((s) => s.type === 'view').length > 1
+    ))).toBe(true);
+});

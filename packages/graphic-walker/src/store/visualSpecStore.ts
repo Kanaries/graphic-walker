@@ -886,13 +886,13 @@ export class VizSpecStore {
         this.editingComputedFieldFid = fid;
     }
 
-    upsertComputedField(fid: string, name: string, sql: string) {
+    upsertComputedField(fid: string, name: string, sql: string, dataset?: string) {
         if (fid === '') {
-            this.visList[this.visIndex] = performers.addSQLComputedField(this.visList[this.visIndex], uniqueId(), name, sql);
+            this.visList[this.visIndex] = performers.addSQLComputedField(this.visList[this.visIndex], uniqueId(), name, sql, dataset);
         } else {
-            const originalField = this.allFields.find((x) => x.fid === fid);
+            const originalField = this.allFields.find((x) => getFieldIdentifier(x) === fid);
             if (!originalField) return;
-            const [semanticType, isAgg] = getSQLItemAnalyticType(parseSQLExpr(sql), this.allFields);
+            const [semanticType, isAgg] = getSQLItemAnalyticType(parseSQLExpr(sql), this.allFields.filter((f) => f.dataset === originalField.dataset));
             const analyticType = semanticType === 'quantitative' ? 'measure' : 'dimension';
             const newAggName = isAgg ? 'expr' : analyticType === 'dimension' ? undefined : 'sum';
             const preAggName = originalField.aggName === 'expr' ? 'expr' : originalField.aggName === undefined ? undefined : 'sum';
@@ -902,7 +902,7 @@ export class VizSpecStore {
                 analyticType,
                 semanticType,
                 ...(preAggName !== newAggName ? { aggName: newAggName } : {}),
-                expression: { as: fid, op: 'expr', params: [{ type: 'sql', value: sql }] },
+                expression: { as: originalField.fid, op: 'expr', params: [{ type: 'sql', value: sql }] },
             });
         }
     }

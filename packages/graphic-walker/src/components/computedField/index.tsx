@@ -1,7 +1,7 @@
 import { observer } from 'mobx-react-lite';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { useVizStore } from '../../store';
-import { isNotEmpty, parseErrorMessage } from '../../utils';
+import { getFieldIdentifier, isNotEmpty, parseErrorMessage } from '../../utils';
 import { highlightField } from '../highlightField';
 import { aggFuncs, reservedKeywords, sqlFunctions } from '../../lib/sql';
 import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID, PAINT_FIELD_ID } from '../../constants';
@@ -16,9 +16,10 @@ const aggBultinRegex = new RegExp(`\\b(${Array.from(aggFuncs).join('|')})(\\s*)\
 
 const stringRegex = /('[^']*'?)/g;
 
-const ComputedFieldDialog: React.FC = observer(() => {
+const ComputedFieldDialog: React.FC<{ datasetNames?: Record<string, string> }> = observer(({ datasetNames }) => {
     const vizStore = useVizStore();
     const { editingComputedFieldFid } = vizStore;
+    const [dataset, setDataset] = useState<string>();
     const [name, setName] = useState<string>('');
     const [sql, setSql] = useState<string>('');
     const [error, setError] = useState<string>('');
@@ -60,13 +61,14 @@ const ComputedFieldDialog: React.FC = observer(() => {
                     idx++;
                 }
                 unstable_batchedUpdates(() => {
+                    setDataset(vizStore.meta.find((f) => f.dataset)?.dataset);
                     setName(`Computed ${idx}`);
                     setSql('');
                     setError('');
                 });
                 ref.current && (ref.current.innerHTML = '');
             } else {
-                const f = vizStore.allFields.find((x) => x.fid === editingComputedFieldFid);
+                const f = vizStore.allFields.find((x) => getFieldIdentifier(x) === editingComputedFieldFid);
                 if (!f || !f.computed || f.expression?.op !== 'expr') {
                     vizStore.setComputedFieldFid('');
                     return;
@@ -77,6 +79,7 @@ const ComputedFieldDialog: React.FC = observer(() => {
                     return;
                 }
                 unstable_batchedUpdates(() => {
+                    setDataset(f.dataset);
                     setName(f.name);
                     setSql(sql.value);
                     setError('');
@@ -111,6 +114,14 @@ const ComputedFieldDialog: React.FC = observer(() => {
                         </span>
                     </div>
                     <div className="flex flex-col space-y-2">
+                        {editingComputedFieldFid === '' && vizStore.datasets.length > 1 && (
+                            <label>
+                                Dataset
+                                <select className="ml-2 rounded border bg-background" value={dataset} onChange={(e) => setDataset(e.target.value)}>
+                                    {vizStore.datasets.map((id) => <option key={id} value={id}>{datasetNames?.[id] || id}</option>)}
+                                </select>
+                            </label>
+                        )}
                         <label className="text-ml whitespace-nowrap">Name</label>
                         <Input
                             type="text"
@@ -130,7 +141,7 @@ const ComputedFieldDialog: React.FC = observer(() => {
                             children={editingComputedFieldFid === '' ? 'Add' : 'Edit'}
                             onClick={() => {
                                 try {
-                                    vizStore.upsertComputedField(editingComputedFieldFid!, name, sql);
+                                    vizStore.upsertComputedField(editingComputedFieldFid!, name, sql, dataset);
                                     vizStore.setComputedFieldFid();
                                 } catch (e) {
                                     setError(parseErrorMessage(e));

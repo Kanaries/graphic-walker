@@ -1,3 +1,5 @@
+import { datasetComputation, planDatasets } from '../../utils/datasets';
+import { emptyEncodings } from '../../utils/save';
 import { observer } from 'mobx-react-lite';
 import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -140,6 +142,7 @@ const FilterEditDialog: React.FC = observer(() => {
     const vizStore = useVizStore();
     const { editingFilterIdx, viewFilters, dimensions, measures, meta, allFields, viewDimensions, config } = vizStore;
     const { timezoneDisplayOffset } = config;
+    const { currentVis } = vizStore;
 
     const baseComputation = useCompututaion();
     const dataset = editingFilterIdx === null ? undefined : viewFilters[editingFilterIdx]?.dataset;
@@ -157,11 +160,21 @@ const FilterEditDialog: React.FC = observer(() => {
 
     const transformedComputation = useMemo((): IComputationFunction => {
         if (originalField && viewDimensions.length > 0) {
+            const plan = planDatasets({
+                ...currentVis,
+                config: { ...config, geoms: ['auto'] },
+                encodings: {
+                    ...emptyEncodings, dimensions, measures, rows: viewDimensions,
+                    columns: [{ ...originalField, aggName: filterAggName, joinPath: viewFilters[editingFilterIdx!].joinPath }],
+                },
+            });
+            const projected = plan.chart.encodings;
+            const run = datasetComputation(plan, baseComputation);
             const preWorkflow = toWorkflow(
                 [],
-                allFields,
-                viewDimensions,
-                [{ ...originalField, aggName: filterAggName }],
+                [...projected.dimensions, ...projected.measures],
+                projected.rows,
+                projected.columns,
                 true,
                 'none',
                 [],
@@ -173,7 +186,7 @@ const FilterEditDialog: React.FC = observer(() => {
                         ...x,
                         query: x.query.map((q) => {
                             if (q.op === 'aggregate') {
-                                return { ...q, measures: q.measures.map((m) => ({ ...m, asFieldKey: m.field })) };
+                                return { ...q, measures: q.measures.map((m) => ({ ...m, asFieldKey: originalField.fid })) };
                             }
                             return q;
                         }),
@@ -182,14 +195,14 @@ const FilterEditDialog: React.FC = observer(() => {
                 return x;
             });
             return (query) =>
-                computation({
+                run({
                     ...query,
                     workflow: preWorkflow.concat(query.workflow.filter((x) => x.type !== 'transform')),
                 });
         } else {
             return computation;
         }
-    }, [computation, viewDimensions, originalField, filterAggName]);
+    }, [computation, viewDimensions, originalField, filterAggName, currentVis, baseComputation, editingFilterIdx]);
 
     const handelClose = React.useCallback(() => vizStore.closeFilterEditing(), [vizStore]);
 

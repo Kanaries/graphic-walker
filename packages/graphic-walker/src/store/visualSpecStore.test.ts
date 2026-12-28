@@ -74,6 +74,15 @@ describe('VizSpecStore', () => {
         expect(store.query.datasets).toEqual(['a', 'b']);
     });
 
+    test('scopes computed field creation and editing to the chosen table', () => {
+        const store = new VizSpecStore([{ ...META[1], dataset: 'b' }, { ...META[1], dataset: 'a', semanticType: 'nominal' }]);
+        store.upsertComputedField('', 'Double', '"Sales" * 2', 'b');
+        const field = store.measures.find((f) => f.name === 'Double')!;
+        expect(field.dataset).toEqual('b');
+        store.upsertComputedField(JSON.stringify([field.fid, 'b']), 'Triple', '"Sales" * 3', 'b');
+        expect(store.measures.find((f) => f.name === 'Triple')?.expression?.as).toEqual(field.fid);
+    });
+
     test('hydrates the initial chart when asynchronous metadata first arrives', () => {
         const store = new VizSpecStore([]);
         const initialVisId = store.currentVis.visId;

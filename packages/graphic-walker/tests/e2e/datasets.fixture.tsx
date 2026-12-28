@@ -11,6 +11,10 @@ const fields: IMutField[] = [
     { ...name, dataset: 'orders', fid: 'customer', name: 'Owner', foreign: { dataset: 'customers', fid: 'id' } },
     { fid: 'total', name: 'Total', analyticType: 'measure', semanticType: 'quantitative', dataset: 'orders' },
 ];
+const params = new URLSearchParams(location.search);
+const unlinked = params.has('unlinked');
+if (unlinked) delete fields[3].foreign;
+const changes: { id: string; diff: Partial<IMutField> }[] = [];
 const names = { customers: 'Customers', orders: 'Orders' };
 const compute = getComputation({
     customers: [{ id: 1, name: 'Alicia' }, { id: 2, name: 'Bruno' }],
@@ -25,11 +29,25 @@ const host = React.createRef<IGWHandler>();
 const store = React.createRef<VizSpecStore>();
 const chart = newChart(fields, 'Purchases');
 chart.encodings.rows = [chart.encodings.dimensions[0], { ...chart.encodings.dimensions[2], joinPath: [{ from: 'orders', fid: 'customer', to: 'customers', tid: 'id' }] }];
-chart.encodings.columns = [chart.encodings.measures[0]];
-const params = new URLSearchParams(location.search);
+chart.encodings.columns = [{ ...chart.encodings.measures[0], joinPath: chart.encodings.rows[1].joinPath }];
 if (params.has('vega')) chart.layout = { ...chart.layout, renderer: 'vega-lite' };
 const api = {
     queries,
+    changes,
+    addFields: () => {
+        store.current!.moveField('dimensions', 0, 'rows', 0);
+        store.current!.moveField('dimensions', 2, 'rows', 1);
+        store.current!.moveField('measures', 0, 'columns', 0);
+    },
+    inspect: () => {
+        store.current!.updateSelectedMarkObject({ 'wvjl67o803.name': 'Alicia' });
+        store.current!.setShowDataBoard(true);
+    },
+    aggregateFilter: () => {
+        store.current!.moveField('measures', 0, 'filters', 0);
+        store.current!.setFilterAggregator(0, 'sum');
+        store.current!.setFilterEditing(0);
+    },
     svg: async () => (await host.current?.exportChart('svg'))?.charts[0]?.data ?? '',
     save: () => JSON.stringify(store.current!.currentVis),
     query: () => store.current!.query,
@@ -41,5 +59,5 @@ window.datasets = api;
 createRoot(document.getElementById('root')!).render(
     params.has('table') ? <TableWalker fields={fields} computation={computation} datasetNames={names} hideProfiling /> :
     params.has('pure') ? <PureRenderer type="remote" computation={computation} visualState={chart.encodings} visualConfig={chart.config} visualLayout={chart.layout} /> :
-    <GraphicWalker ref={host} defaultUIConfig={{ panels: { autoViz: { expanded: false } } }} storeRef={store} fields={fields} datasetNames={names} computation={computation} chart={[chart]} />
+    <GraphicWalker ref={host} defaultUIConfig={{ panels: { autoViz: { expanded: false } } }} storeRef={store} fields={fields} datasetNames={names} computation={computation} chart={unlinked ? undefined : [chart]} onMetaChange={(id, diff) => changes.push({ id, diff })} />
 );
