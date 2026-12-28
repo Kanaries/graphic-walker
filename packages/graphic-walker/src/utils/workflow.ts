@@ -1,3 +1,4 @@
+import { datasetQuery, planDatasets } from './datasets';
 import type {
     IDataQueryWorkflowStep,
     IExpression,
@@ -306,7 +307,11 @@ export const addTransformForQuery = (
     }[]
 ): IDataQueryPayload => {
     if (transform.length === 0) return query;
-    if (query.workflow[0].type === 'transform') {
+    if (query.workflow[0]?.type === 'join') {
+        const [join, ...workflow] = query.workflow;
+        return { ...query, workflow: [join, ...addTransformForQuery({ workflow }, transform).workflow] };
+    }
+    if (query.workflow[0]?.type === 'transform') {
         return {
             ...query,
             workflow: query.workflow.map((x, i) => {
@@ -327,6 +332,10 @@ export const addTransformForQuery = (
 
 export const addFilterForQuery = (query: IDataQueryPayload, filters: IVisFilter[]): IDataQueryPayload => {
     if (filters.length === 0) return query;
+    if (query.workflow[0]?.type === 'join') {
+        const [join, ...workflow] = query.workflow;
+        return { ...query, workflow: [join, ...addFilterForQuery({ workflow }, filters).workflow] };
+    }
     const existFilter = query.workflow.findIndex((x) => x.type === 'filter');
     if (existFilter > -1) {
         return {
@@ -353,7 +362,17 @@ export const addFilterForQuery = (query: IDataQueryPayload, filters: IVisFilter[
  */
 export const chartToWorkflow = specToWorkflow;
 export function specToWorkflow(chart: IVisSpec | IChart): IDataQueryPayload {
-    const parsedChart = parseChart(chart);
+    const plan = planDatasets(parseChart(chart));
+    const payload = projectedWorkflow(plan.chart);
+    return plan.datasets.length || plan.error ? datasetQuery(plan, payload) : payload;
+}
+
+export function chartToQuery(chart: IVisSpec | IChart) {
+    const plan = planDatasets(parseChart(chart));
+    return datasetQuery(plan, projectedWorkflow(plan.chart));
+}
+
+function projectedWorkflow(parsedChart: IChart): IDataQueryPayload {
     const viewEncodingFields = viewEncodingKeys(parsedChart.config?.geoms?.[0] ?? 'auto').flatMap<IViewField>((k) => parsedChart.encodings?.[k] ?? []);
     const rows = parsedChart.encodings?.rows ?? [];
     const columns = parsedChart.encodings?.columns ?? [];

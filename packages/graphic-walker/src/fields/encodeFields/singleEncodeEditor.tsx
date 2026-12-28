@@ -44,7 +44,7 @@ const SingleEncodeEditor: React.FC<SingleEncodeEditorProps> = (props) => {
     const foldOptions = useMemo<ISelectContextOption[]>(() => {
         const validFoldBy = allFields.filter((f) => f.analyticType === 'measure' && f.fid !== MEA_VAL_ID);
         return validFoldBy.map<ISelectContextOption>((f) => ({
-            key: f.fid,
+            key: getFieldIdentifier(f),
             label: f.name,
         }));
     }, [allFields]);

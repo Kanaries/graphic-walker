@@ -7,7 +7,7 @@ import { ChevronDoubleRightIcon, CursorArrowRaysIcon, XMarkIcon } from '@heroico
 import { useVizStore } from '../../store';
 import { IChart } from '../../interfaces';
 import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
-import { cn } from '../../utils';
+import { cn, getFieldIdentifier } from '../../utils';
 import { recommend, IAutoVizDisableReason, IAutoVizItem } from '../../lib/autoViz';
 import { Button } from '../ui/button';
 import Tooltip from '../tooltip';
@@ -68,8 +68,8 @@ const AutoVizPanel: React.FC = observer(function AutoVizPanel() {
         const viewFields = vizStore.viewDimensions
             .concat(vizStore.viewMeasures)
             .filter((f) => !VIRTUAL_FIDS.includes(f.fid) && f.fid !== COUNT_FIELD_ID);
-        const fids = new Set(viewFields.map((f) => f.fid));
-        const picked = allFields.filter((f) => selectedIds.includes(f.fid) && !fids.has(f.fid));
+        const fids = new Set(viewFields.map(getFieldIdentifier));
+        const picked = allFields.filter((f) => selectedIds.includes(getFieldIdentifier(f)) && !fids.has(getFieldIdentifier(f)));
         return viewFields.concat(picked);
     }, [vizStore.viewDimensions, vizStore.viewMeasures, allFields, selectedIds]);
 

@@ -9,7 +9,7 @@ import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import { GLOBAL_CONFIG } from '../../config';
 import { toWorkflow } from '../../utils/workflow';
 import { useRefControledState } from '../../hooks';
-import { getFilterMeaAggKey, getMeaAggKey } from '../../utils';
+import { getFieldIdentifier, getFilterMeaAggKey, getMeaAggKey } from '../../utils';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 
@@ -102,7 +102,7 @@ export const PureFilterEditDialog = (props: {
                                 buttonClassName="w-96"
                                 className="mb-2"
                                 options={options}
-                                selectedKey={uncontrolledField.fid}
+                                selectedKey={getFieldIdentifier(uncontrolledField)}
                                 onSelect={onSelectFilter}
                             />
                         </div>
@@ -141,12 +141,15 @@ const FilterEditDialog: React.FC = observer(() => {
     const { editingFilterIdx, viewFilters, dimensions, measures, meta, allFields, viewDimensions, config } = vizStore;
     const { timezoneDisplayOffset } = config;
 
-    const computation = useCompututaion();
+    const baseComputation = useCompututaion();
+    const dataset = editingFilterIdx === null ? undefined : viewFilters[editingFilterIdx]?.dataset;
+    const computation = useMemo<IComputationFunction>(() => dataset
+        ? (q) => baseComputation({ ...q, datasets: [dataset] }) : baseComputation, [baseComputation, dataset]);
 
     const originalField =
         editingFilterIdx !== null
             ? viewFilters[editingFilterIdx]?.enableAgg
-                ? allFields.find((x) => x.fid === viewFilters[editingFilterIdx].fid)
+                ? allFields.find((x) => getFieldIdentifier(x) === getFieldIdentifier(viewFilters[editingFilterIdx]))
                 : undefined
             : undefined;
     const filterAggName =
@@ -200,13 +203,13 @@ const FilterEditDialog: React.FC = observer(() => {
     );
 
     const handleSelectFilterField = (fieldKey) => {
-        const existingFilterIdx = viewFilters.findIndex((field) => field.fid === fieldKey);
+        const existingFilterIdx = viewFilters.findIndex((field) => getFieldIdentifier(field) === fieldKey);
         if (existingFilterIdx >= 0) {
             vizStore.setFilterEditing(existingFilterIdx);
         } else {
-            const sourceKey = dimensions.find((field) => field.fid === fieldKey) ? 'dimensions' : 'measures';
+            const sourceKey = dimensions.find((field) => getFieldIdentifier(field) === fieldKey) ? 'dimensions' : 'measures';
             const sourceIndex =
-                sourceKey === 'dimensions' ? dimensions.findIndex((field) => field.fid === fieldKey) : measures.findIndex((field) => field.fid === fieldKey);
+                sourceKey === 'dimensions' ? dimensions.findIndex((field) => getFieldIdentifier(field) === fieldKey) : measures.findIndex((field) => getFieldIdentifier(field) === fieldKey);
             if (editingFilterIdx !== null) {
                 vizStore.modFilter(editingFilterIdx, sourceKey, sourceIndex);
             }
@@ -217,8 +220,8 @@ const FilterEditDialog: React.FC = observer(() => {
         return allFields
             .filter((x) => ![COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID].includes(x.fid))
             .map((d) => ({
-                label: d.name,
-                value: d.fid,
+                label: d.dataset ? d.dataset + " · " + d.name : d.name,
+                value: getFieldIdentifier(d),
             }));
     }, [allFields]);
 

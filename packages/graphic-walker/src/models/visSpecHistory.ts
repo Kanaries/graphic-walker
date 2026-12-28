@@ -1,3 +1,4 @@
+import { fieldPath } from '../utils/datasets';
 import {
     IChart,
     IMutField,
@@ -21,7 +22,7 @@ import {
     IDefaultConfig,
 } from '../interfaces';
 import type { FeatureCollection } from 'geojson';
-import { arrayEqual, createCountField, createVirtualFields, isNotEmpty } from '../utils';
+import { arrayEqual, getFieldIdentifier, createCountField, createVirtualFields, isNotEmpty } from '../utils';
 import { emptyEncodings, emptyVisualConfig, emptyVisualLayout, visSpecDecoder, forwardVisualConfigs } from '../utils/save';
 import { AssertSameKey, KVTuple, insert, mutPath, remove, replace, uniqueId } from './utils';
 import { WithHistory, atWith, create, freeze, performWith, redoWith, undoWith } from './withHistory';
@@ -130,6 +131,7 @@ const actions: {
     },
     [Methods.cloneField]: (data, from, findex, to, tindex, newVarKey, limit) => {
         const field = { ...data.encodings[from][findex] };
+        if (field.dataset) field.joinPath = fieldPath(data, field);
         return mutPath(data, 'encodings', (e) => ({
             ...e,
             [to]: insert(data.encodings[to], field, tindex).slice(0, limit ?? Infinity),
@@ -142,6 +144,7 @@ const actions: {
         const prefix = isBin ? `${op}${num}` : `log${num}`;
         const newField: IViewField = {
             fid: newVarKey,
+            ...(originField.dataset ? { dataset: originField.dataset } : {}),
             name: `${prefix}(${originField.name})`,
             semanticType: isBin ? 'ordinal' : 'quantitative',
             analyticType: isBin ? 'dimension' : originField.analyticType,
@@ -170,6 +173,7 @@ const actions: {
                 filters,
                 {
                     ...originField,
+                    ...(originField.dataset && { joinPath: fieldPath(data, originField) }),
                     rule: null,
                 },
                 index
@@ -181,6 +185,7 @@ const actions: {
             const originField = data.encodings[from][findex];
             return replace(filters, index, (f) => ({
                 ...originField,
+                ...(originField.dataset && { joinPath: fieldPath(data, originField) }),
                 rule: null,
             }));
         }),
@@ -221,6 +226,7 @@ const actions: {
         const originField = data.encodings[channel][index];
         const newField: IViewField = {
             fid: newVarKey,
+            ...(originField.dataset ? { dataset: originField.dataset } : {}),
             name: newName,
             semanticType: 'temporal',
             analyticType: originField.analyticType,
@@ -264,6 +270,7 @@ const actions: {
         const originField = data.encodings[channel][index];
         const newField: IViewField = {
             fid: newVarKey,
+            ...(originField.dataset ? { dataset: originField.dataset } : {}),
             name: newName,
             semanticType: 'ordinal',
             analyticType: originField.analyticType,
@@ -318,7 +325,7 @@ const actions: {
             data = actions[Methods.setConfig](
                 data,
                 'folds',
-                validFoldBy.filter((_, i) => i === 0).map((x) => x.fid)
+                validFoldBy.filter((_, i) => i === 0).map(getFieldIdentifier)
             );
         }
         if (originalField.fid === MEA_VAL_ID) {
@@ -436,7 +443,7 @@ const actions: {
             (e) =>
                 Object.fromEntries(
                     Object.entries(e).map(([fname, fields]) => {
-                        const newFields = fields.filter((x) => x.fid !== fid);
+                        const newFields = fields.filter((x) => getFieldIdentifier(x) !== fid);
                         if (fields.length === newFields.length) {
                             return [fname, fields];
                         }
@@ -447,15 +454,15 @@ const actions: {
     },
     [Methods.editAllField]: (data, fid, newData) => {
         if (Object.keys(newData).includes('name')) {
-            const originalField = data.encodings.dimensions.concat(data.encodings.measures).find((x) => x.fid === fid);
+            const originalField = data.encodings.dimensions.concat(data.encodings.measures).find((x) => getFieldIdentifier(x) === fid);
             // if name is changed, update all computed fields
             return produce(data, (draft) => {
                 if (!originalField) return;
                 Object.values(draft.encodings).forEach((fields) =>
                     fields.forEach((field, i) => {
-                        if (field.fid === fid) {
+                        if (getFieldIdentifier(field) === fid) {
                             fields[i] = { ...field, ...newData };
-                        } else if (field.expression?.op === 'expr') {
+                        } else if (field.dataset === originalField.dataset && field.expression?.op === 'expr') {
                             const sqlParam = field.expression.params.find((x) => x.type === 'sql');
                             if (sqlParam) {
                                 const newVal = replaceFid(sqlParam.value, [
@@ -476,9 +483,9 @@ const actions: {
             (e) =>
                 Object.fromEntries(
                     Object.entries(e).map(([fname, fields]) => {
-                        const hasField = fields.find((x) => x.fid === fid);
+                        const hasField = fields.find((x) => getFieldIdentifier(x) === fid);
                         if (hasField) {
-                            return [fname, fields.map((x) => (x.fid === fid ? { ...x, ...newData } : x))];
+                            return [fname, fields.map((x) => (getFieldIdentifier(x) === fid ? { ...x, ...newData } : x))];
                         }
                         return [fname, fields];
                     })
@@ -614,6 +621,8 @@ export function newChart(fields: IMutField[], name: string, visId?: string, defa
                     semanticType: f.semanticType,
                     analyticType: f.analyticType,
                     offset: f.offset,
+                    ...(f.dataset === undefined ? {} : { dataset: f.dataset }),
+                    ...(f.foreign ? { foreign: f.foreign } : {}),
                     ...(f.geoRole === undefined ? {} : { geoRole: f.geoRole }),
                 })
             )
@@ -629,6 +638,8 @@ export function newChart(fields: IMutField[], name: string, visId?: string, defa
                     semanticType: f.semanticType,
                     aggName: 'sum',
                     offset: f.offset,
+                    ...(f.dataset === undefined ? {} : { dataset: f.dataset }),
+                    ...(f.foreign ? { foreign: f.foreign } : {}),
                     ...(f.geoRole === undefined ? {} : { geoRole: f.geoRole }),
                 })
             )

@@ -11,12 +11,12 @@ import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import { refMapper } from '../fieldsContext';
 import { getFieldIdentifier } from '@/utils';
 
-const MeaFields: React.FC = (props) => {
+const MeaFields: React.FC<{ datasetNames?: Record<string, string> }> = (props) => {
     const vizStore = useVizStore();
     // read in the observer render scope: the render prop below runs outside mobx tracking
     const { measures, selectedFieldIds } = vizStore;
 
-    const menuActions = useMenuActions('measures');
+    const menuActions = useMenuActions('measures', props.datasetNames);
 
     return (
         <div className='relative touch-none'>
@@ -24,11 +24,12 @@ const MeaFields: React.FC = (props) => {
                 <Draggable key={getFieldIdentifier(f)} draggableId={`measure_${getFieldIdentifier(f)}`} index={index}>
                     {(provided, snapshot) => {
                         const selectable = f.fid !== MEA_KEY_ID && f.fid !== MEA_VAL_ID;
-                        const selected = selectable && selectedFieldIds.includes(f.fid);
+                        const label = f.dataset ? `${props.datasetNames?.[f.dataset] || f.dataset} · ${f.name || f.fid}` : f.name;
+                        const selected = selectable && selectedFieldIds.includes(getFieldIdentifier(f));
                         return (
                             <div className="block">
                                 <ActionMenu
-                                    title={f.name || f.fid}
+                                    title={label}
                                     menu={menuActions[index]}
                                     enableContextMenu
                                     disabled={snapshot.isDragging || f.fid === MEA_KEY_ID}
@@ -40,9 +41,9 @@ const MeaFields: React.FC = (props) => {
                                                 return;
                                             }
                                             if (e.metaKey || e.ctrlKey) {
-                                                vizStore.toggleFieldSelection(f.fid);
+                                                vizStore.toggleFieldSelection(getFieldIdentifier(f));
                                             } else {
-                                                vizStore.selectField(f.fid);
+                                                vizStore.selectField(getFieldIdentifier(f));
                                             }
                                         }}
                                         className={`touch-none flex pt-0.5 pb-0.5 pl-2 pr-2 mx-0 m-1 text-xs hover:bg-measure/20 rounded-md truncate border ${
@@ -54,8 +55,8 @@ const MeaFields: React.FC = (props) => {
                                         {...provided.dragHandleProps}
                                     >
                                         <DataTypeIcon dataType={f.semanticType} analyticType={f.analyticType} />
-                                        <span className="ml-0.5" title={f.name}>
-                                            {f.name}
+                                        <span className="ml-0.5" title={label}>
+                                            {label}
                                         </span>
                                         <ActionMenu.Button as="div">
                                             <EllipsisVerticalIcon className="w-4 h-4" />
@@ -69,8 +70,8 @@ const MeaFields: React.FC = (props) => {
                                             $isDragging={snapshot.isDragging}
                                         >
                                             <DataTypeIcon dataType={f.semanticType} analyticType={f.analyticType} />
-                                            <span className="ml-0.5" title={f.name}>
-                                                {f.name}
+                                            <span className="ml-0.5" title={label}>
+                                                {label}
                                             </span>
                                             <ActionMenu.Button as="div">
                                                 <EllipsisVerticalIcon className="w-4 h-4" />

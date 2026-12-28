@@ -1,3 +1,5 @@
+import { themeContext } from '../../store/theme';
+import type { ITableSpecProps } from '../../interfaces';
 import React, { useMemo, useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle, ForwardedRef } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { XMarkIcon } from '@heroicons/react/16/solid';
@@ -16,7 +18,7 @@ import { Button } from '../ui/button';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/hover-card';
 import Spinner from '../spinner';
 
-interface DataTableProps {
+export interface DataTableProps extends Pick<ITableSpecProps, 'cellStyle' | 'profilingComputation'> {
     /** Default rows per page. */
     size?: number;
     metas: IMutField[];
@@ -238,6 +240,9 @@ const DataTable = forwardRef(
             hideProfiling,
             valueVersions,
         } = props;
+        const dark = React.useContext(themeContext) === 'dark';
+        const { profilingComputation, cellStyle } = props;
+        const profiles = profilingComputation ? (Array.isArray(profilingComputation) ? profilingComputation : [profilingComputation]) : [undefined];
         const defaultPageSize = Number.isSafeInteger(size) && size > 0 ? size : 10;
         const [pageSize, setPageSize] = useState(defaultPageSize);
         const [rowOffset, setRowOffset] = useState(0);
@@ -565,8 +570,8 @@ const DataTable = forwardRef(
                                     })}
                                 </tr>
                             ))}
-                            {!hideProfiling && (
-                                <tr>
+                            {!hideProfiling && profiles.map((profile, index) => (
+                                <tr key={index}>
                                     {metas.map((field) => (
                                         <th
                                             key={field.fid}
@@ -579,7 +584,7 @@ const DataTable = forwardRef(
                                                 field={field.fid}
                                                 semanticType={field.semanticType}
                                                 analyticType={field.analyticType}
-                                                computation={profileComputations.get(field.fid)?.fn ?? computation}
+                                                computation={profile ?? profileComputations.get(field.fid)?.fn ?? computation}
                                                 displayOffset={displayOffset}
                                                 offset={field.offset}
                                                 rule={filterByFid.get(field.fid)?.rule}
@@ -589,7 +594,7 @@ const DataTable = forwardRef(
                                         </th>
                                     ))}
                                 </tr>
-                            )}
+                            ))}
                         </thead>
                         <tbody aria-busy={dataLoading} className={cn('transition-opacity', dataLoading && rows.length > 0 && 'opacity-60')}>
                             {rows.map((row, index) => (
@@ -602,6 +607,7 @@ const DataTable = forwardRef(
                                         return (
                                             <td
                                                 key={field.fid + index}
+                                                style={cellStyle?.(row[field.fid], field, row, dark)}
                                                 className={cn(
                                                     'h-9 max-w-[280px] whitespace-nowrap border-b border-border/60 px-3',
                                                     field.analyticType === 'measure'

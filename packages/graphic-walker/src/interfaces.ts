@@ -49,6 +49,8 @@ export interface ICreateField {
 }
 
 export interface IMutField {
+    dataset?: string;
+    foreign?: { dataset: string; fid: string };
     fid: string;
     key?: string;
     name?: string;
@@ -190,6 +192,8 @@ export interface IExpression {
 export type IGeoRole = 'longitude' | 'latitude' | 'none';
 
 export interface IField {
+    dataset?: string;
+    foreign?: { dataset: string; fid: string };
     /**
      * fid: key in data record
      */
@@ -215,7 +219,15 @@ export interface IField {
     aggergated?: boolean;
 }
 export type ISortMode = 'none' | 'ascending' | 'descending';
+export interface IJoinPath {
+    from: string;
+    fid: string;
+    to: string;
+    tid: string;
+}
 export interface IViewField extends IField {
+    originalFid?: string;
+    joinPath?: IJoinPath[];
     sort?: ISortMode;
 }
 
@@ -399,6 +411,7 @@ export interface IConfigScaleSet {
 }
 
 export interface IVisualLayout {
+    baseDataset?: string;
     showTableSummary: boolean;
     format: {
         numberFormat?: string;
@@ -444,6 +457,7 @@ export interface IVisualLayout {
 }
 
 export interface IVisualConfigNew {
+    baseDataset?: string;
     defaultAggregated: boolean;
     geoms: string[];
     /** @default "generic" */
@@ -638,9 +652,22 @@ export interface ISortWorkflowStep {
     by: string[];
 }
 
-export type IDataQueryWorkflowStep = IFilterWorkflowStep | ITransformWorkflowStep | IViewWorkflowStep | ISortWorkflowStep;
+export interface IDatasetForeign {
+    type: 'inner' | 'left' | 'right';
+    keys: { dataset: string; as: string; field: string }[];
+}
+export interface IJoinWorkflowStep {
+    type: 'join';
+    foreigns: IDatasetForeign[];
+}
+export type IDataQueryWorkflowStep = IJoinWorkflowStep | IFilterWorkflowStep | ITransformWorkflowStep | IViewWorkflowStep | ISortWorkflowStep;
+
+export interface IDatasetQuery extends IDataQueryPayload {
+    datasets: string[];
+}
 
 export interface IDataQueryPayload {
+    datasets?: string[];
     workflow: IDataQueryWorkflowStep[];
     tag?: string;
     limit?: number;
@@ -957,6 +984,7 @@ export interface IChannelScales {
 }
 
 export interface IAppI18nProps {
+    datasetNames?: Record<string, string>;
     i18nLang?: string;
     i18nResources?: { [lang: string]: Record<string, string | any> };
 }
@@ -1060,8 +1088,8 @@ export interface ILocalComputationProps {
      */
     fieldKeyGuard?: boolean;
     /** @deprecated renamed to data */
-    dataSource?: any[];
-    data?: any[];
+    dataSource?: any[] | Record<string, IRow[]>;
+    data?: any[] | Record<string, IRow[]>;
     computationTimeout?: number;
 }
 
@@ -1092,6 +1120,8 @@ export interface ISpecProps {
 }
 
 export interface ITableSpecProps {
+    profilingComputation?: IComputationFunction | IComputationFunction[];
+    cellStyle?: (value: string | number, field: IMutField, row: IRow, dark: boolean) => React.CSSProperties;
     pageSize?: number;
     hideProfiling?: boolean;
     hidePaginationAtOnepage?: boolean;

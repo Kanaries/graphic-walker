@@ -44,12 +44,12 @@ import {
     FieldIdentifier,
 } from '../interfaces';
 import { GLOBAL_CONFIG } from '../config';
-import { COUNT_FIELD_ID, DATE_TIME_DRILL_LEVELS, DATE_TIME_FEATURE_LEVELS, PAINT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../constants';
+import { DEFAULT_DATASET, COUNT_FIELD_ID, DATE_TIME_DRILL_LEVELS, DATE_TIME_FEATURE_LEVELS, PAINT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../constants';
 
-import { toWorkflow } from '../utils/workflow';
+import { chartToQuery } from '../utils/workflow';
 import { KVTuple, uniqueId } from '../models/utils';
 import { INestNode } from '../components/pivotTable/interface';
-import { getSort, getSortedEncoding } from '../utils';
+import { getFieldIdentifier, getSort, getSortedEncoding } from '../utils';
 import { getSQLItemAnalyticType, parseSQLExpr } from '../lib/sql';
 import { IPaintMapAdapter } from '../lib/paint';
 import { toChatMessage } from '@/models/chat';
@@ -234,18 +234,16 @@ export class VizSpecStore {
         return this.viewEncodingFields.filter((x) => x.analyticType === 'measure');
     }
 
+    get datasets() {
+        return Array.from(new Set(this.meta.map((field) => field.dataset ?? DEFAULT_DATASET)));
+    }
+
+    get query() {
+        return chartToQuery(this.currentVis);
+    }
+
     get workflow() {
-        return toWorkflow(
-            this.viewFilters,
-            this.allFields,
-            this.viewDimensions,
-            this.viewMeasures,
-            this.config.defaultAggregated,
-            this.sort,
-            this.config.folds,
-            this.config.limit,
-            this.config.timezoneDisplayOffset,
-        );
+        return this.query.workflow;
     }
 
     get limit() {
@@ -582,7 +580,7 @@ export class VizSpecStore {
         if (!origianlField) {
             return;
         }
-        this.visList[this.visIndex] = performers.editAllField(this.visList[this.visIndex], origianlField.fid, { name: newName });
+        this.visList[this.visIndex] = performers.editAllField(this.visList[this.visIndex], getFieldIdentifier(origianlField), { name: newName });
     }
 
     public createDateTimeDrilledField(
@@ -752,8 +750,14 @@ export class VizSpecStore {
         this.filters = props;
     }
 
+    linkField(field: IViewField, foreign: NonNullable<IMutField['foreign']>) {
+        const id = getFieldIdentifier(field);
+        this.visList[this.visIndex] = performers.editAllField(this.visList[this.visIndex], id, { foreign });
+        this.updateCurrentDatasetMetas(id, { foreign });
+    }
+
     updateCurrentDatasetMetas(fid: string, diffMeta: Partial<IMutField>) {
-        const field = this.meta.find((f) => f.fid === fid);
+        const field = this.meta.find((f) => getFieldIdentifier(f) === fid);
         if (field) {
             for (let mk in diffMeta) {
                 field[mk] = diffMeta[mk];
@@ -906,7 +910,7 @@ export class VizSpecStore {
     removeComputedField(sourceKey: keyof DraggableFieldState, sourceIndex: number) {
         const oriF = this.currentEncodings[sourceKey][sourceIndex];
         if (oriF.computed) {
-            this.visList[this.visIndex] = performers.removeAllField(this.visList[this.visIndex], oriF.fid);
+            this.visList[this.visIndex] = performers.removeAllField(this.visList[this.visIndex], getFieldIdentifier(oriF));
         }
     }
 

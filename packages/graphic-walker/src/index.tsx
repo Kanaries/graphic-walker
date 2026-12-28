@@ -32,3 +32,6 @@ export type {
     IPivotTablePathItem,
     PivotTableValue,
 } from './components/pivotTable';
+export { getFieldIdentifier } from './utils';
+export { DEFAULT_DATASET } from './constants';
+export { chartToQuery } from './utils/workflow';

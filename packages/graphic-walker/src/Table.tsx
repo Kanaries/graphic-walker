@@ -9,7 +9,7 @@ import { useVizStore, withErrorReport, withTimeout, ComputationContext, VizStore
 import { parseErrorMessage } from './utils';
 import { ErrorContext } from './utils/reportError';
 import { useDataSource } from './utils/useDataSource';
-import DatasetTable from './components/dataTable';
+import DatasetTable from './components/dataTable/dataset';
 import { useCurrentMediaTheme } from './utils/media';
 import { toJS } from 'mobx';
 import Errorpanel from './components/errorpanel';
@@ -89,6 +89,9 @@ export const TableApp = observer(function VizApp(props: BaseTableProps) {
                         <div className="bg-background text-foreground h-full">
                             <DatasetTable
                                 ref={props.tableFilterRef}
+                                datasetNames={props.datasetNames}
+                                profilingComputation={props.profilingComputation}
+                                cellStyle={props.cellStyle}
                                 onMetaChange={vizStore.onMetaChange ? (fid, fIndex, diffMeta) => {
                                     vizStore.updateCurrentDatasetMetas(fid, diffMeta);
                                 } : undefined}
