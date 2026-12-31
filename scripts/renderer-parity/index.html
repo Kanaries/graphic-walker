@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <link rel="icon" href="data:," />
+        <title>Graphic Walker · Renderer parity</title>
+        <style>
+            body {
+                font:
+                    15px/1.5 system-ui,
+                    sans-serif;
+                color: #182938;
+                background: #f6f8fa;
+                margin: 24px auto;
+                max-width: 1400px;
+                padding: 0 24px;
+            }
+            main {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 20px;
+            }
+            h1 {
+                font-size: 22px;
+                display: inline-block;
+                margin: 0 24px 0 0;
+            }
+            h2 {
+                font-size: 17px;
+                margin: 0;
+            }
+            header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 12px 16px;
+                border-bottom: 1px solid #e1e5e9;
+            }
+            section,
+            details {
+                border: 1px solid #d6dce0;
+                border-radius: 8px;
+                background: white;
+            }
+            section {
+                overflow: hidden;
+            }
+            output {
+                font-size: 13px;
+                color: #375672;
+            }
+            summary {
+                cursor: pointer;
+            }
+            details {
+                margin-top: 16px;
+                padding: 10px 16px;
+            }
+            pre {
+                overflow: auto;
+                max-height: 440px;
+            }
+            select,
+            button {
+                padding: 6px 12px;
+                font: inherit;
+            }
+            select {
+                max-width: 100%;
+            }
+            p {
+                color: #435870;
+            }
+            .dark body,
+            .dark section,
+            .dark details {
+                background: #18181b;
+                color: #f4f4f5;
+                color-scheme: dark;
+            }
+            .dark p,
+            .dark output {
+                color: #d4d4d8;
+            }
+            @media (max-width: 780px) {
+                main {
+                    grid-template-columns: 100%;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <div id="root"></div>
+        <script type="module" src="./preview.tsx"></script>
+    </body>
+</html>

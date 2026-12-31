@@ -1,0 +1,7 @@
+{
+    "extends": "../../packages/graphic-walker/tsconfig.json",
+    "include": ["./*.ts", "./*.tsx", "../../packages/graphic-walker/src/**/*.d.ts"],
+    "compilerOptions": {
+        "noEmit": true
+    }
+}
