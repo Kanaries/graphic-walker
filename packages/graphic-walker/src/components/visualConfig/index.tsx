@@ -36,6 +36,15 @@ function SettingRow(props: { title: React.ReactNode; description?: React.ReactNo
     );
 }
 
+// Polar controls edit only the input domain. Preserve any SDK-supplied output limits.
+function withPolarRange(domain: IConfigScale, scale?: IConfigScale): IConfigScale {
+    return {
+        ...domain,
+        ...(scale?.rangeMin != null ? { rangeMin: scale.rangeMin } : {}),
+        ...(scale?.rangeMax != null ? { rangeMax: scale.rangeMax } : {}),
+    };
+}
+
 function useDomainScale() {
     const [enableMinDomain, setEnableMinDomain] = useState(false);
     const [enableMaxDomain, setEnableMaxDomain] = useState(false);
@@ -214,7 +223,7 @@ const VisualConfigPanel: React.FC = () => {
         setColorPalette(layout.colorPalette ?? '');
         setThemeKey(typeof vizThemeConfig === 'string' ? vizThemeConfig : 'vega');
         const enabledScales = Object.entries(layout.scale ?? {})
-            .filter(([_k, scale]) => Object.entries(scale).filter(([_k, v]) => !!v).length > 0)
+            .filter(([, scale]) => Object.values(scale).some(isNotEmpty))
             .map(([k]) => k);
         setEnabledScales(enabledScales.length === 0 ? ['opacity', 'size'] : enabledScales);
         columnValue.setValue(layout.scale?.column ?? {});
@@ -680,8 +689,8 @@ const VisualConfigPanel: React.FC = () => {
                                                 column: columnValue.value,
                                                 row: rowValue.value,
                                                 color: colorValue.value,
-                                                theta: thetaValue.value,
-                                                radius: radiusValue.value,
+                                                theta: withPolarRange(thetaValue.value, layout.scale?.theta),
+                                                radius: withPolarRange(radiusValue.value, layout.scale?.radius),
                                             },
                                         ],
                                         ...(backgroundEdited
