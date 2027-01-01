@@ -80,12 +80,12 @@ describe('chartToWorksheet', () => {
         expect(category.viewDimensions.map(f => f.fid)).toEqual(['Segment']);
         expect(category.viewMeasures).toEqual([]);
     });
-    test('a box plot keeps every dimension as a header and does not start its axis from zero', () => {
+    test('a box plot keeps preceding dimensions as headers and uses its terminal numeric dimension as an axis', () => {
         const { spec, notes } = chartToWorksheet(chart({
             columns: [dim('Region'), dim('Category'), dim('Age', 'quantitative')], rows: [mea('Sales')], color: [mea('Profit')], details: [dim('Customer')],
         }, { geoms: ['boxplot'], defaultAggregated: false }));
         expect(spec!.mark).toBe('boxplot');
-        expect(ids(spec!.columns).map((id) => spec!.instances[id].display)).toEqual(['discrete', 'discrete', 'discrete']);
+        expect(ids(spec!.columns).map((id) => spec!.instances[id].display)).toEqual(['discrete', 'discrete', 'continuous']);
         expect(spec!.instances[ids(spec!.rows)[0]]).toMatchObject({ field: 'Sales', display: 'continuous', zero: false });
         expect(spec!.instances[ids(spec!.rows)[0]].aggregate).toBeUndefined();
         expect(spec!.instances[spec!.color!]).toMatchObject({ field: 'Profit', display: 'continuous' });

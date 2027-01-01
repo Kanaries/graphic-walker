@@ -12,6 +12,9 @@ export interface FieldInstance {
     field: string;
     label: string;
     display: 'discrete' | 'continuous';
+    /** A continuous dimension still groups the query and is exported with the
+     * dimensions, even when its values supply box plot statistics. */
+    dimension?: boolean;
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
      * calendar axis; a discrete one labels its members as dates instead of raw values.
@@ -87,7 +90,7 @@ export interface WorksheetSpec {
      * trail joins positions with a width set separately at each vertex.
      * area fills from the start of each mark's interval to its end, joined along the other axis.
      * arc draws one pie per cell of the table; rows and columns then take dimensions only.
-     * boxplot summarises the records of each member along the one continuous axis.
+     * boxplot summarises one continuous axis at each position of the other axis.
      */
     mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'trail' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
@@ -232,7 +235,7 @@ export interface AxisScale {
     ticks: number[];
     /** Tick labels when they are not plain numbers, as on a time axis. */
     labels?: string[];
-    /** Smallest distance between two positions on this axis, in domain units. Sizes bars drawn at continuous positions. */
+    /** Minimum data gap for continuous bars, or mean projected gap for continuous boxes. */
     step?: number;
     /** Names the range this axis shows. Every leaf that shares the range has the same key; a zoom is stored under it. */
     key?: string;

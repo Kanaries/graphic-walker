@@ -93,7 +93,7 @@ test('an unsupported native preview explains the issue before querying', async (
         window.gw.setGeom('boxplot');
     });
     await expect(page.getByTestId('chart-notice')).toHaveAttribute('data-state', 'unsupported');
-    await expect(page.getByTestId('chart-notice-reason')).toContainText('measure');
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('continuous axis');
     await expect(page.locator('.vega-embed')).toHaveCount(0);
     expect(await queries(page)).toBe(0);
     expect(await status(page)).toBe('idle');

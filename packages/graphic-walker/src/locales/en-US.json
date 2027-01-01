@@ -145,7 +145,7 @@
         "unsupported_title": "This chart configuration is not supported yet",
         "unsupported_desc": "Adjust the fields or chart type to continue.",
         "reasons": {
-            "box_axis": "A box plot needs exactly one measure axis. The other axis takes dimensions.",
+            "box_axis": "A box plot needs at least one continuous axis, such as a number or a date.",
             "bar_axis": "Bar marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.",
             "area_axis": "For this area chart, put a measure on one axis and a dimension or date on the other.",
             "arc_axis": "Arc marks take dimensions on rows and columns. The measure goes on angle.",

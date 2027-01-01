@@ -62,6 +62,9 @@ export function isAggregateNumericBar(mark: WorksheetSpec['mark'], x?: FieldInst
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
     if (isRawNumericBar(mark, x, y) || isAggregateNumericBar(mark, x, y)) return 'y';
     const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
+    // A box plot summarises the quantitative axis when paired with a date.
+    // For two numbers or two dates, group by x and summarise y.
+    if (mark === 'boxplot' && xContinuous && yContinuous) return y!.scale === 'time' && x!.scale !== 'time' ? 'x' : 'y';
     // Without a quantitative axis, a timestamp is the position of a short
     // bar. It cannot supply a length or be added to another timestamp.
     if (mark === 'bar' && !(xContinuous && x!.scale !== 'time') && !(yContinuous && y!.scale !== 'time')) return;
@@ -130,8 +133,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
             throw new WorksheetValidationError(spec.mark === 'bar' ? 'bar_axis' : 'area_axis', `${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }
         if (spec.mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
-        if (spec.mark === 'boxplot' && (continuous.length !== 1 || continuous[0]!.scale === 'time')) {
-            throw new WorksheetValidationError('box_axis', 'A box plot needs exactly one measure axis. The other axis takes dimensions.');
+        if (spec.mark === 'boxplot' && !continuous.length) {
+            throw new WorksheetValidationError('box_axis', 'A box plot needs at least one continuous axis, such as a number or a date.');
         }
         if (shared) {
             bindings.push({ row, column, taskId: shared.id });
@@ -140,7 +143,10 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
         // Each source row contributes its own bar segment or observation to a box.
-        const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
+        // With dimensions alone the usual group-by query returns distinct tuples.
+        // A host in raw mode requests those fields per row, as it does for points.
+        const rawBox = spec.mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
+        const raw = (rawBar && !used.some(f => f.aggregate)) || rawBox;
         // Only fields used to split boxes have to exist on each raw observation.
         if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
             throw new WorksheetValidationError('box_raw_channels', 'A box plot of individual records takes unaggregated fields on its channels.');

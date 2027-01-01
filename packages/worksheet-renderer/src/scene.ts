@@ -2,13 +2,13 @@ import { positionedAngle } from './angle';
 import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
 import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
-import { position } from './warp';
+import { position, warp } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
-import { memberLabel as labelMember, positionValue } from './time';
+import { memberLabel as labelMember, positionValue, timeLabel } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
@@ -109,13 +109,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
-    // A second aggregate positions a narrow bar. Other continuous fields reserve a share of
-    // the smallest gap between positions so every pane on the same scale gets the same width.
-    const barAt = (leaf: AxisLeaf) => {
-        if (leaf.branch.position?.aggregate) return metrics.aggregateBarWidth;
-        const { step, domain } = leaf.scale!;
-        if (!step) return 12;
-        return Math.min(28, Math.max(1, step / Math.abs(domain[1] - domain[0]) * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd) * metrics.barFill));
+    // A second aggregate positions a narrow bar. Other continuous fields share a step
+    // so every pane on the same scale gets the same width.
+    const barAt = (leaf: AxisLeaf, slots = 1) => {
+        if (spec.mark === 'bar' && leaf.branch.position?.aggregate) return metrics.aggregateBarWidth;
+        const { step, domain, type } = leaf.scale!;
+        const pixels = Math.max(1, leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
+        // Keep default widths compact, but give explicit Size ranges their full
+        // span plus a separator when the data and pane leave enough space.
+        const box = spec.mark === 'boxplot';
+        const cap = box && sizeRange ? Math.max(1, ...sizeRange) + 1 : step ? 28 : 12;
+        if (!step) return box ? Math.min(cap, pixels * metrics.barFill / slots) : 12;
+        const { to } = warp(spec.mark === 'boxplot' ? type : undefined, domain[0]);
+        const room = step / Math.abs(to(domain[1]) - to(domain[0])) * pixels * metrics.barFill / slots;
+        // The body itself stays at least one pixel wide. In a fitted pane the
+        // distance between centers may be smaller so the set stays inside it.
+        return Math.min(cap, box ? room : Math.max(1, room));
     };
 
     const colorField = spec.color ? spec.instances[spec.color] : undefined;
@@ -298,8 +307,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (spec.mark === 'arc' && !Number.isFinite(mark.start)) continue;
             const { record } = mark;
             const rowLeaf = pane.yAxis ?? rows.leaves[mark.row], columnLeaf = pane.xAxis ?? columns.leaves[mark.column];
-            const xValue = endpoint === 'x' ? mark.end : xContinuous ? positionValue(xField!, record) : 0;
-            const yValue = endpoint === 'y' ? mark.end : yContinuous ? positionValue(yField!, record) : 0;
+            const xValue = mark.box && lengthAxis === 'x' ? mark.box.median : endpoint === 'x' ? mark.end : xContinuous ? positionValue(xField!, record) : 0;
+            const yValue = mark.box && lengthAxis === 'y' ? mark.box.median : endpoint === 'y' ? mark.end : yContinuous ? positionValue(yField!, record) : 0;
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue)) || (yContinuous && !placed(rowLeaf, yValue));
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
@@ -370,12 +379,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             } else if (spec.mark === 'boxplot') {
                 // The box sits in the member step across the value axis. Groups share the step side by side.
                 const flat = lengthAxis === 'x';
-                const step = flat ? rowLeaf.size : columnLeaf.size;
+                const group = flat ? rowLeaf : columnLeaf;
                 const [index, count] = mark.slot ?? [0, 1];
                 // Size must mean the same thickness at sparse and crowded members.
                 // Use the same step for each box but center only the slots present here.
                 const slots = sizeScale && model.boxSlotCount ? model.boxSlotCount : count;
-                const room = step * metrics.barFill / slots;
+                const room = group.kind === 'continuous' ? barAt(group, slots) : group.size * metrics.barFill / slots;
                 const available = slots > 1 ? room - Math.min(1, room / 4) : room;
                 // Fit and the automatic sheet limit can leave less than one pixel per group.
                 const thickness = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel)
@@ -390,8 +399,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     continue;
                 }
                 const box = mark.box!, measure = flat ? xField! : yField!;
+                const statistic = measure.scale === 'time' ? (value: number) => timeLabel(value, measure.timeUnit, format) : format.tooltipNumber;
                 const tooltip = [...groups.map(f => describe(f, record[resultKey(f)])), measure.label,
-                    ...([[words.upperWhisker, box.high], [words.upperQuartile, box.q3], [words.median, box.median], [words.lowerQuartile, box.q1], [words.lowerWhisker, box.low]] as const).map(([name, value]) => `${name}: ${format.tooltipNumber(value)}`),
+                    ...([[words.upperWhisker, box.high], [words.upperQuartile, box.q3], [words.median, box.median], [words.lowerQuartile, box.q1], [words.lowerWhisker, box.low]] as const).map(([name, value]) => `${name}: ${statistic(value)}`),
                     `${words.records}: ${box.count}`].join('\n');
                 // A stretch along the value axis, `across` px wide and at least `least` px long.
                 const stretch = (from: number, to: number, across: number, color: string, least = 1, opacity = extra.opacity) => {
