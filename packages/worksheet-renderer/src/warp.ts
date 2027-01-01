@@ -18,6 +18,12 @@ const negativeLog: Warp = { to: v => v < 0 ? -Math.log10(-v) : NaN, from: w => -
 /** The two directions of a scale type: into the space where values are spread evenly, and back. */
 export const warp = (type: ScaleType = 'linear', start = 0): Warp => type === 'log' && start < 0 ? negativeLog : warps[type];
 
+/** A saved zoom must still fit the axis type after the viewer changes its settings. */
+export function acceptsRange(range: readonly [number, number], domain: readonly [number, number], type?: ScaleType): boolean {
+    return range[0] < range[1] && range.every(Number.isFinite)
+        && (type !== 'log' || (domain[0] < 0 ? range[1] < 0 : range[0] > 0));
+}
+
 /**
  * Where a value sits in a range, from 0 at its start to 1 at its end; outside that for a
  * value outside the range. NaN when the value has no place, such as zero on a log scale.

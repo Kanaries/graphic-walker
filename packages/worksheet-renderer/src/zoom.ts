@@ -3,7 +3,7 @@ import { leafRange, metrics, scaleInsets } from './layout';
 import type { Zoom } from './model';
 import type { Viewport } from './scene';
 import type { AxisLeaf, WorksheetModel } from './types';
-import { warp } from './warp';
+import { acceptsRange, warp } from './warp';
 
 /** The continuous axes under a point of the window, each with how far along its range the point is, from 0 to 1. */
 export interface AxesAt { x?: { leaf: AxisLeaf; t: number }; y?: { leaf: AxisLeaf; t: number } }
@@ -31,9 +31,12 @@ const closest = 1e-4, widest = 20;
 
 /** The range after zooming `from` by `factor` around the point at share `t` of it. Below 1 zooms in. */
 export function zoomed(leaf: AxisLeaf, from: readonly [number, number], t: number, factor: number): [number, number] {
-    // On an axis that is not linear the zoom works where its values are spread evenly, so the point under the pointer stays put.
-    const { to, from: back } = warp(leaf.scale!.type, from[0]);
-    const low = to(from[0]), high = to(from[1]), [fullLow, fullHigh] = (leaf.scale!.full ?? leaf.scale!.domain).map(to);
+    // Wheel events share a pending zoom. If the axis has changed sign or type
+    // since it was saved, start again from the range the model actually drew.
+    const { type, domain, full } = leaf.scale!;
+    if (!acceptsRange(from, domain, type)) from = domain;
+    const { to, from: back } = warp(type, domain[0]);
+    const low = to(from[0]), high = to(from[1]), [fullLow, fullHigh] = (full ?? domain).map(to);
     const span = high - low, whole = fullHigh - fullLow;
     const next = Math.min(whole * widest, Math.max(whole * closest, span * factor));
     const at = low + span * t;

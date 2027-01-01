@@ -1,7 +1,7 @@
 import { compareValue, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, scaleAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
-import { logTicks, position } from './warp';
+import { acceptsRange, logTicks, position } from './warp';
 import { memberLabel, positionValue, timeScale } from './time';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
@@ -213,9 +213,11 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         if (distinct) positions.set(key, distinct);
     }
     for (const [key, log] of logs) {
-        // Keep the existing positive side for mixed data unless a fixed bound picks the negative side.
-        const bound = options?.max || options?.min;
-        const negative = bound ? bound < 0 : extents.get(key)![1] === -Infinity && log.extent[1] !== -Infinity;
+        // A maximum at or below zero excludes positives. A negative minimum alone
+        // does not: mixed data and other measures sharing the shelf still prefer positives.
+        const noPositive = extents.get(key)![1] === -Infinity;
+        const negative = (options?.max !== undefined && options.max <= 0)
+            || (noPositive && log.extent[1] !== -Infinity && (options?.min === undefined || options.min < 0));
         if (negative) extents.set(key, log.extent[1] === -Infinity ? [-1, 0] : log.extent);
         for (const reason of ['zero', negative ? 'positive' : 'negative'] as const) {
             if (log[reason]) warnings.push({ code: 'log-axis-omitted', axis, field: log.field, label: log.label, reason, count: log[reason] });
@@ -229,6 +231,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         if (min > max) [min, max] = time ? [0, 86_400_000] : [0, 1];
         const type = time ? undefined : options?.type;
         const negative = type === 'log' && min < 0;
+        const nearest = negative ? -max : min;
         // Bars along this axis need half a step of room at both ends, or the outer ones are cut in half.
         const sorted = [...positions.get(key) ?? []].filter(v => type !== 'log' || (negative ? v < 0 : v > 0)).sort((a, b) => a - b);
         const step = sorted.length > 1 ? Math.min(...sorted.slice(1).map((v, i) => v - sorted[i])) : undefined;
@@ -242,7 +245,10 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (negative) [min, max] = [-max, -min];
             if (min > 0 && min >= max && (negative ? options?.max : options?.min) !== undefined) max = min * 10;
             if (!(max > 0)) max = 1;
-            if (!(min > 0) || min >= max) min = min === max ? max / 10 : max / 1000;
+            // When a bound crosses zero, leave room for at least three decades
+            // without clipping a real value even closer to zero.
+            if (!(min > 0)) min = nearest > 0 ? Math.min(nearest, max / 1000) : max / 1000;
+            else if (min >= max) min = min === max ? max / 10 : max / 1000;
             if (negative) [min, max] = [-max, -min];
         } else if (!time && min >= max && fixed) max = min + 1;
         const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
@@ -259,8 +265,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const id = `${axis}|${key}`;
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
-        if (zoomed && zoomed[0] < zoomed[1] && zoomed.every(Number.isFinite)
-            && (type !== 'log' || (negative ? zoomed[1] < 0 : zoomed[0] > 0))) [min, max] = zoomed;
+        if (zoomed && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
         let scale = make(gap);
         // Labels along a horizontal axis must not run into each other. A format that writes long labels gets fewer ticks.
         for (let round = 0; axis === 'x' && round < 3 && scale.ticks.length > 1; round++) {

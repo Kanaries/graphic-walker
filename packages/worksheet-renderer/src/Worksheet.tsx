@@ -259,11 +259,17 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const reportStatus = useRef(onStatusChange);
     reportStatus.current = onStatusChange;
     useEffect(() => { reportStatus.current?.(status); }, [status]);
-    // Zoom and resize rebuild the model without changing what the log axes omit.
-    const reportWarnings = useRef(onWarningsChange);
-    reportWarnings.current = onWarningsChange;
-    const warningKey = JSON.stringify(model?.warnings);
-    useEffect(() => { reportWarnings.current?.(model?.warnings ?? []); }, [warningKey]);
+    // Keep the last report while a new query is pending. The faded previous
+    // sheet can still be visible, but only the new result can change the report.
+    const reportedWarnings = useRef<string>('');
+    useEffect(() => {
+        if (waiting || !onWarningsChange) return;
+        const warnings = fresh?.warnings ?? [];
+        const key = JSON.stringify(warnings);
+        if (reportedWarnings.current === key) return;
+        reportedWarnings.current = key;
+        onWarningsChange(warnings);
+    }, [waiting, fresh, onWarningsChange]);
     const markClick = useRef(onMarkClick);
     markClick.current = onMarkClick;
 
