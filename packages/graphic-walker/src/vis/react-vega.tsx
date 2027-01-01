@@ -9,6 +9,7 @@ import { IViewField, IRow, IStackMode, VegaGlobalConfig, IVegaChartRef, IChannel
 import { getVegaTimeFormatRules } from './temporalFormat';
 import canvasSize from 'canvas-size';
 import { Errors, useReporter } from '../utils/reportError';
+import { restoreSelection } from './spec/selection';
 import { toVegaSpec } from '../lib/vega';
 import { addMissingTooltipFormat, formatNumberOrNull, formatTimeOrNull } from './spec/tooltip';
 import { useResizeDetector } from 'react-resize-detector';
@@ -309,7 +310,7 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
                 view.runAsync().then(() => {
                     if (vegaRefs.current[index]?.view !== view) return;
                     const values = view.signal(SELECTION_NAME);
-                    if (values && Object.keys(values).length) clickHandler.current?.(values, event);
+                    if (values && Object.keys(values).length) clickHandler.current?.(restoreSelection(values, specs[index].usermeta?.gwSelection), event);
                 }).catch(error => console.warn(error));
             });
         }

@@ -1,7 +1,7 @@
 import { GLOBAL_CONFIG } from '../config';
 import { IChannelScales, IRow, IStackMode, IViewField, VegaGlobalConfig } from '../interfaces';
 import { viewEncodingKeys } from '../models/visSpec';
-import { selectionField } from '../vis/spec/selection';
+import { selectionProjection, projectSelection } from '../vis/spec/selection';
 import { NULL_FIELD } from '../vis/spec/field';
 import { getSingleView, resolveScales } from '../vis/spec/view';
 
@@ -30,6 +30,7 @@ export function toVegaSpec({
     mediaTheme,
     vegaConfig,
     displayOffset,
+    includeSelection = true,
 }: {
     rows: readonly IViewField[];
     columns: readonly IViewField[];
@@ -53,6 +54,7 @@ export function toVegaSpec({
     mediaTheme: 'dark' | 'light';
     vegaConfig: VegaGlobalConfig;
     displayOffset?: number;
+    includeSelection?: boolean;
 }) {
     const guard = defaultAggregated ? (x?: IViewField) => x ?? NULL_FIELD : (x?: IViewField) => (x ? (x.aggName === 'expr' ? NULL_FIELD : x) : NULL_FIELD);
     const rows = rowsRaw.map(guard).filter((x) => x !== NULL_FIELD);
@@ -81,24 +83,28 @@ export function toVegaSpec({
         .filter(field => !defaultAggregated || field?.analyticType === 'dimension');
     const geomFieldIds = [...rows, ...columns, color, opacity, size, ...details, ...extra]
         .filter((f): f is IViewField => !!f && f.aggName !== 'expr')
-        .map(f => selectionField(f.fid));
-    // Joined rows already have flat keys. Prevent Vega-Lite from inferring a
-    // nested path from a selection field and overwriting the original column.
-    const dotted = geomType === 'boxplot' ? [] : geomFieldIds.filter(fid => fid.includes('.'));
+        .map(f => f.fid);
+    const selectable = includeSelection && geomType !== 'boxplot';
+    const projection = selectionProjection(selectable ? geomFieldIds : [], dataSource);
+    function withSelection(view: any) {
+        // Read dates after the offset transform, just like the plotted values.
+        if (projection.transforms.length) {
+            projectSelection(view, projection);
+            view.usermeta = { ...view.usermeta, gwSelection: projection.aliases };
+        }
+        return view;
+    }
     const spec: any = {
-        data: {
-            values: dataSource,
-            ...(dotted.length && { format: { parse: Object.fromEntries(dotted.map(fid => [fid, null])) } }),
-        },
+        data: { values: dataSource },
         params:
-            geomType === 'boxplot'
+            !selectable
                 ? undefined
                 : [
                       {
                           name: 'geom',
                           select: {
                               type: 'point',
-                              fields: Array.from(new Set(geomFieldIds)),
+                              fields: projection.fields,
                           },
                       },
                   ],
@@ -167,7 +173,7 @@ export function toVegaSpec({
                 spec.resolve.legend = { ...spec.resolve.legend, [v]: value };
             }
         }
-        return [spec];
+        return [withSelection(spec)];
     } else {
         if (layoutMode === 'auto') {
         } else if (rowFacetField === NULL_FIELD && colFacetField === NULL_FIELD) {
@@ -216,7 +222,7 @@ export function toVegaSpec({
                 if ('params' in commonSpec) {
                     ans.params = commonSpec.params;
                 }
-                result[index] = ans;
+                result[index] = withSelection(ans);
             }
         }
         return result;
