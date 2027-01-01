@@ -57,6 +57,33 @@ test('a zoomed axis shows its new range in every pane that shares it, and keeps 
     // A range that is not one is ignored.
     assert.deepEqual((await build(bars, { [scale.key!]: [80, 40] })).m.columns.leaves[0].scale!.domain, [0, 100]);
 });
+test('a zoom clips paired dates from the full minimum and splits period bars at the calendar boundary', async () => {
+    const dates: WorksheetSpec = { ...base, mark: 'bar', rows: field('when'), columns: field('when') };
+    const range: [number, number] = [Date.UTC(2024, 0, 15), Date.UTC(2024, 1, 15)];
+    const key = (await build(dates)).m.columns.leaves[0].scale!.key!;
+    const paired = await build(dates, { [key]: range });
+    const marks = paired.scene.items.filter(p => p.selection);
+    assert.equal(marks.length, 2);
+    assert.ok(marks.every(p => p.x === paired.m.frame.left));
+    assert.equal(marks[0].width, paired.m.columns.size);
+    assert.ok(marks[1].width! < marks[0].width!);
+    for (const horizontal of [false, true]) {
+        const spec: WorksheetSpec = {
+            ...dates, instances: { ...instances, when: { ...instances.when, timeUnit: 'month' } },
+            rows: field(horizontal ? 'when' : 'sum'), columns: field(horizontal ? 'sum' : 'when'),
+        };
+        const whole = await build(spec);
+        const axis = horizontal ? 'rows' : 'columns';
+        const { m, scene } = await build(spec, { [whole.m[axis].leaves[0].scale!.key!]: range });
+        const bars = scene.items.filter(p => p.selection).map(p => horizontal ? [p.y, p.height!] : [p.x, p.width!]).sort((a, b) => a[0] - b[0]);
+        const start = horizontal ? m.frame.top : m.frame.left;
+        assert.equal(bars.length, 2);
+        assert.equal(bars[0][0], start);
+        assert.ok(near(bars[0][0] + bars[0][1] + 1, bars[1][0], 1e-6));
+        assert.ok(near(bars[1][0] + bars[1][1], start + m[axis].size, 1e-6));
+    }
+});
+
 test('points outside a zoomed range are left out, lines are cut at the pane edge, and a time axis zooms too', async () => {
     const scatter: WorksheetSpec = { ...base, rows: field('sum'), columns: field('qty'), mark: 'circle', detail: ['product', 'region'] };
     const plain = await build(scatter);

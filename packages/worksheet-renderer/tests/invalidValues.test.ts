@@ -162,3 +162,16 @@ test('an observation excluded before the box summary is reported once and stays 
     assert.match(tableToCSV(resultTables(plan, results)[0]), /bad/);
     await assert.rejects(model(spec, [{ region: 'B', y: 'bad' }]), /Continuous field Y.*not a number: bad/);
 });
+
+test('numeric strings locate box groups and a bad coordinate is counted on each affected axis', async () => {
+    const spec: WorksheetSpec = { ...points, mark: 'boxplot' };
+    const m = await model(spec, [
+        { x: '1', y: '2' }, { x: '1', y: 4 }, { x: '3', y: '8' }, { x: '3', y: 10 },
+        { x: 'bad', y: 1000 }, { x: 'bad', y: null }, { x: '55', y: ' ' },
+    ]);
+    const boxes = m.panes[0].marks.filter(p => p.box);
+    assert.deepEqual(boxes.map(p => [p.record.x, p.box!.median, p.box!.count]), [['1', 3, 2], ['3', 9, 2]]);
+    assert.deepEqual(m.warnings!.map(w => [w.axis, w.reason, w.count]), [['x', 'invalid-number', 2], ['y', 'missing', 2]]);
+    assert.ok(m.panes[0].xDomain![1] < 55 && m.panes[0].yDomain![1] < 1000);
+    assert.ok(fullScene(m).items.some(p => p.selection?.predicates.some(q => q.field === 'x' && q.value === '3')));
+});

@@ -191,7 +191,15 @@ for (const horizontal of [true, false]) {
         const bars: WorksheetSpec = { ...base, mark: 'bar', color: 'segment', text: 'sum', pane: { width: 380, height: 380 },
             rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date') };
         const exact = fullScene(await model(bars, rows)).items;
-        assert.equal(exact.filter(p => p.layer === 'body' && p.kind === 'text' && p.text === '10').length, 6);
+        const labels = exact.filter(p => p.layer === 'body' && p.kind === 'text' && p.text === '10');
+        assert.equal(labels.length, 6);
+        const plain = fullScene(await model({ ...bars, text: undefined }, rows)).items;
+        const geometry = (items: typeof plain) => items.filter(p => p.selection).map(p => [p.x, p.y, p.width!, p.height!]);
+        const positions = geometry(exact);
+        assert.deepEqual(positions, geometry(plain));
+        for (const p of labels) assert.ok(positions.some(([x, y, w, h]) => horizontal
+            ? near(p.x, x + w / 2) && near(p.y, y - 4)
+            : near(p.x, x + w + 4) && near(p.y, y + h / 2 + 4)), 'the label stays beside its own stack segment');
         for (const other of [field('segment'), { kind: 'empty' as const }]) {
             const chart = await model({ ...bars, color: undefined, text: undefined, instances: { ...instances, date: { ...instances.date, timeUnit: 'month' } },
                 rows: horizontal ? field('date') : other, columns: horizontal ? other : field('date') }, rows);
@@ -220,6 +228,14 @@ test('unlabelled daily bars fit within the smallest gap on a dense time axis', a
     const bars = fullScene(m).items.filter(item => item.selection).sort((a, b) => a.x - b.x);
     assert.equal(bars.length, 365);
     assert.ok(bars.slice(1).every((bar, i) => bar.x >= bars[i].x + bars[i].width!));
+});
+
+test('a dense stack leaves off date labels that would run into the next observation', async () => {
+    const data = Array.from({ length: 50 }, (_, i) => ['a', 'b'].map(segment => ({ date: i * day, segment, value: 10 }))).flat();
+    const spec: WorksheetSpec = { ...base, mark: 'bar', rows: field('sum'), columns: field('date'), color: 'segment', text: 'sum', pane: { width: 380 } };
+    const items = fullScene(await model(spec, data)).items;
+    assert.equal(items.filter(p => p.selection).length, data.length);
+    assert.equal(items.filter(p => p.layer === 'body' && p.kind === 'text').length, 0);
 });
 
 test('nearly coincident timestamps cannot collapse other aggregate bars on a long time axis', async () => {
