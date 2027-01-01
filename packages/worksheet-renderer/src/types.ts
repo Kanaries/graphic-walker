@@ -108,6 +108,9 @@ export interface WorksheetSpec {
      * boxplot summarises one continuous axis at each position of the other axis.
      */
     mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'trail' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
+    /** Allow a positioned area with only categories or a single bin axis.
+     * It keeps its axes, records and hit targets without filling a region. */
+    allowCategoricalArea?: boolean;
     /** Extend rectangles to zero on value axes, or to the start of exact time, log and zero-disabled axes.
      * A drilled date spans its own calendar period. Without this setting rectangles remain compact cells.
      * Binned axes always use both bin edges. */

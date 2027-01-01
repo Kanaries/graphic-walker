@@ -200,6 +200,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         positions: (IViewField | undefined)[];
         /** A continuous number or date can give a rectangle its length. A bin already has both edges. */
         spans: boolean;
+        binned: boolean;
         values: FieldInstance[];
         sorted: { id: string; direction: 'ascending' | 'descending' }[];
     }
@@ -207,14 +208,17 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const dimensions = fields.filter((f) => !isMeasure(f));
         const measures = geom === 'arc' ? [] : fields.filter(isMeasure);
         if (geom === 'arc' && fields.some(isMeasure)) warn(`Measures on the ${name} shelf are not part of a pie. The angle shelf sizes the slices.`, { key: 'pie_axis', field: fields.filter(isMeasure).map(f => f.name).join(', '), channel: name === 'row' ? 'rows' : 'columns' });
-        let spans = measures.length > 0;
+        let spans = measures.length > 0, binned = false;
         const items: AxisExpr[] = [];
         const sorted: Shelf['sorted'] = [];
         for (const [index, f] of dimensions.entries()) {
             const last = index === dimensions.length - 1 && measures.length === 0;
             const made = instance(`${name}${index}`, f, last ? 'terminal' : 'header');
             if ('error' in made) return made;
-            if (last) spans = made.display === 'continuous' && made.scale !== 'bin';
+            if (last) {
+                binned = made.display === 'continuous' && made.scale === 'bin';
+                spans = made.display === 'continuous' && !binned;
+            }
             // A continuous axis keeps its scale order, but its sort still decides which records survive a limit.
             if ((f.sort === 'ascending' || f.sort === 'descending') && (made.display === 'discrete' || config.limit > 0)) {
                 sorted.push({ id: made.id, direction: f.sort });
@@ -231,7 +235,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (axes.length) items.push(axes.length === 1 ? axes[0] : { kind: 'concat', items: axes });
         // Each measure has its own view. Without measures only the last dimension chooses the mark.
         const positions = measures.length ? measures : [dimensions[dimensions.length - 1]];
-        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, positions, spans, values, sorted };
+        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, positions, spans, binned, values, sorted };
     }
 
     const rows = shelf('row', encodings.rows);
@@ -279,6 +283,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         }
     }
     if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.`, message: { key: 'mark', values: { mark: geom } } });
+
+    // Saved categorical areas have no filled region, but their axes and
+    // table are still useful. Two bin axes together do define a ribbon.
+    const axesOnly = mark === 'area' && !noAxes && !rows.spans && !columns.spans && !(rows.binned && columns.binned);
+    if (axesOnly) warn('Only category or bin axes are shown. You can export the image and data. Add a measure to Rows or Columns to draw an area.', { key: 'area_axes' });
 
     let text: string | undefined;
     // On a box plot text sets the grain of the observations, without labelling or dividing the boxes.
@@ -510,6 +519,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const spec: WorksheetSpec = {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
+        ...(axesOnly && { allowCategoricalArea: true }),
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
         mark, ...(views && { views }), ...(rectFromBaseline && { rectFromBaseline }), color, detail: seriesDetails, text, angle, radius, ...channels,

@@ -4,7 +4,7 @@ import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
-import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
+import { branchFields, hasAreaExtent, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { boxFields, cartesianStack } from './model';
 import { bandIndex, fitMemberText, fitText, headerBounds, visibleRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodBounds, periodEnd, positionValue, timeLabel } from './time';
@@ -400,7 +400,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const endpoint = stack?.endpoint ? stack.axis : undefined;
         const lengthAxis = stack?.axis ?? valueAxis(spec.mark, xField, yField);
         const noAxes = !xField && !yField;
-        const isLine = spec.mark === 'line' && !noAxes, isArea = spec.mark === 'area' && !noAxes, joined = isLine || isArea || isTrail;
+        const isLine = spec.mark === 'line' && !noAxes, isArea = spec.mark === 'area' && !noAxes;
+        // A categorical area keeps hit targets for its source records, but
+        // there is no path to join or filled region to label.
+        const axesOnly = isArea && !hasAreaExtent(xField, yField);
+        const joined = isLine || (isArea && !axesOnly) || isTrail;
         const binX = xContinuous && xField?.scale === 'bin', binY = yContinuous && yField?.scale === 'bin';
         // Trails follow X. Areas run across the value axis or along Y for two bins.
         const alongY = isArea || endpoint ? lengthAxis === 'x' || (!lengthAxis && binY) : !isTrail && lineOrderAxis(xField, yField) === 'y';
@@ -597,7 +601,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const alpha = !Number.isFinite(opacityLevel) ? defaultAlpha : opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, opacityLevel))) : opacityAt(opacityLevel);
             const shapeIndex = paneShape ? memberIndex(paneShape, record[resultKey(paneShape.field)] as Value) : -1;
             const symbol = shapeIndex < 0 ? undefined : shapes[shapeIndex % shapes.length];
-            const label = labelField && !mark.outlier ? labelOf(record) : '';
+            const label = !axesOnly && labelField && !mark.outlier ? labelOf(record) : '';
             const labelWidth = label ? textWidth(label, 10) : 0;
             const keys = mark.box ? groups : mark.outlier ? outlierKeys : dimensions;
             const id = missing ? '' : JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
@@ -872,7 +876,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const paint = xSpan || ySpan ? { ...extra, zindex: -width * height } : extra;
                 bar(x - width / 2, y - height / 2, width, height, color, paint);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
-            } else if (joined) {
+            } else if (joined || axesOnly) {
                 // A path width is a length, but a symbol size is an area. Keep a
                 // visible margin around the path and outline the symbol against it.
                 let hit: Primitive;
@@ -884,7 +888,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 } else if (isLine) hit = { kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra };
                 else {
                     const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
-                    hit = { kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined };
+                    // Without an area to dim, outline the selected hit target.
+                    // Image exports build a fresh scene with no selection.
+                    hit = { kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra,
+                        opacity: axesOnly && !selected ? 0 : undefined,
+                        ...(axesOnly && selected && { stroke: ink.muted, strokeWidth: 1.5 }) };
                 }
                 if (alpha === 0 && vertex) {
                     hit.aria = false;

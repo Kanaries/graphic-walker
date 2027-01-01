@@ -160,6 +160,7 @@ const VisualSettings: React.FC<IVisualSettings> = ({ rendererHandler, csvHandler
         []
     );
 
+    const csvLabel = t('button.export_chart_as', { type: 'csv' });
     const items = useMemo<ToolbarItemProps[]>(() => {
         const builtInItems = [
             {
@@ -400,7 +401,8 @@ const VisualSettings: React.FC<IVisualSettings> = ({ rendererHandler, csvHandler
                 : []),
             {
                 key: 'csv',
-                label: t('button.export_chart_as', { type: 'csv' }),
+                label: csvLabel,
+                ariaLabel: csvLabel,
                 icon: ExportCsvIcon,
                 onClick: downloadCSV,
             },
@@ -483,6 +485,7 @@ const VisualSettings: React.FC<IVisualSettings> = ({ rendererHandler, csvHandler
         showActions,
         downloadPNG,
         downloadSVG,
+        csvLabel,
         extra,
         exclude,
         limit,
