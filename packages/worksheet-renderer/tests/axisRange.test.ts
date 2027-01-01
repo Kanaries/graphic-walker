@@ -354,3 +354,31 @@ test('labels use the projected tick spacing even when the output extends past th
         assert.deepEqual(axis.labels, ['value 5.00', 'value 10.00', 'value 15.00']);
     }
 });
+
+test('one pixel per calendar period or bin leaves every bar painted and selectable', async () => {
+    const days = Array.from({ length: 90 }, (_, i) => ({ value: 1, date: Date.UTC(2024, 0, i + 1), bin: [i, i + 1] }));
+    for (const axis of ['x', 'y'] as const) for (const id of ['date', 'bin']) {
+        const m = await model({ ...options(axis, { range: axis === 'x' ? [0, 90] : [90, 0] }, id), mark: 'bar',
+            [axis === 'x' ? 'rows' : 'columns']: field('sum'),
+            instances: { ...base.instances, date: { ...base.instances.date, timeUnit: 'day' } } }, days);
+        check(marks(m).map(b => axis === 'x' ? b.width! : b.height!), days.map(() => 1));
+        check(local(m, axis), days.map((_, i) => axis === 'x' ? i : 89 - i));
+    }
+});
+
+test('a visible slice between consecutive ticks on an oversized output gets local labels', async () => {
+    for (const axis of ['x', 'y'] as const) for (const reverse of [false, true]) {
+        const range: [number, number] = reverse ? [990, -10] : [-10, 990];
+        const m = await model(options(axis, { min: 0, max: 20, range }), [{ cat: 'A', value: reverse ? 19 : 1 }]);
+        const leaf = (axis === 'x' ? m.columns : m.rows).leaves[0];
+        const { ticks, labels, domain } = leaf.scale!;
+        assert.deepEqual(domain, [0, 20]);
+        assert.equal(marks(m).length, 1);
+        assert.ok(labels!.some(Boolean));
+        assert.ok(ticks.length < 12);
+        for (const tick of ticks) {
+            const pixel = range[0] + tick / 20 * (range[1] - range[0]);
+            assert.ok(pixel >= 0 && pixel <= leaf.size);
+        }
+    }
+});

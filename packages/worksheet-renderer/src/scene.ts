@@ -178,6 +178,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // For calendar bands narrower than the minimum, expand each end
         // by half the deficit instead of leaving the one-pixel gap.
         const span = Math.abs(b - a);
+        // Do not let a one-pixel separator consume the entire bar. Keep
+        // its target centered in the actual interval when space is tight.
+        if (span > 0 && span < 2 && (onX ? b > a : a > b)) {
+            return { center: (a + b) / 2, width: Math.max(.25, Math.min(1, span)) };
+        }
         const spacing = span < minimum ? span - minimum : 1;
         return { center: (a + b + 1) / 2, width: Math.abs(b - a + (onX ? -spacing : spacing)) };
     };

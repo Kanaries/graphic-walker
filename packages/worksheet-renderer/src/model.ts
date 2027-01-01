@@ -4,7 +4,7 @@ import { placeArcs } from './polar';
 import { compareCategory, compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { axisOutput, buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
-import { acceptsRange, logTicks, position, warp } from './warp';
+import { acceptsRange, logTicks, position, valueAt, warp } from './warp';
 import { memberLabel, periodEnd, periodSamples, positionValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { legendFacetHeight, legendTitleHeight, levelOf, memberLevel, paneChannel, paneColor, type ChannelScale, type LegendBlock } from './channels';
@@ -504,7 +504,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             else max = min + 1;
         }
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
-        const make = (gap: number, least = 2) => {
+        const ticksFor = (min: number, max: number, gap: number, least = 2) => {
             // Keep usable panes and their scales, but do not label a fallback range as real data.
             if (empty) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
             if (time) return timeScale(min, max, pixels, gap, format, leaf.branch.position!.timeUnit);
@@ -536,6 +536,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             [min, max] = original.full ?? original.domain;
             step = original.step;
         }
+        const make = (spacing: number, least = 2) => ticksFor(min, max, spacing, least);
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
         if (zoomed && zoomed.every(valid) && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
@@ -552,10 +553,26 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         if (output) {
             // A tick outside this slot must not draw in the next facet. On
             // a collapsed range one tick suffices at the common coordinate.
-            const visible = scale.ticks.map((tick, i) => {
+            const inPane = (tick: number, i: number) => {
                 const pixel = output.start + position(scale.domain, tick, type) * output.span;
                 return pixel >= 0 && pixel <= leaf.size && (output.span !== 0 || i === 0);
-            });
+            };
+            // A small visible slice can fall between two consecutive ticks.
+            // Generate labels for that slice without changing the scale used by
+            // marks, zoom and exports or allocating ticks outside the viewport.
+            if (!empty && output.span !== 0 && !scale.ticks.some(inPane)) {
+                const a = -output.start / output.span, b = (leaf.size - output.start) / output.span;
+                const low = Math.max(0, Math.min(a, b)), high = Math.min(1, Math.max(a, b));
+                if (low < high) {
+                    const first = valueAt(scale.domain, low, type), last = valueAt(scale.domain, high, type);
+                    if (first !== last && valid(first) && valid(last)) {
+                        const local = ticksFor(first, last, gap);
+                        scale.ticks = local.ticks;
+                        scale.labels = local.labels;
+                    }
+                }
+            }
+            const visible = scale.ticks.map(inPane);
             scale.labels = scale.labels?.filter((_, i) => visible[i]);
             scale.ticks = scale.ticks.filter((_, i) => visible[i]);
         }
