@@ -34,10 +34,10 @@ test('normalize piles magnitudes, and a pile that adds up to nothing draws nothi
     assert.deepEqual(intervals(m).filter(i => i[0] === 'p'), [['p', 'a', 0, .25], ['p', 'b', .25, 1]]);
     assert.equal(fullScene(m).items.filter(p => p.selection).length, 2);
 });
-test('center stacks end to end with each pile centered on zero', async () => {
+test('center places each pile halfway across the largest pile', async () => {
     const m = await model({ ...bars, stack: 'center' }, piles);
-    assert.deepEqual(intervals(m), [['p', 'a', -20, -10], ['q', 'a', -50, -30], ['p', 'b', -10, 20], ['q', 'b', -30, -10], ['q', 'c', -10, 50]]);
-    assert.deepEqual(m.columns.leaves[0].scale!.domain, [-50, 50]);
+    assert.deepEqual(intervals(m), [['p', 'a', 30, 40], ['q', 'a', 0, 20], ['p', 'b', 40, 70], ['q', 'b', 20, 40], ['q', 'c', 40, 100]]);
+    assert.deepEqual(m.columns.leaves[0].scale!.domain, [0, 100]);
 });
 test('stack: true is unchanged and stack: false overlaps from zero, longest painted first', async () => {
     assert.deepEqual(intervals(await model({ ...bars, stack: true }, piles)).filter(i => i[0] === 'p'), [['p', 'a', 0, 10], ['p', 'b', 10, 40]]);
@@ -61,20 +61,19 @@ test('stacked areas fill from where the pile has reached to where the series end
     const shapes = scene.items.filter(p => p.kind === 'shape');
     assert.equal(shapes.length, 2);
     assert.deepEqual(m.rows.leaves[0].scale!.domain, [0, 35]);
-    const [a, b] = shapes.map(p => corners(p.path!));
+    const [b, a] = shapes.map(p => corners(p.path!));
     // Three points out along the upper edge and three back along the lower one.
-    assert.equal(a.length, 6);
-    // The lower edge of b is the upper edge of a, point for point.
-    assert.deepEqual(b.slice(3).reverse(), a.slice(0, 3));
-    // a sits on the zero line.
-    assert.ok(a.slice(3).every(([, y]) => near(y, a[5][1], .01)));
+    assert.equal(b.length, 6);
+    // On a vertical stack b sits on the baseline and a on its upper edge.
+    assert.deepEqual(a.slice(3).reverse(), b.slice(0, 3));
+    assert.ok(b.slice(3).every(([, y]) => near(y, b[5][1], .01)));
     // Each series has an outline on its upper edge and a spot per point that answers the pointer.
     assert.equal(scene.items.filter(p => p.kind === 'path').length, 2);
     const spots = scene.items.filter(p => p.kind === 'symbol' && p.selection);
     assert.equal(spots.length, 6);
     assert.ok(spots.every(p => p.fill === 'transparent' && p.tooltip));
-    const top = spots.find(p => p.selection!.values.segment === 'b' && String(p.selection!.values.month) === months[2])!;
-    assert.ok(near(top.y, b[2][1], .1), 'the spot of a stacked series sits on its upper edge, not at its own value');
+    const top = spots.find(p => p.selection!.values.segment === 'a' && String(p.selection!.values.month) === months[2])!;
+    assert.ok(near(top.y, a[2][1], .1), 'the spot of a stacked series sits on its upper edge, not at its own value');
 });
 test('a sparse area ends at the adjacent stack boundary in either orientation without crossing the gap', async () => {
     const data = Array.from({ length: 12 }, (_, i) => ['a', 'm', 'z']
@@ -261,12 +260,14 @@ test('normalized line order is stable across shuffled Details and independent fa
     assert.notEqual(m.panes[0].yAxis!.scale!.key, m.panes[1].yAxis!.scale!.key);
 });
 
-test('a zoom on raw values cannot hide the shares when switching to normalize', async () => {
+test('a zoom on signed values cannot hide the marks when switching to normalize or center', async () => {
     for (const mark of ['bar', 'point', 'line', 'area'] as const) {
         const plain = await model({ ...area, mark, stack: false }, series);
         const shares = await model({ ...area, mark, stack: 'normalize' }, series);
-        assert.notEqual(plain.rows.leaves[0].scale!.key, shares.rows.leaves[0].scale!.key);
-        assert.equal(plain.columns.leaves[0].scale!.key, shares.columns.leaves[0].scale!.key);
+        const center = await model({ ...area, mark, stack: 'center' }, series);
+        const modes = [plain, shares, center];
+        assert.equal(new Set(modes.map(m => m.rows.leaves[0].scale!.key)).size, 3);
+        assert.equal(new Set(modes.map(m => m.columns.leaves[0].scale!.key)).size, 1);
         assert.deepEqual(shares.panes[0].yDomain, [0, 1]);
     }
 });

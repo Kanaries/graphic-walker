@@ -36,6 +36,16 @@ test('radius/agg reads both aggregates once and exports their original values', 
     }
 });
 
+test.each([false, true])('a sqrt radius keeps every disc selectable without reordering the CSV, raw = %s', async raw => {
+    const c = chart({ radius: [cost], color: [cat] }, { geoms: ['arc'], defaultAggregated: !raw }, { scale: { radius: { type: 'sqrt' } } });
+    const { model, csv } = await drawn(c, [5, 9, 22].map((Cost, i) => ({ Cat: 'ABC'[i], Cost })));
+    const shapes = active(model);
+    expect(shapes.map(p => p.selection!.values.Cat)).toEqual(['C', 'B', 'A']);
+    expect(outer(shapes[2]) / outer(shapes[0])).toBeCloseTo(Math.sqrt(5 / 22));
+    expect(markFields(shapes[2].selection!.predicates)).toEqual(raw ? { Cat: 'A', Cost: 5 } : { Cat: 'A' });
+    expect(csv[0]).toEqual('Cat,' + (raw ? 'Cost' : 'sum(Cost)') + '\nA,5\nB,9\nC,22');
+});
+
 test('radius/raw keeps duplicate input observations, both source predicates and original order', async () => {
     const records = [...data, data[1]];
     const { model, csv, sent } = await drawn(pie(sales, cost, true), records);
@@ -90,6 +100,7 @@ test('repeated measures are described and exported once, retaining distinct aggr
 
 test('independent polar scales apply to each member cell, including cells with one member', async () => {
     const c = pie(sales, cost, false, { resolve: { radius: true, theta: true } });
+    c.layout.pieFacets = true;
     c.encodings.columns = [region];
     expect(chartToWorksheet(c).spec!.scales).toEqual({ theta: { independent: true }, radius: { independent: true } });
     const { model } = await drawn(c, data);
@@ -102,6 +113,7 @@ test('a quantitative radius dimension and categorical text cannot request a sum 
     const c = pie(cat, x);
     c.encodings.measures = [];
     c.encodings.dimensions.push(x);
+    c.layout.pieFacets = true;
     c.encodings.rows = [{ ...region, sort: 'ascending' }];
     c.encodings.text = [cat];
     const { plan, sent } = await drawn(c, data);
@@ -109,6 +121,7 @@ test('a quantitative radius dimension and categorical text cannot request a sum 
     expect(plan.tasks[0].measures).toEqual([]);
     expect(sent).toHaveLength(1);
     const byRadius = pie(cat, cost);
+    byRadius.layout.pieFacets = true;
     byRadius.encodings.rows = c.encodings.rows;
     expect((await drawn(byRadius, data)).plan.rankings.map(r => r.by.field)).toEqual(['Cost']);
 });

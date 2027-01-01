@@ -11,6 +11,7 @@ import { getColor, getTheme } from '../utils/useTheme';
 import { installNativeExport } from './nativeHostExport';
 import { useAppRootContext } from '@/components/appRoot';
 import { themeContext } from '@/store/theme';
+import { pieFacetsEnabled } from '../models/visSpec';
 import { worksheetRenderer } from './native';
 
 // The same default name the Vega renderer gives its downloads.
@@ -75,11 +76,12 @@ export function useChartRenderer(
     // A chart that failed while it was queried or drawn shows the error until someone tries again, or until
     // its fields, filters, mark type, aggregation or data source change. Size and color changes keep the error.
     const { encodings, config } = chart;
-    const shape = useMemo(() => JSON.stringify([encodings, config]), [encodings, config]);
+    const facets = config.geoms[0] === 'arc' && pieFacetsEnabled(chart.layout);
+    const shape = useMemo(() => JSON.stringify([encodings, config, facets]), [encodings, config, facets]);
     const [failed, setFailed] = useState<{ shape: string; reason: string }>();
     const onError = useCallback((reason: string) => setFailed({ shape, reason }), [shape]);
     const retry = useCallback(() => setFailed(undefined), []);
-    useEffect(() => setFailed(undefined), [computationFunction]);
+    useEffect(() => setFailed(undefined), [computationFunction, shape]);
     const planned = useMemo<ChartRoute>(() => plan.error
         ? { to: 'notice', notice: { state: 'unsupported', reason: plan.error } }
         : routeChart(chart, worksheetRenderer), [chart, plan.error]);

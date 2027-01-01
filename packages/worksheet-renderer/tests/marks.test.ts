@@ -362,11 +362,28 @@ test('a normalized histogram stacks per interval, never combining different rang
         { bin: [0, 10], segment: 'A', value: 3 }, { bin: [0, 10], segment: 'B', value: 1 },
         { bin: [2, 8], segment: 'A', value: 5 }, { bin: null, segment: 'B', value: 8 },
     ];
-    const m = await model({ ...histogram, color: 'segment', stack: 'normalize' }, data);
-    const bars = fullScene(m).items.filter(p => p.selection);
-    assert.equal(bars.length, 3);
-    assert.deepEqual(m.panes[0].marks.filter(mark => mark.record.bin != null).map(mark => mark.share), [.75, 1, .25]);
-    assert.ok(near(bars[1].height!, bars[0].height! + bars[2].height!, 1e-8));
+    for (const flat of [false, true]) {
+        const axes = flat ? { columns: histogram.rows, rows: histogram.columns } : {};
+        const spec = { ...histogram, ...axes, color: 'segment' };
+        const m = await model({ ...spec, stack: 'normalize' }, data);
+        const bars = fullScene(m).items.filter(p => p.selection);
+        assert.equal(bars.length, 3);
+        const byBin = (model: typeof m) => Object.fromEntries(model.panes[0].marks.filter(mark => mark.record.bin != null)
+            .map(mark => [String(mark.record.bin) + mark.record.segment, [mark.start, mark.end, mark.share]]));
+        assert.deepEqual(byBin(m), {
+            '0,10A': flat ? [0, .75, .75] : [.25, 1, .75],
+            '0,10B': flat ? [.75, 1, .25] : [0, .25, .25],
+            '2,8A': [0, 1, 1],
+        });
+        const length = (bin: string) => bars.filter(b => String(b.selection!.values.bin) === bin)
+            .reduce((sum, b) => sum + (flat ? b.width! : b.height!), 0);
+        assert.ok(near(length('2,8'), length('0,10'), 1e-8));
+        assert.deepEqual(byBin(await model({ ...spec, stack: 'center' }, data)), {
+            '0,10A': flat ? [.5, 3.5, undefined] : [1.5, 4.5, undefined],
+            '0,10B': flat ? [3.5, 4.5, undefined] : [.5, 1.5, undefined],
+            '2,8A': [0, 5, undefined],
+        });
+    }
 });
 
 test('a log bin straddling zero uses its visible half even with an opposite or zero midpoint', async () => {
@@ -469,4 +486,49 @@ test('a bin opposite a raw measure keeps duplicate contributions to the stack', 
     const data = [{ bin: [0, 10], value: 3 }, { bin: [0, 10], value: 3 }];
     const m = await model({ ...histogram, rows: field('value') }, data);
     assert.deepEqual(m.panes[0].marks.map(mark => mark.end), [3, 6]);
+});
+
+test('zero sums keep their selection on either side of a histogram baseline', async () => {
+    for (const horizontal of [false, true]) for (const value of [3, -3]) {
+        const rows = [{ bin: [0, 10], value: 0 }, { bin: [10, 20], value }];
+        const m = await model(horizontal ? { ...histogram, rows: histogram.columns, columns: histogram.rows } : histogram, rows);
+        const marks = fullScene(m).items.filter(p => p.selection && p.kind === 'rect');
+        assert.equal(marks.length, 2);
+        const zero = marks.find(p => (p.selection!.values.bin as number[])[0] === 0)!;
+        assert.equal(horizontal ? zero.width : zero.height, .5);
+    }
+});
+
+test('a missing interval does not extend the date or bin on the opposite axis', async () => {
+    const spec: WorksheetSpec = { ...histogram, rows: field('other'), instances: {
+        ...histogram.instances, other: { id: 'other', field: 'other', label: 'Other', display: 'continuous' },
+    } };
+    for (const scale of ['time', 'bin'] as const) {
+        const rows = [2010, 2020, 2021].map((year, i) => ({
+            bin: i === 0 ? null : [i, i + 1],
+            other: scale === 'time' ? Date.UTC(year, 0, 1) : [year, year + 1],
+        }));
+        const m = await model({ ...spec, instances: { ...spec.instances, other: { ...spec.instances.other, scale } } }, rows);
+        assert.deepEqual(m.panes[0].yDomain, scale === 'time' ? [Date.UTC(2020, 0, 1), Date.UTC(2021, 0, 1)] : [2020, 2022]);
+        assert.equal(m.panes[0].records.length, 3);
+        assert.equal(fullScene(m).items.filter(p => p.selection).length, 2);
+    }
+});
+
+test('labels on repeated raw bins stay within their own stack segments', async () => {
+    const data = [13, 21, 34].map(value => ({ bin: [0, 10], value }));
+    for (const horizontal of [false, true]) {
+        const m = await model({ ...histogram, text: 'value', rows: field(horizontal ? 'interval' : 'value'),
+            columns: field(horizontal ? 'value' : 'interval'), pane: { width: 320, height: 320 } }, data);
+        const items = fullScene(m).items;
+        const bars = items.filter(p => p.selection && p.kind === 'rect');
+        const labels = items.filter(p => p.kind === 'text' && p.layer === 'body');
+        assert.equal(bars.length, 3);
+        assert.equal(labels.length, 3);
+        for (const bar of bars) {
+            const label = labels.find(p => p.text === String(bar.selection!.values.value))!;
+            assert.ok(label);
+            assert.ok(horizontal ? near(label.x, bar.x + bar.width! / 2) : near(label.y - 4, bar.y + bar.height! / 2));
+        }
+    }
 });
