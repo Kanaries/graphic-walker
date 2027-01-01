@@ -147,3 +147,48 @@ test('transparent area and trail hit targets keep their interactions but do not 
         }
     }
 });
+
+test('a scrolled text list describes the visible part of each value even after the left anchor has left the window', async () => {
+    const rows = [{ product: 'A long label '.repeat(8).trim() }, { product: 'B' }];
+    const empty = { kind: 'empty' } as const;
+    const sheet = await model({ ...base, mark: 'text', text: 'product', columns: empty, rows: empty }, rows);
+    const scroll = (x: number) => buildScene(sheet, { x, y: 0, width: 170, height: sheet.height });
+    const scene = scroll(4);
+    const hits = scene.items.filter(p => p.selection);
+    assert.equal(hits.length, 2);
+    assert.ok(hits.every(p => p.align === 'left' && p.x < scene.body.x0));
+    assert.deepEqual(await live(scene), hits.map(p => p.tooltip));
+    assert.deepEqual(await live(scroll(120)), [hits[0].tooltip]);
+    assert.doesNotMatch(await sceneToSVG(scene), /aria-label=|product:/);
+});
+
+test('centred text remains readable when clipped at either side or across the baseline', async () => {
+    const sheet = await model({ ...base, mark: 'text', columns: field('product'), text: 'sales' },
+        [{ region: 'East', product: 'A', amount: 12345 }, { region: 'East', product: 'B', amount: 67890 }]);
+    const offset = sheet.columns.leaves[0].size / 2 + 2;
+    const scene = buildScene(sheet, { x: offset, y: 0, width: sheet.width - offset, height: sheet.height });
+    const hits = scene.items.filter(p => p.selection);
+    const [first] = hits;
+    assert.equal(first.align, 'center');
+    assert.ok(first.x < scene.body.x0);
+    assert.deepEqual(await live(scene), hits.map(p => p.tooltip));
+    const full = fullScene(sheet);
+    const [item] = full.items.filter(p => p.selection);
+    const clipped = (x: number, y: number) => live({ ...full, items: [item], body: { ...full.body, x1: item.x + x, y1: item.y + y } });
+    assert.deepEqual(await clipped(-2, -2), [item.tooltip]);
+    assert.deepEqual(await clipped(-100, 0), []);
+    assert.deepEqual(await clipped(0, -30), []);
+});
+
+test('a transparent point on a painted line has a description, unlike an isolated invisible point', async () => {
+    const spec = { ...base, mark: 'line', opacity: 'sales' } as const;
+    const line = (rows: typeof data) => model({ ...spec, scales: { opacity: { range: [0, 1] } } }, rows).then(fullScene);
+    const scene = await line(data);
+    const hits = scene.items.filter(p => p.selection);
+    assert.equal(hits.filter(p => p.opacity === 0).length, 1);
+    assert.deepEqual(await live(scene), hits.map(p => p.tooltip));
+    const gap = await line([...data, { region: 'Middle', amount: NaN }]);
+    assert.deepEqual(await live(gap), [hits.find(p => p.opacity !== 0)!.tooltip]);
+    const hidden = fullScene(await model({ ...spec, scales: { opacity: { range: [0, 0] } } }, data));
+    assert.deepEqual(await live(hidden), []);
+});

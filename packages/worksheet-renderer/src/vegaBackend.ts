@@ -1,5 +1,6 @@
 import { parse, View, type Spec } from 'vega';
 import { clipRect, inside, intersectsSector, type Box } from './clip';
+import { defaultFont, metrics, textWidth } from './layout';
 import { layers, type Layer, type Primitive, type Scene } from './scene';
 
 // The order things are painted in within a layer. 'surface' and 'rule' hold the rects and lines marked
@@ -11,7 +12,18 @@ export const dataName = (layer: Layer, slot: Slot) => `${layer}_${slot}`;
 const slotOf = (item: Primitive): Slot => item.under && item.kind === 'rect' ? 'surface' : item.under && item.kind === 'path' ? 'rule' : item.kind;
 function visible(box: Box, item: Primitive) {
     const { x, y, sector } = item;
-    if (item.opacity === 0 || item.aria === false || box.x0 >= box.x1 || box.y0 >= box.y1) return false;
+    if (box.x0 >= box.x1 || box.y0 >= box.y1) return false;
+    // A transparent vertex can still belong to a painted stroke.
+    if (item.aria !== undefined) return item.aria && inside(box, x, y);
+    if (item.opacity === 0) return false;
+    if (item.kind === 'text') {
+        // Vega anchors a text mark on the alphabetic baseline. A long list
+        // value can scroll almost its entire width past the left edge.
+        const size = item.fontSize ?? metrics.fontSize;
+        const width = textWidth(item.text ?? '', size, item.fontWeight, item.font ?? defaultFont);
+        const left = item.align === 'center' ? x - width / 2 : item.align === 'right' ? x - width : x;
+        return clipRect(box, left, y - size, width, size * 1.2);
+    }
     if (item.kind === 'rect') return clipRect(box, x, y, item.width!, item.height!);
     if (sector) return intersectsSector(box, x, y, sector.inner, sector.outer, sector.start, sector.end);
     // An area or trail has an invisible hit target at each vertex. A painted
