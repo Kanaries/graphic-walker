@@ -30,6 +30,15 @@ export class DataStore {
         return exportFullRaw(this.options.deferRenderer ? { ...history, base: withoutRenderer(history.base) } : history);
     }
 
+    // The editor reads the first chart as soon as a dataset is selected.
+    ensureSpecs(metaId: string) {
+        const fields = this.metaDict[metaId];
+        if (fields && !this.visDict[metaId]?.length) {
+            this.visDict[metaId] = [this.initialSpec(fromFields(fields, 'Chart 1'))];
+        }
+        return this.visDict[metaId];
+    }
+
     updateDatasetMetas(id: string, fid: string, diffMeta: Partial<IMutField>) {
         const field = this.metaDict[id].find((f) => f.fid === fid);
         if (field) {
@@ -61,7 +70,7 @@ export class DataStore {
             });
             this.metaDict = data.metaDict;
             this.metaMap = metaMap;
-            this.visDict = data.specDict;
+            this.visDict = { ...data.specDict };
         } else {
             const metaDict: Record<string, IMutField[]> = {};
             const dsDict = Object.fromEntries(data.dataSources.map((x) => [x.id, x]));
@@ -97,6 +106,7 @@ export class DataStore {
             this.metaDict = metaDict;
             this.metaMap = metaMap;
             this.visDict = visDict;
+            for (const id of Object.keys(metaDict)) this.ensureSpecs(id);
             this.dataSources = dataSources;
         }
         return replaced.filter(isColumnar).map((x) => x.dataset);
@@ -132,9 +142,7 @@ export class DataStore {
         }
         const metaId = this.metaMap[metaKey];
         this.metaDict[metaId] = fields;
-        if (!this.visDict[metaId]) {
-            this.visDict[metaId] = [this.initialSpec(fromFields(fields, 'Chart 1'))];
-        }
+        this.ensureSpecs(metaId);
         return metaId;
     }
 }

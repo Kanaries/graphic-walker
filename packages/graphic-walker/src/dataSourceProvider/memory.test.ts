@@ -51,6 +51,44 @@ describe('memory provider renderer choices', () => {
         }
     });
 
+    test('a legacy dataset with no charts opens with its own placeholder, including after sharing its fields', async () => {
+        const provider = createMemoryProvider();
+        await provider.onImportFile!(jsonFile({
+            datasets: [
+                { id: 'a', name: 'First', rawFields: testMeta, dsId: 'first' },
+                { id: 'b', name: 'Second', rawFields: otherMeta, dsId: 'second' },
+            ],
+            dataSources: [{ id: 'first', data: [] }, { id: 'second', data: [] }],
+            specList: [{ visId: 'legacy', encodings: newChart(otherMeta, 'Old').encodings, config: initVisualConfig() }],
+        }));
+        const first = JSON.parse(await provider.getSpecs('first'));
+        const second = JSON.parse(await provider.getSpecs('second'));
+        expect(first).toHaveLength(1);
+        expect(second).toHaveLength(1);
+        const placeholder = importFull(first[0], { renderer: 'vega-lite' }).now;
+        expect(placeholder.name).toBe('Chart 1');
+        expect(placeholder.layout.renderer).toBe('vega-lite');
+        expect(placeholder.encodings.dimensions[0].name).toBe(testMeta[0].name);
+        expect(importFull(second[0]).now.visId).toBe('legacy');
+        const shared = await provider.addDataSource([], testMeta, 'Third');
+        expect(JSON.parse(await provider.getSpecs(shared))).toEqual(first);
+    });
+
+    test('v2 empty chart lists are initialized when opened or shared with a new dataset', async () => {
+        const original = createMemoryProvider();
+        const id = await original.addDataSource([], testMeta, 'First');
+        await original.saveSpecs(id, '[]');
+        const saved = original.exportData();
+        const opened = createMemoryProvider(saved);
+        expect(JSON.parse(await opened.getSpecs(id))).toHaveLength(1);
+        const shared = createMemoryProvider(saved);
+        const other = await shared.addDataSource([], testMeta, 'Second');
+        const specs = JSON.parse(await shared.getSpecs(other));
+        expect(specs).toHaveLength(1);
+        expect(JSON.parse(specs[0]).base.layout).not.toHaveProperty('renderer');
+        expect(JSON.parse(await shared.getSpecs(id))).toEqual(specs);
+    });
+
     test('legacy notebooks preserve the chart and implicit choice for every dataset', async () => {
         const metas = [testMeta, otherMeta];
         const provider = createMemoryProvider(JSON.stringify({
