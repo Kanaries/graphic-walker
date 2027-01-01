@@ -106,3 +106,16 @@ test('an unpositioned line uses its width as the diameter of its dot', async () 
     const dots = fullScene(await model(spec, records(0, 4))).items.filter(p => p.selection);
     assert.deepEqual(dots.map(p => p.size).sort((a, b) => a! - b!), [4, 100]);
 });
+
+test('a long free-text record cannot move shorter rows outside the initial viewport', async () => {
+    const long = 'Long record '.repeat(1400);
+    const m = await model({ ...single, text: 'region' }, [{ region: 'Hello' }, { region: long }, { region: 'World' }]);
+    const page = buildScene(m, { x: 0, y: 0, width: 320, height: m.height });
+    const lines = page.items.filter(p => p.selection);
+    assert.equal(lines.length, 3);
+    assert.ok(lines.every(p => p.x >= 0 && p.x < 120));
+    assert.equal(lines[0].text, 'Hello');
+    assert.ok(lines[1].text!.endsWith('…'));
+    assert.equal(lines[1].selection!.values.region, long);
+    assert.equal(lines[2].text, 'World');
+});
