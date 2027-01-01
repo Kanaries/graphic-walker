@@ -30,9 +30,12 @@ function calendarTime(text: string): number {
  */
 export function timeValue(raw: unknown, offset: FieldInstance['timeOffset'] = 0): number {
     const input = timeInput(raw);
+    // A wall clock in a fixed recording zone is valid even in a host DST gap.
+    const fixedLocalClock = typeof input === 'string' && typeof offset === 'object' && offset.adjustLocalDateTime &&
+        /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(input);
     let ms: number;
     if (typeof input === 'number') ms = validTime(input);
-    else if (typeof input === 'string') ms = calendarTime(input);
+    else if (typeof input === 'string') ms = calendarTime(fixedLocalClock ? input.slice(0, 10) + 'T' + input.slice(11) + 'Z' : input);
     else if (input instanceof Date) ms = input.getTime();
     else return NaN;
     if (offset === 0) return ms;
@@ -42,7 +45,7 @@ export function timeValue(raw: unknown, offset: FieldInstance['timeOffset'] = 0)
     else if (typeof input !== 'string') shift = offset.epoch;
     else if (/^\d{4}(-\d{2}(-\d{2})?)?$/.test(input)) shift = offset.date;
     else if (offset.zoned !== undefined && (/Z$/i.test(input) || (input.includes(':') && /[+-]\d{2}(?::?\d{2})?$/.test(input)))) shift = offset.zoned;
-    else shift = offset.dateTime - (offset.adjustLocalDateTime ? new Date(ms).getTimezoneOffset() * 60000 : 0);
+    else shift = offset.dateTime - (offset.adjustLocalDateTime && !fixedLocalClock ? new Date(ms).getTimezoneOffset() * 60000 : 0);
     return validTime(ms + shift);
 }
 

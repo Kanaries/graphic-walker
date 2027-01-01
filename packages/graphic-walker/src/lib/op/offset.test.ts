@@ -112,6 +112,18 @@ describe('explicit time zone offsets', () => {
         }
     });
 
+    test('fixed source wall clocks preserve both sides of a host spring-forward gap', () => {
+        const parse = parsedOffsetDate(0, 300);
+        const at = Date.UTC(2024, 2, 10, 7, 30);
+        expect(parse('2024-03-10T02:30:00').getTime()).toBe(at);
+        expect(parse('2024-03-10 02:30:00').getTime()).toBe(at);
+        expect(parse(' 2024-03-10 02:30:00 ').getTime()).toBe(at);
+        expect(parse('2024-03-10 02:30:00 ').getTime()).toBe(at);
+        expect(parse(' 2024-03-10T02:30:00 ').getTime()).toBeNaN();
+        expect(parse('2024-03-10T02:30:00-05:00').getTime()).toBe(at);
+        expect(parse('2024-03-10T03:30:00').getTime()).toBe(at + 3600000);
+    });
+
     test('date components cannot be mistaken for an offset', () => {
         const parse = newOffsetDate(120);
         expect(parse('2024').getTime()).toBe(Date.UTC(2024, 0, 1, 2));
