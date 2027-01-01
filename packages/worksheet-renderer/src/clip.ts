@@ -64,3 +64,37 @@ export function clipPolygon(box: Box, points: Point[]): Point[] {
     }
     return outline;
 }
+
+/** Intersect a clockwise sector (in turns from twelve o'clock) with the window.
+ * A full turn also covers a filled or hollow circular symbol. */
+export function intersectsSector(box: Box, x: number, y: number, inner: number, outer: number, start = 0, end = 1): boolean {
+    if (outer <= inner || end <= start || box.x0 >= box.x1 || box.y0 >= box.y1) return false;
+    const x0 = box.x0 - x, x1 = box.x1 - x, y0 = box.y0 - y, y1 = box.y1 - y;
+    if (Math.max(0, x0, -x1) ** 2 + Math.max(0, y0, -y1) ** 2 >= outer ** 2) return false;
+    if (inner && Math.max(-x0, x1) ** 2 + Math.max(-y0, y1) ** 2 <= inner ** 2) return false;
+    if (end - start >= 1 || Math.min(-x0, x1, -y0, y1) > inner) return true;
+
+    // Split into at most four convex wedges. Twice the radius puts each
+    // triangle's far edge beyond the outer arc, so it only clips the angles.
+    const count = Math.ceil((end - start) * 4);
+    const ray = (i: number): Point => {
+        const angle = 2 * Math.PI * (start + (end - start) * i / count);
+        return [2 * outer * Math.sin(angle), -2 * outer * Math.cos(angle)];
+    };
+    for (let i = 0; i < count; i++) {
+        const points = clipPolygon({ x0, x1, y0, y1 }, [[0, 0], ray(i), ray(i + 1)]);
+        // On the clipped polygon, distance from the centre is greatest at a
+        // vertex and least on an edge. Its range must overlap the radial band.
+        let area = 0, near = false, far = false;
+        for (let j = 0; j < points.length; j++) {
+            const [a, b] = points[j], [c, d] = points[(j + 1) % points.length];
+            const dx = c - a, dy = d - b;
+            const t = Math.max(0, Math.min(1, -(a * dx + b * dy) / (dx * dx + dy * dy || 1)));
+            near ||= (a + t * dx) ** 2 + (b + t * dy) ** 2 < outer ** 2;
+            far ||= a * a + b * b > inner ** 2;
+            area += a * d - b * c;
+        }
+        if (near && far && Math.abs(area) > 1e-9) return true;
+    }
+    return false;
+}
