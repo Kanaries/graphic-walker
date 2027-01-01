@@ -81,7 +81,7 @@ export function useChartRenderer(
     const [failed, setFailed] = useState<{ shape: string; reason: string }>();
     const onError = useCallback((reason: string) => setFailed({ shape, reason }), [shape]);
     const retry = useCallback(() => setFailed(undefined), []);
-    useEffect(() => setFailed(undefined), [computationFunction]);
+    useEffect(() => setFailed(undefined), [computationFunction, shape]);
     const planned = useMemo<ChartRoute>(() => plan.error
         ? { to: 'notice', notice: { state: 'unsupported', reason: plan.error } }
         : routeChart(chart, worksheetRenderer), [chart, plan.error]);

@@ -58,4 +58,8 @@ test('turning off pie facets clears a failure specific to the grouped query', as
     await split.uncheck();
     await expect(sectors).toHaveCount(2);
     await expect(page.getByTestId('chart-notice')).toHaveCount(0);
+    // Re-enabling the original query must not resurrect the previous failure.
+    await split.check();
+    await expect(sectors).toHaveCount(4);
+    await expect(page.getByTestId('chart-notice')).toHaveCount(0);
 });
