@@ -580,7 +580,7 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
             : [undefined];
         for (const pane of scopes) {
             if (pane && channel === 'shape' && !viewSpec(spec, pane.row.branch, pane.column.branch).shape) continue;
-                        const list = (entries: LegendBlock['entries'], sizeScale?: ChannelScale) => {
+            const list = (entries: LegendBlock['entries'], sizeScale?: ChannelScale) => {
                 const step = channel === 'size' ? 22 : 18;
                 if (entries.length) add(pane, { channel, title, kind: 'list', entries, step, height: legendTitleHeight + entries.length * step + 6,
                     ...(sizeScale && { sizeScale }),
