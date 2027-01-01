@@ -69,6 +69,12 @@ export interface WorksheetSpec {
     rows: AxisExpr;
     columns: AxisExpr;
     /**
+     * Draw all branches from one projection of the source rows. The axes and mark
+     * channels must be unaggregated. A field list sets the preferred column order,
+     * limited to the fields actually drawn. Member ordering can still ask for totals.
+     */
+    shareRawRows?: boolean | string[];
+    /**
      * point is a hollow circle, circle a filled one, tick a short line across the value axis.
      * area fills from the start of each mark's interval to its end, joined along the other axis.
      * arc draws one pie per cell of the table; rows and columns then take dimensions only.
