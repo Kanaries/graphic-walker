@@ -84,6 +84,8 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
             totals.set(key, total);
             return { item, value, total };
         });
+        // When discs overlap, leave the outer part of each larger disc visible.
+        if (!stacked) slices.sort((a, b) => Math.abs(b.value || 0) - Math.abs(a.value || 0));
         return slices.map(({ item, value, total }) => {
             if (!Number.isFinite(value)) return { ...place(item), start: NaN, end: NaN };
             const span = total.positive + total.negative;
@@ -472,6 +474,19 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         return ra !== undefined && rb !== undefined ? ra - rb : ra !== undefined ? -1 : rb !== undefined ? 1 : compareValue(a, b);
     };
     const sizes = leafSizes(spec);
+    // Give a standalone value enough room for the actual formatted label in
+    // the full export as well as the scrolling viewport. Respect explicit widths.
+    if (list && spec.text && spec.band?.width === undefined) {
+        const f = spec.instances[spec.text];
+        const font = spec.size ? Math.max(24, ...(spec.scales?.size?.range ?? [])) : metrics.fontSize;
+        for (const cell of cells.values()) for (const { record } of cell.items) {
+            const value = record[resultKey(f)];
+            if (value == null) continue;
+            const label = f.display === 'continuous' && typeof value === 'number'
+                ? format.number(value) : memberLabel(f, value as Value, format);
+            sizes.column.band = Math.max(sizes.column.band, Math.ceil(textWidth(label, font)) + 10);
+        }
+    }
     const rows = buildAxis('row', rowDrafts.values(), compare, sizes.row, spec.instances);
     const columns = buildAxis('column', columnDrafts.values(), compare, sizes.column, spec.instances);
     const rowIndex = new Map(rows.leaves.map(leaf => [leaf.id, leaf.index]));

@@ -48,3 +48,23 @@ test('a radius measure stacks full rings, or draws from zero with stacking disab
     assert.equal(marks[2].path, 'M0,0Z');
     assert.throws(() => compileWorksheet({ ...radius, radius: 'region' }), /Radius takes a measure/);
 });
+
+test('standalone text expands for a long total or name unless the host sets a width', async () => {
+    const total = await model(single, records(12642501.91));
+    const text = (m: typeof total) => fullScene(m).items.find(p => p.selection)?.text;
+    assert.equal(text(total), total.format.number(12642501.91));
+    const name = 'International operations and regional partnerships';
+    const label = { ...single, text: 'region' };
+    assert.equal(text(await model(label, [{ region: name }])), name);
+    const fixed = await model({ ...label, band: { width: 64 } }, [{ region: name }]);
+    assert.equal(fixed.columns.size, 64);
+    assert.notEqual(text(fixed), name);
+});
+
+test('larger unstacked discs paint first without changing the source rows', async () => {
+    const spec = { ...single, mark: 'arc' as const, text: undefined, radius: 'value', stack: false };
+    const input = records(1, 3, 2);
+    const m = await model(spec, input);
+    assert.deepEqual(m.panes[0].marks.map(mark => mark.end), [1, 2 / 3, 1 / 3]);
+    assert.deepEqual(input, records(1, 3, 2));
+});
