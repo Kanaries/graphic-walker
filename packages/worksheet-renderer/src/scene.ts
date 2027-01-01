@@ -192,8 +192,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // to the pane, including the space between its baseline and the range.
     const rectSpan = (leaf: AxisLeaf, project: typeof px) => {
         const field = leaf.branch.position!;
-        const { domain, output, type } = leaf.scale!;
-        const baseline = field.scale === 'time' || type === 'log' || field.zero === false ? intervalOrigin(leaf, project) : project(leaf, 0);
+        const { domain, output, type, singleDate } = leaf.scale!;
+        const baseline = !output && singleDate !== undefined ? project(leaf, singleDate)
+            : field.scale === 'time' || type === 'log' || field.zero === false ? intervalOrigin(leaf, project) : project(leaf, 0);
         const a = output ? paneOrigin(leaf, project) : project(leaf, domain[0]);
         // Project both edges exactly as the marks do. Subtracting the size
         // from a rounded facet offset can otherwise admit the next period.
@@ -649,11 +650,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // Size must mean the same thickness at sparse and crowded members.
                 // Use the same step for each box but center only the slots present here.
                 const slots = sizeScale && model.boxSlotCount ? model.boxSlotCount : count;
-                const room = group.kind === 'continuous' ? barAt(group, slots) : group.size * metrics.barFill / slots;
+                let room = group.kind === 'continuous' ? barAt(group, slots) : group.size * metrics.barFill / slots;
+                const field = group.branch.position;
+                const bounds = group.kind === 'continuous' && field?.scale === 'bin' && record[field.field];
+                if (isBin(bounds) && bounds[0] < bounds[1]) {
+                    // Sparse tails inflate the average gap. Keep the whole
+                    // group inside the nearer edge on a warped axis too.
+                    const middle = flat ? y : x;
+                    const project = flat ? py : px;
+                    const radius = Math.min(Math.abs(project(group, bounds[0]) - middle), Math.abs(project(group, bounds[1]) - middle));
+                    if (radius > 0) room = Math.min(room, 2 * radius * metrics.barFill / slots);
+                }
                 const available = slots > 1 ? room - Math.min(1, room / 4) : room;
                 // Fit and the automatic sheet limit can leave less than one pixel per group.
-                const thickness = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel, sizeRange)
+                const width = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel, sizeRange)
                     : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1));
+                const thickness = isBin(bounds) ? Math.min(width, room) : width;
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
                 const reach = mark.outlier ? 4 : thickness / 2;
                 if (center + reach < (flat ? top : left) || center - reach > (flat ? axisY : bodyRight)) continue;
@@ -752,8 +764,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const { type, domain, output } = leaf.scale!;
                 const start = intervalStart(leaf, mark.start);
                 // Clip the real interval before giving a zero-length log bar its half-pixel hit target.
-                if (type === 'log' && !output && mark.start === 0
-                    && (Math.max(start, mark.end) < Math.min(...domain) || Math.min(start, mark.end) > Math.max(...domain))) continue;
+                if (type === 'log' && !output && mark.start === 0) {
+                    // An excluded bar can touch the baseline at the domain edge.
+                    // Fractional facet offsets can turn that contact into a visible
+                    // sliver after projection. Only real zero-length targets get a pixel.
+                    const low = Math.min(...domain), high = Math.max(...domain);
+                    if (start === mark.end ? start < low || start > high
+                        : Math.max(start, mark.end) <= low || Math.min(start, mark.end) >= high) continue;
+                }
                 if (mark.start === mark.end && (mark.start < Math.min(...domain) || mark.start > Math.max(...domain))) continue;
                 // Flip a zero label only at an edge. A collision in the middle
                 // is another label, so putting this one across zero could misidentify a bar.
