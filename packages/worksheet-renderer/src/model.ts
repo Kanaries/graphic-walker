@@ -86,19 +86,34 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         ...(sumsByX ? { stackTotal: sumsByX.get(positionValue(x!, item.record)) } : {}),
     });
     if (plan.spec.mark === 'arc') {
-        // One pie per cell. A slice is its share of the cell's total; a record without a positive value gets none.
+        // Like a signed bar stack, the two sides grow away from zero. The
+        // negative extent determines where zero falls on a full turn.
         const angle = plan.spec.angle ? plan.spec.instances[plan.spec.angle] : undefined;
-        const share = (record: Row) => { const value = angle ? positionValue(angle, record) : 1; return value > 0 ? value : NaN; };
-        const cell = (item: CellItem) => `${item.row}\n${item.column}`;
-        const sums = new Map<string, number>();
-        for (const item of sorted) { const value = share(item.record); if (value > 0) sums.set(cell(item), (sums.get(cell(item)) ?? 0) + value); }
-        const turned = new Map<string, number>();
-        return sorted.map(item => {
-            const value = share(item.record), key = cell(item);
-            if (!(value > 0)) return { ...place(item), start: NaN, end: NaN };
-            const start = turned.get(key) ?? 0, end = start + value / sums.get(key)!;
-            turned.set(key, end);
-            return { ...place(item), start, end };
+        const magnitudeOnly = plan.spec.stack === 'normalize' || plan.spec.stack === 'center';
+        const totals = new Map<string, { positive: number; negative: number; up: number; down: number }>();
+        const slices = sorted.map(item => {
+            const key = JSON.stringify([item.row, item.column]);
+            const value = angle ? positionValue(angle, item.record) : 1;
+            const total = totals.get(key) ?? { positive: 0, negative: 0, up: 0, down: 0 };
+            if (Number.isFinite(value)) {
+                if (value < 0) total.negative -= value;
+                else total.positive += value;
+            }
+            totals.set(key, total);
+            return { item, value, total };
+        });
+        return slices.map(({ item, value, total }) => {
+            if (!Number.isFinite(value)) return { ...place(item), start: NaN, end: NaN };
+            const span = total.positive + total.negative;
+            // A zero is a real category with zero angular width, including in an all-zero pie.
+            if (!span) return { ...place(item), start: .5, end: .5, magnitudeTotal: 0 };
+            const zero = magnitudeOnly ? 0 : total.negative;
+            const side = value < 0 && !magnitudeOnly ? 'down' : 'up';
+            const from = zero + total[side];
+            total[side] += magnitudeOnly ? Math.abs(value) : value;
+            const to = zero + total[side];
+            return { ...place(item), start: Math.min(from, to) / span, end: Math.max(from, to) / span,
+                ...(total.negative ? { magnitudeTotal: span } : {}) };
         });
     }
     if (plan.spec.mark === 'boxplot') {
