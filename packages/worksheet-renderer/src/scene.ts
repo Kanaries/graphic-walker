@@ -561,9 +561,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const cellsToPaint: Cell[] = [];
         // An omitted palette member can still have a useful label. Reserve
         // space for the painted cells first, regardless of the drawing order.
-        const emptyLabels: { value: string; width: number; spots: Spot[] }[] = [];
-        const writeCell = (color: string, value: string, width: number, spots: Spot[]) => {
-            if (isTransparent(color)) emptyLabels.push({ value, width, spots });
+        const emptyLabels: { value: string; width: number; spots: (Spot | false)[] }[] = [];
+        const writeCell = (unpainted: boolean, value: string, width: number, spots: (Spot | false)[]) => {
+            if (unpainted) emptyLabels.push({ value, width, spots });
             else write(value, width, spots);
         };
         for (const mark of pane.marks) {
@@ -826,13 +826,18 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const length = Math.max(.5, Math.abs(b - a));
                 // Leave ordinary zero marks at their anchor. Clipped and log axes need the hit target inside.
                 const offset = b < a || (a === b && (clip || type === 'log') && forward !== horizontal) ? a - length : a;
+                // With stacking disabled, a transparent bar can overlap a
+                // painted one. Rank the painted bars above unranked hits
+                // and let them claim their label positions first.
+                const unpainted = alpha === 0 || isTransparent(color);
+                if (!unpainted && (colorField || paneOpacity)) extra.zindex = 1;
                 if (horizontal) {
                     const visible = bar(offset, y - thickness / 2, length, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = b, out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
                     if (label && visible) {
                         const at = piled ? (a + b) / 2 : end - out * (labelWidth / 2 + 4);
                         const beside = !fits && length >= labelWidth + 8;
-                        write(label, labelWidth, [
+                        writeCell(unpainted, label, labelWidth, [
                             !piled && { x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' },
                             zero && (forward ? end + labelWidth + 5 > box.x1 : end - labelWidth - 5 < box.x0)
                                 && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left' },
@@ -848,7 +853,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (label && visible) {
                         const at = piled ? (a + b) / 2 : end + (forward ? 8 : -8);
                         const beside = !fits && length >= 14;
-                        write(label, labelWidth, [
+                        writeCell(unpainted, label, labelWidth, [
                             !piled && { x, y: forward ? end - 4 : end + 12, align: 'center' },
                             zero && (forward ? end - 14 < box.y0 : end + 14 > box.y1)
                                 && { x, y: forward ? end + 12 : end - 4, align: 'center' },
@@ -911,7 +916,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const zindex = empty ? -(1 + area) : 1 / (1 + area);
                 bar(x - width / 2, y - height / 2, width, height, color, { ...extra, zindex });
                 if (label && alpha !== 0 && width >= labelWidth + 4 && height >= 12) {
-                    writeCell(color, label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                    writeCell(empty, label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
                 }
             } else if (joined) {
                 // A path width is a length, but a symbol size is an area. Keep a
@@ -1018,16 +1023,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             for (const exposed of stacks.values()) for (const [cell, spots] of exposed) {
                 const fill = inkOn(cell.color);
-                writeCell(cell.color, cell.label, cell.labelWidth, spots.map(spot => ({ ...spot, fill })));
+                writeCell(isTransparent(cell.color), cell.label, cell.labelWidth, spots.map(spot => ({ ...spot, fill })));
             }
             for (const { x, y, width, height, color, label, labelWidth } of top.values()) {
                 if (!label) continue;
                 if (width >= labelWidth + 4 && height >= 12) {
-                    writeCell(color, label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                    writeCell(isTransparent(color), label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
                 } else if (xContinuous && !yContinuous) {
-                    writeCell(color, label, labelWidth, [{ x: x + width / 2 + 4, y: y + 4, align: 'left' }, { x: x - width / 2 - 4, y: y + 4, align: 'right' }]);
+                    writeCell(isTransparent(color), label, labelWidth, [{ x: x + width / 2 + 4, y: y + 4, align: 'left' }, { x: x - width / 2 - 4, y: y + 4, align: 'right' }]);
                 } else if (yContinuous && !xContinuous) {
-                    writeCell(color, label, labelWidth, [{ x, y: y - height / 2 - 4, align: 'center' }, { x, y: y + height / 2 + 13, align: 'center' }]);
+                    writeCell(isTransparent(color), label, labelWidth, [{ x, y: y - height / 2 - 4, align: 'center' }, { x, y: y + height / 2 + 13, align: 'center' }]);
                 }
             }
         }
