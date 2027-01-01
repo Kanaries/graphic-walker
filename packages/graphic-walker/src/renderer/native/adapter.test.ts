@@ -189,12 +189,11 @@ describe('chartToWorksheet', () => {
             rows: { type: 'pow' },
             color: { type: 'symlog', min: -5, max: 5, independent: true },
             size: { range: [4, 80], independent: true },
-            // Opacity is on a dimension: its range applies, a scale type and independence do not.
-            opacity: { range: [0.3, 0.9] },
+            // A discrete opacity retains its range and is ranked separately within each pane.
+            opacity: { range: [0.3, 0.9], independent: true },
         });
         expect(notes).toEqual([
             'The opacity scale type and domain apply to a measure, not to a dimension.',
-            'An independent opacity scale applies to a measure; each member of a dimension keeps its opacity in every pane.',
             'The theta scale is not applied.',
         ]);
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).spec!.scales).toBeUndefined();

@@ -23,7 +23,10 @@ export interface WorksheetImageGrid {
 const maxCanvasSide = 16_000, maxCanvasArea = 64_000_000;
 
 export function worksheetImageSize(model: WorksheetModel, theme: Theme): { width: number; height: number } {
-    if (model.panes.length) return { width: model.width, height: model.height };
+    if (model.panes.length) {
+        const extra = (model.legendWidth ?? model.frame.right) - model.frame.right;
+        return { width: model.width + extra, height: model.height };
+    }
     // A filtered-out view has no axes and can be 0 × 0. Its DOM message needs space in the image too.
     setFont(theme.font);
     const width = Math.ceil(textWidth(model.format.words.empty) + 4 * metrics.headerPadding);
@@ -44,7 +47,11 @@ export async function worksheetImage(model: WorksheetModel, theme: Theme, mode: 
 export function worksheetImageScene(model: WorksheetModel, theme: Theme, vector = true) {
     const { width, height } = worksheetImageSize(model, theme);
     if (vector && width * height > 100_000_000) throw new WorksheetExportError('vectorSize', 'Full export is too large. Filter the worksheet first.');
-    const scene = buildScene(model, { x: 0, y: 0, width, height }, { theme });
+    // Restore full labels without taking any space from the axes and marks.
+    const complete = model.panes.length && width > model.width
+        ? { ...model, width, frame: { ...model.frame, right: model.frame.right + width - model.width } }
+        : model;
+    const scene = buildScene(complete, { x: 0, y: 0, width, height }, { theme });
     if (!model.panes.length) scene.items = [{
         kind: 'text', layer: 'body', x: width / 2, y: height / 2 + metrics.fontSize / 3,
         align: 'center', text: model.format.words.empty, fontSize: metrics.fontSize, font: theme.font, fill: theme.text,
