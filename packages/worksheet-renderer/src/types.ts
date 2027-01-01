@@ -280,6 +280,8 @@ export interface AxisScale {
     key?: string;
     /** The range the data and the axis settings ask for. It differs from `domain` while the axis is zoomed or panned. */
     full?: [number, number];
+    /** A constant time scale adds padding. Its only real date remains the rectangle baseline. */
+    singleDate?: number;
     /** How values are spread along the axis. Linear when absent. */
     type?: import('./warp').ScaleType;
     /** Both ends of the range need clearance for centered labels. */

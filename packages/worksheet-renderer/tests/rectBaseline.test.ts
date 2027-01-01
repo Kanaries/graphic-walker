@@ -117,3 +117,40 @@ test('a bin keeps its own center and can still be sized independently of the val
         }
     }
 });
+
+test('a single exact timestamp does not extend into the padding around a constant axis', async () => {
+    const day = Date.UTC(2024, 0, 1);
+    for (const flat of [false, true]) {
+        const plan = compileWorksheet({ ...intervals, columns: field(flat ? 'day' : 'name'), rows: field(flat ? 'name' : 'day') });
+        const results = await executePlan(plan, reference([{ name: 'A', day }, { name: 'B', day }]));
+        const m = buildModel(plan, results);
+        const key = (flat ? m.columns : m.rows).leaves[0].scale!.key!;
+        const zoomed = buildModel(plan, results, undefined, undefined, { [key]: [day - 60000, day + 120000] });
+        for (const image of [m, zoomed]) {
+            assert.deepEqual(marks(image).map(p => flat ? p.width : p.height), [1, 1]);
+        }
+    }
+});
+
+test('drilled dates never paint over the preceding month or quarter', async () => {
+    for (const timeUnit of ['month', 'quarter'] as const) for (const flat of [false, true]) {
+        const months = timeUnit === 'month' ? [0, 1, 3] : [0, 3, 9];
+        const rows = months.map(month => ({ name: 'A', day: Date.UTC(2024, month, 1) }));
+        const m = await model({
+            ...intervals, columns: field(flat ? 'day' : 'name'), rows: field(flat ? 'name' : 'day'),
+            instances: { ...base.instances, day: { ...base.instances.day, timeUnit } },
+        }, rows);
+        const items = marks(m);
+        assert.equal(items.length, 3);
+        const axis = flat ? m.columns : m.rows;
+        const leaf = axis.leaves[0];
+        const { start, end } = scaleInsets(leaf);
+        const [a, b] = leaf.scale!.domain;
+        for (const p of items) {
+            const t = (p.selection!.values.day - a) / (b - a);
+            const point = start + t * (leaf.size - start - end);
+            const from = flat ? p.x - m.frame.left : m.frame.top + leaf.size - p.y - p.height!;
+            assert.ok(from >= point - 5.001 && from <= point + 1, timeUnit);
+        }
+    }
+});

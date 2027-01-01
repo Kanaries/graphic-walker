@@ -192,8 +192,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // to the pane, including the space between its baseline and the range.
     const rectSpan = (leaf: AxisLeaf, project: typeof px) => {
         const field = leaf.branch.position!;
-        const { domain, output, type } = leaf.scale!;
-        const baseline = field.scale === 'time' || type === 'log' || field.zero === false ? intervalOrigin(leaf, project) : project(leaf, 0);
+        // A calendar period names its own interval. Never fill it back to the first date.
+        if (field.scale === 'time' && field.timeUnit) return;
+        const { domain, output, type, singleDate } = leaf.scale!;
+        const baseline = !output && singleDate !== undefined ? project(leaf, singleDate)
+            : field.scale === 'time' || type === 'log' || field.zero === false ? intervalOrigin(leaf, project) : project(leaf, 0);
         const a = output ? paneOrigin(leaf, project) : project(leaf, domain[0]);
         const b = output ? a + (project === px ? leaf.size : -leaf.size) : project(leaf, domain[1]);
         const low = Math.min(a, b), high = Math.max(a, b);
@@ -740,8 +743,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const { type, domain, output } = leaf.scale!;
                 const start = intervalStart(leaf, mark.start);
                 // Clip the real interval before giving a zero-length log bar its half-pixel hit target.
-                if (type === 'log' && !output && mark.start === 0
-                    && (Math.max(start, mark.end) < Math.min(...domain) || Math.min(start, mark.end) > Math.max(...domain))) continue;
+                if (type === 'log' && !output && mark.start === 0) {
+                    // An excluded bar can touch the baseline at the domain edge.
+                    // Fractional facet offsets can turn that contact into a visible
+                    // sliver after projection. Only real zero-length targets get a pixel.
+                    const low = Math.min(...domain), high = Math.max(...domain);
+                    if (start === mark.end ? start < low || start > high
+                        : Math.max(start, mark.end) <= low || Math.min(start, mark.end) >= high) continue;
+                }
                 if (mark.start === mark.end && (mark.start < Math.min(...domain) || mark.start > Math.max(...domain))) continue;
                 // Flip a zero label only at an edge. A collision in the middle
                 // is another label, so putting this one across zero could misidentify a bar.

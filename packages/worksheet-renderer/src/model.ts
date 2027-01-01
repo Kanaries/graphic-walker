@@ -262,6 +262,7 @@ interface AxisCounts {
     field: string;
     label: string;
     time: boolean;
+    bin: boolean;
     hasValue: boolean;
     missing: number;
     invalid: number;
@@ -270,13 +271,14 @@ interface AxisCounts {
 function countsFor(omissions: Map<string, AxisCounts>, f: FieldInstance): AxisCounts {
     let counts = omissions.get(f.id);
     if (!counts) {
-        counts = { field: f.field, label: f.label, time: f.scale === 'time', hasValue: false, missing: 0, invalid: 0 };
+        counts = { field: f.field, label: f.label, time: f.scale === 'time', bin: f.scale === 'bin', hasValue: false, missing: 0, invalid: 0 };
         omissions.set(f.id, counts);
     }
     return counts;
 }
 function omit(counts: AxisCounts, raw: unknown) {
-    if (raw == null || (typeof raw === 'string' && !raw.trim()) || (typeof raw === 'number' && !Number.isFinite(raw))) counts.missing++;
+    const missingBounds = counts.bin && Array.isArray(raw) && raw.length === 2 && (raw[0] == null || raw[1] == null);
+    if (raw == null || missingBounds || (typeof raw === 'string' && !raw.trim()) || (typeof raw === 'number' && !Number.isFinite(raw))) counts.missing++;
     else {
         counts.invalid++;
         counts.example ??= raw;
@@ -544,7 +546,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
         const ticksFor = (min: number, max: number, gap: number, least = 2) => {
             // Keep usable panes and their scales, but do not label a fallback range as real data.
-            if (empty && !(hasMin && hasMax)) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
+            if (empty && !original?.ticks.length && !(hasMin && hasMax)) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
             if (time) return timeScale(min, max, pixels, gap, format, leaf.branch.position!.timeUnit);
             // Generate numeric ticks on an increasing interval, then order
             // them as painted so label thinning works in both directions.
@@ -575,6 +577,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             step = original.step;
         }
         const make = (spacing: number, least = 2) => ticksFor(min, max, spacing, least);
+        const singleDate = original?.singleDate ?? (time && min === max && !empty ? min : undefined);
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
         if (zoomed && zoomed.every(valid) && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
@@ -628,6 +631,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const target = pane ? (pane[slot] = { ...leaf }) : leaf;
         target.scale = { ...scale, step, key: id, full, ...(type && type !== 'linear' ? { type } : {}), ...(fixed ? { fixed } : {}) };
         if (output) target.scale.output = output;
+        if (singleDate !== undefined) target.scale.singleDate = singleDate;
         if (axis === 'y' && plan.spec.mark === 'text' && leaf.branch.position!.scale === 'bin') target.scale.balancedInsets = true;
     } };
 }
