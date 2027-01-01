@@ -116,9 +116,9 @@ describe('chartToWorksheet', () => {
         const { spec, notes } = chartToWorksheet(chart({ rows: [dim('Category'), sorted()], columns: [dim('Year', 'ordinal'), mea('Sales'), mea('Profit', 'mean')] }, { limit: 10 }));
         const sub = ids(spec!.rows)[1], sales = ids(spec!.columns)[1];
         expect(spec!.instances[sales]).toMatchObject({ field: 'Sales', aggregate: 'sum' });
-        // The first of several measures decides, as the leftmost does in Tableau.
+        // The first measure orders members. The limit breaks ties with the others.
         expect(spec!.order).toEqual({ [sub]: { by: sales, direction: 'descending' } });
-        expect(spec!.limit).toEqual({ rows: 10, by: sales, direction: 'descending' });
+        expect(spec!.limit).toEqual({ rows: 10, by: sales, thenBy: [ids(spec!.columns)[2]], direction: 'descending' });
         expect(notes).toEqual([]);
         // Measure on the same shelf as the dimension: the dimension across from it is the one that carries the sort.
         const across = chartToWorksheet(chart({ rows: [dim('Region'), mea('Sales')], columns: [dim('Year', 'ordinal', { sort: 'ascending' })] })).spec!;
