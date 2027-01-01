@@ -6,6 +6,9 @@ import { projectedWorkflow, toWorkflow } from '../utils/workflow';
 import { pathFields } from '../vis/spec/selection';
 
 const virtual = new Set([MEA_KEY_ID, MEA_VAL_ID, COUNT_FIELD_ID]);
+// Keep verification linear in the number of drawn keys, even on a wide, sparse path.
+const maxExtraCountGroups = 256;
+const maxExactCountChecks = 4;
 const oneOf = (fid: string, value: unknown[]): IVisFilter => ({ fid, rule: { type: 'one of', value } });
 
 // Both client engines group absent properties with explicit nulls. Recover
@@ -223,24 +226,41 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         const values = Array.from(tuples.values());
         const sets = missing.map((_, i) => new Map(values.map(tuple => [memberKey(tuple[i]), tuple[i]])));
         const filters = missing.map((fid, i) => groupMembers(fid, Array.from(sets[i].values())));
+        const exactFilters = (tuple: unknown[]) => missing.map((fid, i) => groupMembers(fid, [tuple[i]]));
+        // Independent IN predicates also admit cross-combinations. Saturate the product
+        // above the plotted cardinality so it never becomes an unbounded host limit.
+        const maxGroups = tuples.size + maxExtraCountGroups + 1;
+        const product = sets.reduce((total, set) => Math.min(maxGroups, total * set.size), 1);
         if (counts) {
             // A limit can split identical raw projections. Verify multiplicities
             // with bounded counts before requesting any rows.
             let count = 'count';
             while (missing.includes(count)) count += '_';
-            const totals = await rowsFor(filters)({
+            const check = (where: IVisFilter[], limit: number) => rowsFor(where)({
                 workflow: [{ type: 'view', query: [{ op: 'aggregate', groupBy: missing, measures: [{ field: '*', agg: 'count', asFieldKey: count }] }] }],
-                limit: tuples.size + 1,
+                limit,
             });
+            const keyOf = (row: IRow) => missing.every(fid => Object.prototype.hasOwnProperty.call(row, fid))
+                ? JSON.stringify(missing.map(fid => memberKey(row[fid]))) : undefined;
+            const totals = await check(filters, Math.min(product + 1, maxGroups));
+            if (totals.length > product) return [];
             for (const row of totals) {
-                if (missing.some(fid => !Object.prototype.hasOwnProperty.call(row, fid))) return [];
-                const key = JSON.stringify(missing.map(fid => memberKey(row[fid])));
-                if (counts.get(key) === Number(row[count])) counts.delete(key);
+                const key = keyOf(row);
+                if (!key) return [];
+                if (!tuples.has(key)) continue;
+                if (counts.get(key) !== Number(row[count])) return [];
+                counts.delete(key);
             }
-            if (counts.size) return [];
+            // Only a capped scan can omit a plotted key. Check a few remaining keys
+            // individually, never retrying a mismatched or duplicate count.
+            if (counts.size && (totals.length !== maxGroups || counts.size > maxExactCountChecks)) return [];
+            for (const [key, expected] of counts) {
+                const exact = await check(exactFilters(tuples.get(key)!), 2);
+                if (exact.length !== 1 || keyOf(exact[0]) !== key || Number(exact[0][count]) !== expected) return [];
+            }
         }
         // Independent IN predicates are exact only if the entire Cartesian product passed.
-        if (sets.reduce((count, set) => count * set.size, 1) === tuples.size) {
+        if (product === tuples.size) {
             return [{ label: '', computation: rowsFor(filters) }];
         }
         const labels = [...coordinates.keys(), ...missing].map(fid => {
@@ -252,7 +272,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         const fixed = Array.from(coordinates.values());
         return values.map(tuple => ({
             label: [...fixed, ...tuple].map((value, i) => labels[i] + ' = ' + memberLabel(value ?? null)).join(' · '),
-            computation: rowsFor(missing.map((fid, i) => groupMembers(fid, [tuple[i]]))),
+            computation: rowsFor(exactFilters(tuple)),
         }));
     }
     return { kind: 'groups', load };

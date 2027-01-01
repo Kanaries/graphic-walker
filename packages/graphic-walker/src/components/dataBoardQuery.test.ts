@@ -324,6 +324,94 @@ describe('classic Vega paths', () => {
         }
     });
 
+    function rawPath(path: IRow[], compute: ReturnType<typeof host>) {
+        const c = chart(series, { geoms: ['area'], limit: path.length, defaultAggregated: false }, classic);
+        const request: IDataQueryPayload = {
+            workflow: [{ type: 'view', query: [{ op: 'raw', fields: Object.keys(path[0]) }] }], limit: path.length,
+        };
+        const plan = detailPlan(c, {}, compute, { request, path });
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        return plan.load();
+    }
+
+    test('a grouped scan may return both unplotted cross-combinations before the plotted pairs', async () => {
+        const path = [{ category: 'A', sales: 1 }, { category: 'B', sales: 2 }];
+        const cross = [{ category: 'A', sales: 2 }, { category: 'B', sales: 1 }];
+        const compute = host([...cross, ...path]);
+        const groups = await rawPath(path, compute);
+        expect(groups).toHaveLength(2);
+        expect(compute).toHaveBeenCalledTimes(1);
+        expect(compute.mock.calls[0][0].limit).toBeLessThanOrEqual(5);
+        for (const [i, group] of groups.entries()) {
+            expect(await group.computation(raw)).toEqual([path[i]]);
+        }
+        const duplicate = host([...cross, ...path, path[1]]);
+        expect(await rawPath(path, duplicate)).toEqual([]);
+        expect(duplicate).toHaveBeenCalledTimes(1);
+    });
+
+    // A wide sparse path has many more possible combinations than actual observations.
+    const bits = (n: number) => Object.fromEntries(Array.from({ length: 64 }, (_, i) => [i ? 'field' + i : 'count', n >> (i % 12) & 1]));
+    const cross = Array.from({ length: 300 }, (_, i) => bits(100 + i));
+    test.each([false, true])('large products use bounded checks and respect multiplicities (extra duplicate: %s)', async extra => {
+        const path = [bits(0), bits(0), bits(4095)];
+        const compute = host([...cross, ...path, ...(extra ? [path[2]] : [])]);
+        const groups = await rawPath(path, compute);
+        const checks = compute.mock.calls.map(([payload]) => payload);
+        expect(checks.length).toBeLessThanOrEqual(5);
+        expect(checks.reduce((sum, q) => sum + q.limit!, 0)).toBeLessThanOrEqual(2 + 265);
+        for (const [i, check] of checks.entries()) {
+            expect(check.limit).toBeLessThanOrEqual(i ? 2 : 2 + 257);
+            expect(check.workflow.at(-1)).toMatchObject({ type: 'view', query: [{
+                op: 'aggregate', groupBy: Object.keys(path[0]), measures: [{ field: '*', agg: 'count', asFieldKey: 'count_' }],
+            }] });
+            if (i) {
+                const step = check.workflow[0];
+                if (step.type !== 'filter') throw Error(step.type);
+                expect(step.filters).toHaveLength(64);
+                expect(step.filters.every(f => f.rule.type === 'one of' && f.rule.value.length === 1)).toBe(true);
+            }
+        }
+        if (extra) expect(groups).toEqual([]);
+        else {
+            expect(groups).toHaveLength(2);
+            expect(await groups[0].computation(raw)).toEqual(path.slice(0, 2));
+            expect(await groups[1].computation(raw)).toEqual([path[2]]);
+        }
+    });
+
+    test('a capped count scan may verify four outstanding tuples but no duplicate response is accepted', async () => {
+        const path = [0, 1, 2, 4095].map(bits);
+        const data = [...cross, ...path];
+        const compute = host(data);
+        expect(await rawPath(path, compute)).toHaveLength(4);
+        expect(compute.mock.calls.map(([q]) => q.limit)).toEqual([path.length + 257, 2, 2, 2, 2]);
+
+        const first = { ...path[0], count_: 1 };
+        for (const reply of [[first, first], [{ ...path[1], count_: 1 }], []]) {
+            const invalid = host(data);
+            invalid.mockImplementationOnce(q => local(data, q.workflow, q.limit)).mockResolvedValueOnce(reply);
+            expect(await rawPath(path, invalid)).toEqual([]);
+            expect(invalid).toHaveBeenCalledTimes(2);
+        }
+    });
+
+    test('too many unresolved projections never cause a per-row query loop or a wider lookup', async () => {
+        const path = [0, 1, 2, 3, 4, 4095].map(bits);
+        const compute = host([...cross, ...path]);
+        expect(await rawPath(path, compute)).toEqual([]);
+        expect(compute).toHaveBeenCalledTimes(1);
+        expect(compute.mock.calls[0][0].limit).toBeLessThanOrEqual(path.length + 257);
+    });
+
+    test('a second count row for the same key cannot override the multiplicity check', async () => {
+        const path = [{ category: 'A', sales: 1 }, { category: 'B', sales: 2 }];
+        const compute = host(path);
+        compute.mockResolvedValueOnce([...path.map(row => ({ ...row, count: 1 })), { ...path[0], count: 2 }]);
+        expect(await rawPath(path, compute)).toEqual([]);
+        expect(compute).toHaveBeenCalledTimes(1);
+    });
+
     test.each([category, sales])('a limited raw Auto mark with Row count on $fid keeps its non-virtual field', field => {
         const count = mea(COUNT_FIELD_ID);
         const c = chart({ ...series, rows: [count], columns: [field] }, { geoms: ['auto'], limit: 10, defaultAggregated: false }, classic);
