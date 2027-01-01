@@ -68,7 +68,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     };
     const details = (spec.detail ?? []).map(id => {
         const f = instance(id, 'Detail');
-        if (f.aggregate || f.display !== 'discrete') throw new Error('Detail requires discrete, unaggregated field instances.');
+        if (f.aggregate && f.display !== 'continuous') throw new Error('Detail takes a dimension or a continuous field, not a discrete aggregate.');
         return f;
     });
     const encodings = [...details];

@@ -84,6 +84,15 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // A box shows where the records lie, so its axis does not reach back to zero.
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
 
+    // Timestamps follow the chart's display offset. Text also takes into account the zone
+    // it was recorded in and, for text parsed as a local time, the machine's own zone.
+    const local = new Date().getTimezoneOffset() * 60000;
+    const display = (config.timezoneDisplayOffset ?? new Date().getTimezoneOffset()) * -60000;
+    function storedTimeOffset(f: IViewField) {
+        const recorded = f.offset === undefined ? local : f.offset * 60000;
+        return { epoch: display, date: display + recorded, dateTime: display + recorded - local };
+    }
+
     function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'encoding'): FieldInstance | string {
         used.push(f);
         if (isMeasure(f)) {
@@ -105,15 +114,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // timestamp. It is shifted to the display time zone, as the editor's other renderers do, and
         // its members are named after the period.
         const drilled = f.semanticType === 'temporal' && f.computed && f.timeUnit;
-        // A date field as stored. Its values are shifted to the display time zone by the same rule the
-        // editor's other renderers use: a timestamp by the display offset alone; text also by the offset
-        // the field was recorded in, less the machine's own zone where the text is read in that zone.
         const stored = f.semanticType === 'temporal' && !f.computed;
-        const local = new Date().getTimezoneOffset() * 60000;
-        const display = (config.timezoneDisplayOffset ?? new Date().getTimezoneOffset()) * -60000;
-        const recorded = f.offset === undefined ? local : f.offset * 60000;
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
-            : stored ? { scale: 'time' as const, timeOffset: { epoch: display, date: display + recorded, dateTime: display + recorded - local } } : undefined;
+            : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
         // A dimension becomes an axis only where it ends a shelf that has no measure.
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: time ? 'time' : 'linear', zero: false, ...(time ? { timeOffset: time.timeOffset } : {}) });
@@ -167,9 +170,18 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
     const detail: string[] = [];
     for (const [index, f] of encodings.details.entries()) {
-        if (isMeasure(f)) { notes.push(`${f.name} on Details is ignored: only dimensions split marks.`); continue; }
-        const made = instance(`detail${index}`, f, 'encoding');
-        if (typeof made !== 'string') detail.push(made.id);
+        // The editor stores max(Region) or max("Order Date") as a dimension. On Details an
+        // aggregate always describes the group, even when its result is a name or date.
+        const made = instance(`detail${index}`, f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f, 'encoding');
+        if (typeof made === 'string') return result({ error: made });
+        const dateValue = !made.aggregate || ['expr', 'min', 'max', 'mean', 'median'].includes(made.aggregate);
+        if (made.display === 'continuous' && f.semanticType === 'temporal' && dateValue) {
+            // The editor formats aggregated date measures in local time. Raw values and
+            // date expressions stored as dimensions follow the chart's display offset.
+            made.scale = 'time';
+            made.timeOffset = aggregated && isMeasure(f) ? 'local' : storedTimeOffset(f);
+        }
+        detail.push(made.id);
     }
 
     let mark = marks[geom];
