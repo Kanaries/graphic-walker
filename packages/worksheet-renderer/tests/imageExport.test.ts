@@ -301,3 +301,20 @@ test('repeated boxes keep the shared group range and step when a cell has fewer 
     assert.deepEqual(cell.columns.leaves[0].scale!.domain, full.columns.leaves[0].scale!.domain);
     assert.equal(cell.columns.leaves[0].scale!.step, full.columns.leaves[0].scale!.step);
 });
+
+test('fractional repeated plots keep exact coordinates inside integral SVG cell boundaries', async () => {
+    const plan = compileWorksheet({ ...repeated, rows: matrix.rows, size: 'profit', opacity: 'weight', shape: 'region' });
+    const results = await executePlan(plan, reference(repeatedRows));
+    const { frame } = buildModel(plan, results);
+    const model = buildModel(plan, results, { width: frame.left + 501 + frame.right, height: frame.top + 337 + frame.bottom });
+    const grid = await worksheetImageGrid(model, results, lightTheme, 'svg');
+    assert.equal(grid.charts.length, 10);
+    for (const cell of grid.charts) {
+        const body = plot(cell.data);
+        assert.ok(Math.abs(body.width - model.columns.size / 5) < 1e-6);
+        assert.ok(Math.abs(body.height - model.rows.size / 2) < 1e-6);
+        assert.ok(Number.isInteger(cell.width) && Number.isInteger(cell.height));
+        assert.ok(cell.data.includes(`width="${cell.width}" height="${cell.height}"`));
+        assert.equal(symbols(cell.data), repeatedRows.length);
+    }
+});

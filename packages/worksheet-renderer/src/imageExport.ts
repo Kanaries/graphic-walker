@@ -138,12 +138,17 @@ export function worksheetImageSize(model: WorksheetModel, theme: Theme): { width
 }
 
 /** Render a complete sheet or one repeated view, including all its offscreen members. */
-export async function worksheetImage(model: WorksheetModel, theme: Theme, mode: Mode, scale = 2): Promise<Image> {
+export async function worksheetImage(model: WorksheetModel, theme: Theme, mode: Mode, scale = 2, extent: 'sheet' | 'cell' = 'sheet'): Promise<Image> {
     const layout = imageLayout(model, theme);
-    const { width, height } = layout;
-    const fit = Math.min(scale, rasterScale(layout));
+    // Keep the exact fractional plot and legend positions. Only the outer
+    // image gets the extra fraction of a pixel when splitting a fitted sheet.
+    const width = extent === 'cell' ? Math.ceil(layout.width) : layout.width;
+    const height = extent === 'cell' ? Math.ceil(layout.height) : layout.height;
+    const fit = Math.min(scale, rasterScale({ width, height }));
     if (mode === 'data-url' && fit < minScale) throw new WorksheetExportError('pngSize', 'The worksheet is too large for an image. Filter it first, or export SVG.');
-    const scene = imageScene(model, theme, mode === 'svg', layout);
+    const scene = imageScene(model, theme, mode === 'svg', layout, width * height);
+    scene.width = width;
+    scene.height = height;
     return { width, height, data: mode === 'svg' ? await sceneToSVG(scene) : await sceneToPNG(scene, fit) };
 }
 
@@ -152,8 +157,8 @@ export function worksheetImageScene(model: WorksheetModel, theme: Theme, vector 
     return imageScene(model, theme, vector, imageLayout(model, theme));
 }
 
-function imageScene(model: WorksheetModel, theme: Theme, vector: boolean, { width, height, legends }: ImageLayout) {
-    if (vector && width * height > vectorArea) throw new WorksheetExportError('vectorSize', 'Full export is too large. Filter the worksheet first.');
+function imageScene(model: WorksheetModel, theme: Theme, vector: boolean, { width, height, legends }: ImageLayout, area = width * height) {
+    if (vector && area > vectorArea) throw new WorksheetExportError('vectorSize', 'Full export is too large. Filter the worksheet first.');
     // Changing the legend must leave the original plot and axes untouched.
     const complete = model.panes.length && (legends || width !== model.width)
         ? { ...model, width, height, legends: legends ?? model.legends, frame: { ...model.frame, right: model.frame.right + width - model.width } }
@@ -196,7 +201,7 @@ export async function worksheetImageGrid(
         const { row, column } = binding;
         const image = !model.panes.length || plan.bindings.length === 1 ? whole : await worksheetImage(
             buildModel({ ...plan, rows: [row], columns: [column], bindings: [binding] }, results, target, formats, zoom),
-            theme, mode,
+            theme, mode, 2, 'cell',
         );
         charts.push({ rowIndex: row.order, colIndex: column.order, ...image });
     }
