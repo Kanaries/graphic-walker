@@ -12,10 +12,16 @@ let mockOpen: boolean;
 jest.mock('../../store', () => ({
     useCompututaion: () => async () => [],
     useVizStore: () => ({
-        allFields: [{ fid: 'Imported', expression: { op: 'bin' } }],
-        viewDimensions: [{ fid: 'Group' }, { fid: 'Band', expression: { op: 'bin' } }, { fid: 'Imported' }],
-        viewMeasures: [], viewFilters: [],
-        config: {}, showInsightBoard: mockOpen, selectedMarkObject: mockSelection,
+        currentVis: {
+            config: { geoms: ['bar'] },
+            encodings: {
+                dimensions: [{ fid: 'Imported', expression: { op: 'bin' } }],
+                measures: [], filters: [],
+                rows: [{ fid: 'Group' }, { fid: 'Band', expression: { op: 'bin' } }, { fid: 'Imported' }]
+                    .map(field => ({ ...field, analyticType: 'dimension' })),
+            },
+        },
+        showInsightBoard: mockOpen, selectedMarkObject: mockSelection,
     }),
 }));
 // Render the dialog's children in place instead of mounting its browser portal.
