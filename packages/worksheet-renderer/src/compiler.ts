@@ -1,3 +1,4 @@
+import { applyFold, planFold } from './fold';
 import { resultKey, type AxisBranch, type AxisExpr, type Binding, type Computation, type FieldInstance, type Plan, type QueryTask, type Ranking, type Row, type WorksheetSpec } from './types';
 
 function expand(expr: AxisExpr): string[][] {
@@ -67,7 +68,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     };
     const details = (spec.detail ?? []).map(id => {
         const f = instance(id, 'Detail');
-        if (f.aggregate || f.display !== 'discrete') throw new Error('Detail requires discrete, unaggregated field instances.');
+        if (f.aggregate && f.display !== 'continuous') throw new Error('Detail takes a dimension or a continuous field, not a discrete aggregate.');
         return f;
     });
     const encodings = [...details];
@@ -96,6 +97,19 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     const tasks = new Map<string, QueryTask>();
     const bindings: Binding[] = [];
+    // Separate projections can arrive in different orders and source rows need not have
+    // unique keys. Read each complete record once and bind every branch to its result.
+    let shared: QueryTask | undefined;
+    if (spec.shareRawRows) {
+        const fields = [...columns, ...rows].flatMap(branchFields).concat(encodings);
+        if (fields.some(f => f.aggregate)) throw new Error('Shared source rows require unaggregated axes and mark channels.');
+        const ordered = [...fields.filter(f => f.display === 'discrete'), ...fields.filter(f => f.display === 'continuous')];
+        const active = new Set(ordered.map(f => f.field));
+        const preferred = Array.isArray(spec.shareRawRows) ? spec.shareRawRows.filter(field => active.has(field)) : [];
+        const groupBy = [...new Set([...preferred, ...active])];
+        shared = { id: 'raw:' + JSON.stringify(groupBy), groupBy, measures: [], raw: true, payload: { workflow: [] } };
+        tasks.set(shared.id, shared);
+    }
     for (const row of rows) for (const column of columns) {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
         const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
@@ -105,6 +119,10 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
         if (spec.mark === 'boxplot' && (continuous.length !== 1 || continuous[0]!.scale === 'time')) {
             throw new Error('A box plot needs exactly one measure axis. The other axis takes dimensions.');
+        }
+        if (shared) {
+            bindings.push({ row, column, taskId: shared.id });
+            continue;
         }
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
@@ -162,6 +180,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
                 measures: task.measures.map(m => ({ field: m.field, agg: m.aggregate!, asFieldKey: resultKey(m) })) }] },
             ...(limited.get(task.id) ? [{ type: 'sort' as const, by: [resultKey(limited.get(task.id)!)], sort: limit!.direction ?? 'ascending' }] : []),
         ], ...(limited.has(task.id) ? { limit: limit!.rows } : {}) };
+        if (spec.fold) planFold(task, spec.fold, task.id.startsWith('order:'));
     }
     return { spec, rows, columns, tasks: [...tasks.values()], bindings, rankings };
 }
@@ -175,7 +194,7 @@ export async function executePlan(plan: Plan, computation: Computation, signal?:
             const task = plan.tasks[next++];
             const rows = await computation(task.payload);
             signal?.throwIfAborted();
-            results.set(task.id, rows);
+            results.set(task.id, task.fold ? applyFold(task, rows) : rows);
         }
     }));
     return results;

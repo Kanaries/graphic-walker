@@ -11,7 +11,7 @@ import { axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
 import { sceneData, sceneToPNG, sceneToSVG, vegaSpec } from './vegaBackend';
 import { resultTables, type ResultTable } from './export';
-import type { Computation, Row, Selection, WorksheetSpec } from './types';
+import type { Computation, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
 export interface WorksheetHandle {
     /** The whole sheet, not only the part in the window, with headers, axes and legend. */
@@ -49,6 +49,8 @@ export interface WorksheetProps {
      */
     onMarkClick?: (selection: Selection, event: MouseEvent) => void;
     onStatusChange?: (status: WorksheetStatus) => void;
+    /** Data-dependent omissions in the current sheet. An empty list clears earlier warnings. */
+    onWarningsChange?: (warnings: readonly WorksheetWarning[]) => void;
     /**
      * Lets the viewer zoom and pan the value axes: the wheel zooms around the pointer, a drag
      * pans, a double click returns every axis to the range the data asks for. Every pane that
@@ -134,14 +136,14 @@ function VegaViewport({ scene, onClick, onPainted }: { scene: Scene; onClick: (i
     </div>;
 }
 
-export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, computation, height = 570, onSelectionChange, onMarkClick, onStatusChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
+export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, computation, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
     const theme = useMemo<Theme>(() => themeProp === 'light' ? lightTheme : themeProp === 'dark' ? darkTheme : themeProp,
         [typeof themeProp === 'string' ? themeProp : JSON.stringify(themeProp)]);
     const compiled = useMemo(() => {
         try { return { plan: compileWorksheet(spec), error: '' }; }
         catch (error) { return { plan: undefined, error: message(error) }; }
     }, [spec]);
-    const queryKey = compiled.plan ? JSON.stringify(compiled.plan.tasks.map(t => t.payload)) : '';
+    const queryKey = compiled.plan ? JSON.stringify(compiled.plan.tasks.map(t => [t.payload, t.fold])) : '';
     const latestPlan = useRef(compiled.plan);
     latestPlan.current = compiled.plan;
     const [result, setResult] = useState<{ key: string; data?: Map<string, Row[]>; error?: string }>();
@@ -257,6 +259,17 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const reportStatus = useRef(onStatusChange);
     reportStatus.current = onStatusChange;
     useEffect(() => { reportStatus.current?.(status); }, [status]);
+    // Keep the last report while a new query is pending. The faded previous
+    // sheet can still be visible, but only the new result can change the report.
+    const reportedWarnings = useRef<string>('');
+    useEffect(() => {
+        if (waiting || !onWarningsChange) return;
+        const warnings = fresh?.warnings ?? [];
+        const key = JSON.stringify(warnings);
+        if (reportedWarnings.current === key) return;
+        reportedWarnings.current = key;
+        onWarningsChange(warnings);
+    }, [waiting, fresh, onWarningsChange]);
     const markClick = useRef(onMarkClick);
     markClick.current = onMarkClick;
 
