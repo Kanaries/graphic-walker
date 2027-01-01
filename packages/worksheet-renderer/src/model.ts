@@ -336,7 +336,14 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const { to, from } = warp(boxes ? type : undefined, min);
         const sorted = [...positions.get(key) ?? []].filter(v => type !== 'log' || (negative ? v < 0 : v > 0)).sort((a, b) => a - b);
         let step: number | undefined;
-        for (let i = 1; i < sorted.length; i++) step = Math.min(step ?? Infinity, to(sorted[i]) - to(sorted[i - 1]));
+        if (boxes && sorted.length > 1) {
+            // Box widths encode Size, not the distance between neighbours. Use
+            // the average projected gap so a close pair (even float noise)
+            // cannot collapse every distribution. Centers stay at their values.
+            step = (to(sorted[sorted.length - 1]) - to(sorted[0])) / (sorted.length - 1);
+        } else {
+            for (let i = 1; i < sorted.length; i++) step = Math.min(step ?? Infinity, to(sorted[i]) - to(sorted[i - 1]));
+        }
         // A lone group offset from zero needs space on both sides as well as
         // a finite step to keep the combined width of its boxes inside that space.
         if (boxes && sorted.length === 1 && min < max && !time) step = to(max) - to(min);

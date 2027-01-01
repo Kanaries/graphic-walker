@@ -203,3 +203,17 @@ test('a year of daily distributions stays legible without a grouping channel', a
     assert.equal(boxes.length, 365);
     assert.ok(boxes.every(b => b.width! >= 2.99));
 });
+
+test('one close pair of ages, dates or floating-point observations does not flatten distant boxes', async () => {
+    const ages = [.42, .67, .75, .83, .92, ...Array.from({ length: 80 }, (_, i) => i + 1)];
+    for (const [axis, values] of [['group', ages], ['time', [1, 2, 366]], ['group', [.3, .1 + .2, 3, 4]]] as const) {
+        const m = await model({ ...base, columns: field(axis), pane: { width: 750 } }, observations([...values]));
+        const boxes = bodies(m);
+        assert.equal(boxes.length, values.length);
+        assert.ok(boxes.every(b => b.width! >= 5 && b.x >= m.frame.left && b.x + b.width! <= m.frame.left + m.columns.size));
+        const centers = boxes.map(b => center(b, false));
+        // A close pair keeps its actual data spacing, not the width used for the body.
+        assert.ok(centers[2] - centers[1] > 0);
+        assert.ok(centers[centers.length - 1] - centers[centers.length - 2] > centers[1] - centers[0]);
+    }
+});

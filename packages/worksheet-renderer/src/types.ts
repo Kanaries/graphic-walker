@@ -235,7 +235,7 @@ export interface AxisScale {
     ticks: number[];
     /** Tick labels when they are not plain numbers, as on a time axis. */
     labels?: string[];
-    /** Smallest gap between continuous bar or box positions, in scale units for boxes and domain units for bars. */
+    /** Minimum data gap for continuous bars, or mean projected gap for continuous boxes. */
     step?: number;
     /** Names the range this axis shows. Every leaf that shares the range has the same key; a zoom is stored under it. */
     key?: string;
