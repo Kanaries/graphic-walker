@@ -124,7 +124,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
 
     function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {
-        used.push(f);
+        const made = makeInstance(id, f, position);
+        if (!('error' in made)) used.push(f);
+        return made;
+    }
+    function makeInstance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {
         if (isMeasure(f)) {
             if (!aggregated) return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', zero });
             const aggregate = f.aggName ?? 'sum';
@@ -227,12 +231,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if ('error' in made) return result(made);
         color = made.id;
     }
-    const detail: string[] = [];
-    for (const [index, f] of encodings.details.entries()) {
-        // The editor stores max(Region) or max("Order Date") as a dimension. On Details an
-        // aggregate always describes the group, even when its result is a name or date.
-        const made = instance(`detail${index}`, f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f, 'encoding');
-        if ('error' in made) return result(made);
+    // An expression such as max(Region) can be stored as a dimension. On
+    // Details, Shape or a tooltip it gives one value per group, not a key.
+    const groupValue = (f: IViewField): IViewField => f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f;
+    function formatGroupValue(made: FieldInstance, f: IViewField) {
         const dateValue = !made.aggregate || ['expr', 'min', 'max', 'mean', 'median'].includes(made.aggregate);
         if (made.display === 'continuous' && f.semanticType === 'temporal' && dateValue) {
             // The editor formats aggregated date measures in local time. Raw values and
@@ -240,6 +242,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             made.scale = 'time';
             made.timeOffset = aggregated && isMeasure(f) ? 'local' : storedTimeOffset(f);
         }
+    }
+    const detail: string[] = [];
+    for (const [index, f] of encodings.details.entries()) {
+        const made = instance(`detail${index}`, groupValue(f), 'encoding');
+        if ('error' in made) return result(made);
+        formatGroupValue(made, f);
         detail.push(made.id);
     }
 
@@ -287,13 +295,27 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
-        const made = instance(channel, f, channel === 'shape' ? 'encoding' : 'channel');
-        if ('error' in made) return result(made);
-        if (channel === 'size' && unsized) {
-            notes.push(`Size is not drawn on ${mark} marks.`);
-            tooltip.push(made.id);
-        } else if (channel === 'shape' && !hasSymbols) {
-            notes.push(`Shape is not drawn on ${mark} marks.`);
+        const retained = channel === 'size' ? unsized : channel === 'shape' && !hasSymbols;
+        if (channel === 'shape' && hasSymbols && views) {
+            for (const kind of new Set(views.flat().map(view => view.mark))) {
+                if (!symbols(kind)) notes.push(`Shape is not drawn on ${kind} marks.`);
+            }
+        }
+        if (retained) {
+            notes.push(`${channel === 'size' ? 'Size' : 'Shape'} is not drawn on ${mark} marks.`);
+            // The query drops an unpaired virtual field. A stale pill here must
+            // not start a fold or invalidate the mark's actual coordinates.
+            const partner = f.fid === MEA_VAL_ID ? MEA_KEY_ID : f.fid === MEA_KEY_ID ? MEA_VAL_ID : undefined;
+            if (partner && !all.some(other => other.fid === partner)) continue;
+        }
+        const made = instance(channel, retained || channel === 'shape' ? groupValue(f) : f, channel === 'shape' ? 'encoding' : 'channel');
+        if ('error' in made) {
+            if (!retained) return result(made);
+            notes.push(made.error);
+            continue;
+        }
+        if (retained || channel === 'shape') formatGroupValue(made, f);
+        if (retained) {
             tooltip.push(made.id);
         } else {
             if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape uses a symbol per distinct value. Use Size to show magnitude.`);
