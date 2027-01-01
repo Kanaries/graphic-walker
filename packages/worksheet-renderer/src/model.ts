@@ -299,16 +299,16 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const endpoint = normalizedAxis(plan.spec, x, y);
         const carriesValue = (endpoint ?? valueAxis(plan.spec.mark, x, y)) === axis;
         const other = axis === 'x' ? y : x;
-        const datePair = time && other?.scale === 'time' && other.display === 'continuous';
-        // Date pairs span from both minima. A date that positions individual
+        const dateSpan = time && other?.display === 'continuous' && (other.scale === 'time' || other.scale === 'bin');
+        // A date opposite a date or bin spans from the domain minimum. A date that positions individual
         // bars needs room for their thickness. Keep the half-step spacing of a
         // date series with aggregated values.
-        const period = bars && time && !datePair ? f.timeUnit : undefined;
-        const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !datePair && !other?.aggregate));
+        const period = bars && time && !dateSpan ? f.timeUnit : undefined;
+        const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !dateSpan && !other?.aggregate));
         if (narrow) narrowPositions.add(key);
         const areaPosition = plan.spec.mark === 'area' && !carriesValue;
         const extent = extents.get(key) ?? (time || bin || log || narrow || areaPosition || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
-        const distinct = (boxes || (bars && !bin && !period && !narrow && !datePair)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
+        const distinct = (boxes || (bars && !bin && !period && !narrow && !dateSpan)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
             if (bin && !isBin(raw)) continue;
