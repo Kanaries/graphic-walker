@@ -39,8 +39,6 @@ function coordinate(spec: WorksheetSpec, axis: Coordinate) {
 
 type Channel = ReturnType<typeof coordinate>;
 
-export const sectorRadius = (half: number) => Math.max(4, half - 10);
-
 /** Resolve output ranges only after the pane has its final size. */
 export function sectorGeometry(spec: WorksheetSpec) {
     const theta = coordinate(spec, 'theta'), radial = coordinate(spec, 'radius');
@@ -56,6 +54,22 @@ export function sectorGeometry(spec: WorksheetSpec) {
         const [a, b] = interval(radial, radius, r0, r1);
         const [from, to] = spec.radius && !spec.angle ? [0, turn] : interval(theta, turn, mark.start, mark.end);
         return { start: from / turn, end: to / turn, inner: Math.max(0, a), outer: Math.max(0, b) };
+    };
+}
+
+/** Both paint order and rendering must use the visible part of the sector. */
+export function sectorInCell(spec: WorksheetSpec, rows: AxisLayout, columns: AxisLayout) {
+    const geometry = sectorGeometry(spec);
+    const multiple = rows.leaves.length > 1 || columns.leaves.length > 1;
+    return (mark: PaneMark) => {
+        const half = Math.min(columns.leaves[mark.column].size, rows.leaves[mark.row].size) / 2;
+        const sector = geometry(mark, Math.max(4, half - 10));
+        // A custom range can extend past the padding. Keep the rim and its stroke inside the facet.
+        if (multiple) {
+            sector.inner = Math.min(sector.inner, half - .5);
+            sector.outer = Math.min(sector.outer, half - .5);
+        }
+        return sector;
     };
 }
 
@@ -193,18 +207,36 @@ export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: Workshee
             } else quantities(marks, channel, spec, place);
         }
     }
-    // Overlapping sectors or discs share a baseline. Paint larger spans first
-    // so smaller ones remain visible and selectable, regardless of input order.
-    const single = channels.length === 1 ? channels[0] : undefined;
-    if (spec.stack === false && single?.field && !positionedAngle(single.field)) {
-        // A custom range can reverse the order when the origin stays fixed.
-        const geometry = !single.zero && single.options?.range ? sectorGeometry(spec) : undefined;
-        const span = (mark: PaneMark) => {
-            if (!geometry) return mark.end - mark.start || 0;
-            const half = Math.min(columns.leaves[mark.column].size, rows.leaves[mark.row].size) / 2;
-            const s = geometry(mark, sectorRadius(half));
-            return (angle ? s.end - s.start : s.outer - s.inner) || 0;
-        };
-        for (const pane of panes) pane.marks.sort((a, b) => span(b) - span(a));
+    if (spec.stack === false && channels.some(c => c.field && !positionedAngle(c.field))) {
+        orderOverlaps(spec, panes, channels, rows, columns);
+    }
+}
+
+// Only reorder sectors that share a baseline in the same cell and band.
+// Use the area after projection: either channel can be reversed, and a smaller
+// sector can be completely hidden even when both channels are measures.
+function orderOverlaps(spec: WorksheetSpec, panes: Pane[], channels: Channel[], rows: AxisLayout, columns: AxisLayout) {
+    const geometry = sectorInCell(spec, rows, columns);
+    for (const pane of panes) {
+        const groups = new Map<string, { index: number; mark: PaneMark; area: number }[]>();
+        pane.marks.forEach((mark, index) => {
+            if (!Number.isFinite(mark.start)) return;
+            let key = cell(mark);
+            for (const { axis, field, zero } of channels) {
+                if (positionedAngle(field)) key += ':' + (axis === 'theta' ? [mark.start, mark.end] : mark.radii!).join(',');
+                else if (zero) key += positionValue(field!, mark.record) < 0 ? '-' : '+';
+            }
+            const { start, end, inner, outer } = geometry(mark);
+            const area = Math.min(1, end - start) * (outer * outer - inner * inner);
+            const group = groups.get(key) ?? [];
+            group.push({ index, mark, area });
+            groups.set(key, group);
+        });
+        for (const group of groups.values()) {
+            if (group.length < 2) continue;
+            const slots = group.map(item => item.index);
+            group.sort((a, b) => b.area - a.area);
+            group.forEach(({ mark }, i) => { pane.marks[slots[i]] = mark; });
+        }
     }
 }

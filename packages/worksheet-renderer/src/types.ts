@@ -144,6 +144,8 @@ export interface WorksheetSpec {
      * Arcs stack a single measure within each band of the other channel. With two
      * measures only explicit 'normalize' and 'center' stack the angle at each radius.
      * With false each sector or disc spans from its own baseline to the value.
+     * Smaller sectors are painted last within a band. A lone measure centers
+     * within each pie unless its scale is explicitly shared across cells.
      * Non-linear value scales and other marks keep individual values without stacking.
      */
     stack?: boolean | 'normalize' | 'center';

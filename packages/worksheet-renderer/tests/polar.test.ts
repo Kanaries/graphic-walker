@@ -303,3 +303,59 @@ test('no angle or radius always divides each pie into equal slices', async () =>
         assert.deepEqual(slices(m).map(p => p.tooltip!.split('Share: ')[1]), ['50%', '50%', '100%']);
     }
 });
+
+test('unstacked arcs leave shorter portions of each ring or slice selectable', async () => {
+    const data = [
+        { region: 'East', category: 'A', value: 20 }, { region: 'West', category: 'C', value: 15 },
+        { region: 'East', category: 'B', value: 27 }, { region: 'West', category: 'D', value: 13 },
+    ];
+    for (const theta of [true, false]) for (const sign of [1, -1]) {
+        const spec: WorksheetSpec = { ...arc, stack: false, angle: theta ? 'value' : 'region', radius: theta ? 'region' : 'value' };
+        const m = await model(spec, data.map(d => ({ ...d, value: d.value * sign })));
+        const marks = slices(m);
+        assert.deepEqual(marks.map(p => p.selection!.values.region), ['East', 'West', 'East', 'West']);
+        assert.deepEqual(marks.map(p => p.selection!.values.category), ['B', 'C', 'A', 'D']);
+        assert.ok(marks.every(p => p.path !== 'M0,0Z' && !p.tooltip!.includes('Share')));
+        assert.match(marks[2].tooltip!, /Value: -?20/);
+        const first = sectorGeometry(spec)(m.panes[0].marks[0], 70);
+        assert.deepEqual(first, theta ? { start: 0, end: 1, inner: 0, outer: 35 } : { start: 0, end: .5, inner: 0, outer: 70 });
+    }
+});
+
+test('explicitly unstacked numeric angles and radii put smaller nested sectors on top', async () => {
+    const data = [
+        { category: 'A', value: 20, cost: 5 }, { category: 'B', value: 27, cost: 9 },
+        { category: 'C', value: 13, cost: 2 }, { category: 'D', value: 15, cost: 4 },
+    ];
+    const order = (m: Model) => slices(m).map(p => p.selection!.values.category);
+    assert.deepEqual(order(await model({ ...arc, stack: false }, data)), ['B', 'A', 'D', 'C']);
+    assert.deepEqual(order(await model({ ...arc, stack: true }, data)), ['A', 'B', 'C', 'D']);
+});
+
+test('centering a single measure fills each independent pie and centers shared facets together', async () => {
+    const data = [
+        { region: 'East', category: 'A', value: 20 }, { region: 'East', category: 'B', value: 27 },
+        { region: 'West', category: 'A', value: 15 }, { region: 'West', category: 'B', value: 13 },
+    ];
+    for (const theta of [true, false]) for (const independent of [undefined, true, false]) {
+        const m = await model({
+            ...arc, columns: field('region'), stack: 'center', angle: theta ? 'value' : undefined, radius: theta ? undefined : 'value',
+            scales: independent === undefined ? undefined : { [theta ? 'theta' : 'radius']: { independent } },
+        }, data);
+        const [a, b, c, d] = angles(m);
+        assert.deepEqual([a, b], [[0, 20 / 47], [20 / 47, 1]]);
+        assert.deepEqual([c, d], independent === false ? [[9.5 / 47, 24.5 / 47], [24.5 / 47, 37.5 / 47]] : [[0, 15 / 28], [15 / 28, 1]]);
+        assert.equal(slices(m).length, 4);
+    }
+});
+
+test('unstacked polar order respects radii clipped to the facet boundary', async () => {
+    const spec: WorksheetSpec = { ...arc, stack: false, columns: field('region'), scales: { radius: { range: [0, 240] } } };
+    const m = await model(spec, [
+        { region: 'East', category: 'A', value: 20, cost: 10 }, { region: 'East', category: 'B', value: 27, cost: 5 },
+        { region: 'West', category: 'C', value: 27, cost: 5 },
+    ]);
+    const shapes = slices(m);
+    assert.deepEqual(shapes.map(p => p.selection!.values.category), ['B', 'A', 'C']);
+    assert.equal(shapes[0].path!.match(/A([^,]+),/)![1], shapes[1].path!.match(/A([^,]+),/)![1]);
+});
