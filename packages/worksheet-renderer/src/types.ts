@@ -128,6 +128,7 @@ export interface WorksheetSpec {
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
      * the pile, so every pile runs from 0 to 100%. 'center' stacks them end to end with the
      * pile centered on zero. Both of those pile magnitudes, whatever the sign.
+     * Lines, points, circles, ticks and text use the cumulative endpoint for 'normalize'.
      */
     stack?: boolean | 'normalize' | 'center';
     /**
