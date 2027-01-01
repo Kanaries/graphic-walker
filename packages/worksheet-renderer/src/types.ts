@@ -186,7 +186,7 @@ export interface QueryPayload {
     /** Number of result rows to return, counted after every step. */
     limit?: number;
 }
-/** 'raw' returns the listed fields of every source row, duplicates included. Raw numeric bars and unaggregated box plots need every observation. */
+/** 'raw' returns the listed fields of every source row, duplicates included. Unaggregated intervals and box plots need every observation. */
 export type ViewQuery =
     | { op: 'aggregate'; groupBy: string[]; measures: { field: string; agg: Aggregate; asFieldKey: string }[] }
     | { op: 'raw'; fields: string[] };
