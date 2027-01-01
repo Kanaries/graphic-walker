@@ -4,6 +4,7 @@ import React, { forwardRef, useMemo, useContext, useState } from 'react';
 import { PivotTableCore } from '../components/pivotTable';
 import LeafletRenderer, { LEAFLET_DEFAULT_HEIGHT, LEAFLET_DEFAULT_WIDTH } from '../components/leafletRenderer';
 import ReactVega, { IReactVegaHandler } from '../vis/react-vega';
+import type { SelectedPath } from '../vis/spec/selection';
 import { DraggableFieldState, IRow, IThemeKey, IVisualConfigNew, IVisualLayout, VegaGlobalConfig, IChannelScales } from '../interfaces';
 import { getTheme } from '../utils/useTheme';
 import { GWGlobalConfig } from '../vis/theme';
@@ -25,7 +26,7 @@ export interface SpecRendererProps {
     draggableFieldState: DraggableFieldState;
     visualConfig: IVisualConfigNew;
     layout: IVisualLayout;
-    onGeomClick?: ((values: any, e: any) => void) | undefined;
+    onGeomClick?: ((values: any, e: any, path?: SelectedPath) => void) | undefined;
     onChartResize?: ((width: number, height: number) => void) | undefined;
     locale?: string;
     scales?: IChannelScales;

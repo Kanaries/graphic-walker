@@ -128,7 +128,10 @@ export class VizSpecStore {
         const disposer = reaction(
             () => this.currentVis,
             () => {
-                markSources.delete(this.selectedMarkObject);
+                const previous = markSources.get(this.selectedMarkObject);
+                // A replacement chart must not reinterpret the previous Vega selection.
+                if (previous === 'expired' || previous?.markType) markSources.set(this.selectedMarkObject, 'expired');
+                else markSources.delete(this.selectedMarkObject);
                 document.dispatchEvent(
                     new CustomEvent('edit-graphic-walker', {
                         detail: {
