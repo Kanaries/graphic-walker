@@ -233,3 +233,16 @@ test('nearly coincident timestamps cannot collapse other aggregate bars on a lon
         for (const bar of bars) assert.ok((horizontal ? bar.height! : bar.width!) >= 1);
     }
 });
+
+test('drilled year boundaries keep years below 100 in order and zoom can omit all boundaries', () => {
+    const first = utc('0000-01-01T00:00:00Z');
+    const years = timeScale(first, utc('2024-01-01'), 600, 62, undefined, 'year');
+    assert.equal(years.ticks[0], first);
+    assert.ok(years.ticks.every((t, i) => !i || t > years.ticks[i - 1]));
+    const iso = timeScale(utc('0097-12-01'), utc('0100-01-15'), 600, 62, undefined, 'iso_year');
+    assert.deepEqual(iso.labels, ['98', '99', '100']);
+    assert.ok(iso.ticks.every(t => new Date(t).getUTCDay() === 1));
+    const zoom = timeScale(utc('2024-08-05'), utc('2024-08-12'), 400, 62, undefined, 'quarter');
+    assert.deepEqual(zoom.ticks, [utc('2024-08-05')]);
+    assert.deepEqual(zoom.labels, ['2024 Q3']);
+});
