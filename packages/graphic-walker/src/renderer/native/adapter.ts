@@ -77,7 +77,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const { config, layout } = chart;
     const aggregated = config.defaultAggregated;
     const geom = config.geoms[0] ?? 'auto';
-    const visible = viewEncodingKeys(geom);
+    const visible = viewEncodingKeys(geom, layout);
     const shown = new Set<string>(visible);
     // A previous mark's pills stay in history. Exclude hidden fields before
     // checking for inactive expressions, folds or automatic mark choices.
@@ -85,6 +85,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         ...chart.encodings,
         ...(!shown.has('details') && { details: [] }),
         ...(geom === 'auto' && { text: [] }),
+        // Legacy pies leave axes in history. Only explicit facets should group the query.
+        ...(geom === 'arc' && !shown.has('rows') && { rows: [], columns: [] }),
     };
     const notes: string[] = [];
     // A measure made from other aggregates, such as sum(Sales) / sum(Cost), has no value per source row.
@@ -105,6 +107,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.', message: { key: 'map' } });
     const headersOnly = geom === 'arc';
     const all = shelves.flatMap(shelf => shown.has(shelf) ? encodings[shelf] : []);
+    // A date paired with a numeric dimension groups distinct tuples in aggregate
+    // mode. A raw numeric measure at the same positions needs every observation.
+    const groupedAxes = aggregated && (geom === 'bar' || geom === 'area') && !encodings.rows.some(isMeasure) && !encodings.columns.some(isMeasure);
     // A box shows where the records lie, so its axis does not reach back to zero.
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
 
@@ -162,7 +167,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'bin', zero: false });
         }
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
-            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'linear', zero: false, ...time, ...(geom === 'boxplot' || (geom === 'auto' && aggregated && !time) ? { dimension: true } : {}) });
+            const dimension = groupedAxes || geom === 'boxplot' || (geom === 'auto' && aggregated && !time);
+            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'linear', zero: false, ...time, ...(dimension ? { dimension } : {}) });
         }
         // As a header a stored date is written as a date, a drilled one as its period.
         return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', ...time });

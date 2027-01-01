@@ -21,7 +21,7 @@ export function timeValue(raw: unknown): number {
 const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 export function numberValue(raw: unknown): number {
     if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
-    if (typeof raw !== 'string' || !decimal.test(raw.trim())) return NaN;
+    if (typeof raw !== 'bigint' && (typeof raw !== 'string' || !decimal.test(raw.trim()))) return NaN;
     const value = Number(raw);
     return Number.isFinite(value) ? value : NaN;
 }

@@ -70,3 +70,31 @@ test('facets share a zoom only within the same units, including after model reco
     const after = buildModel(plan, results, undefined, undefined, zoom);
     expect(after.panes.map(p => p.xDomain)).toEqual([[0, .5], [0, .5], c.domain, d.domain]);
 });
+
+test.each([false, true])('centered and raw Auto views keep separate Cost scales across facets, transposed = %s', async transpose => {
+    const repeated = [sales, customer];
+    const facets = [dim('Region'), cost];
+    const axes = transpose ? { columns: repeated, rows: facets } : { columns: facets, rows: repeated };
+    const { model, plan, results } = await drawn(chart(axes, auto, { stack: 'center' }), data);
+    // A point centers the first quantitative axis. A bar centers its length.
+    const centered = model.panes.filter(p => (transpose ? p.column : p.row).branch.position!.field === (transpose ? 'Customer' : 'Sales'));
+    const raw = model.panes.filter(p => !centered.includes(p));
+    const scales = (panes: typeof model.panes) => panes.map(p => (transpose ? p.yAxis : p.xAxis)!.scale!);
+    const [east, west] = scales(centered);
+    expect(east.key).toBe(west.key);
+    expect(east.domain).toEqual([0, 13]);
+    expect(centered.map(p => p.marks.map(m => [m.start, m.end]))).toEqual([[[0, 13]], [[4, 9]]]);
+    const [a, b] = scales(raw);
+    expect(a.key).toBe(b.key);
+    expect(a.key).not.toBe(east.key);
+    const zoom = { [east.key!]: [2, 11] as const };
+    const after = buildModel(plan, results, undefined, undefined, zoom);
+    expect(scales(after.panes).map(s => s.domain)).toEqual(model.panes.map(p => centered.includes(p) ? [2, 11] : a.domain));
+    const { charts, combinedData } = await worksheetImageGrid(model, results, lightTheme, 'svg');
+    expect(charts).toHaveLength(repeated.length);
+    for (const svg of [combinedData, ...charts.map(c => c.data)]) {
+        expect(svg).toContain('>E<');
+        expect(svg).toContain('>W<');
+        expect(svg).not.toMatch(/NaN|Infinity|100%/);
+    }
+});

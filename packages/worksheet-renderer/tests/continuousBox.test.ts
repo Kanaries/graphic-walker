@@ -146,3 +146,88 @@ test('a date used for both axes retains its raw value for grouping and predicate
     const first = objects(m).find(p => p.selection!.values.time === data[0].time)!;
     assert.deepEqual(first.selection!.predicates, [{ field: 'time', value: data[0].time }]);
 });
+
+test('explicit pane width survives dense numeric groups and the end group stays inside the pane', async () => {
+    const data = Array.from({ length: 20 }, (_, i) => observations([5]).map(row => ({ ...row, region: String(i) }))).flat();
+    for (const zero of [false, true]) {
+        const m = await model({
+            ...base, color: 'region', pane: { width: 80 },
+            instances: { ...base.instances, group: { ...base.instances.group, zero } },
+        }, data);
+        assert.equal(m.columns.size, 80);
+        // Each box has one median across its full width. Whiskers can be taller than the body.
+        const boxes = objects(m).filter(p => p.kind === 'rect' && p.height === 2);
+        assert.equal(boxes.length, 20);
+        assert.ok(boxes.every(b => b.x >= m.frame.left && b.x + b.width! <= m.frame.left + m.columns.size));
+    }
+});
+
+test('explicit size ranges expand past the default box width when dates leave enough room', async () => {
+    for (const days of [[1], [1, 5, 9]]) {
+        const data = ['A', 'B'].flatMap(series => observations(days).map(row => ({ ...row, series })));
+        const m = await model({
+            ...base, columns: field('time'), size: 'series', scales: { size: { range: [10, 40] } }, pane: { width: 600 },
+        }, data);
+        const widths = bodies(m).map(p => p.width!).sort((a, b) => a - b);
+        assert.deepEqual(widths, [...days.map(() => 10), ...days.map(() => 40)]);
+    }
+});
+
+test('stretch reserves room across dates while an explicit narrow pane keeps every slot inside it', async () => {
+    const days = Array.from({ length: 10 }, (_, i) => i + 1);
+    const data = Array.from({ length: 100 }, (_, i) => observations(days).map(row => ({ ...row, series: String(i) }))).flat();
+    const spec = { ...base, columns: field('time'), color: 'series' };
+    const plan = compileWorksheet({ ...spec, stretch: 'both' });
+    const result = await executePlan(plan, reference(data));
+    const auto = buildModel(plan, result, { width: 600, height: 360 });
+    const medians = (m: Model) => objects(m).filter(p => p.kind === 'rect' && p.height === 2).sort((a, b) => a.x - b.x);
+    const items = medians(auto);
+    assert.equal(items.length, 1000);
+    // Members must stay grouped by date and leave a visible gap between groups.
+    for (let i = 100; i < items.length; i += 100) {
+        assert.ok(items[i].x - items[i - 1].x > 3);
+        assert.notEqual(items[i].selection!.values.time, items[i - 1].selection!.values.time);
+    }
+    const narrow = await model({ ...spec, pane: { width: 80 } }, data);
+    const marks = medians(narrow);
+    assert.equal(narrow.columns.size, 80);
+    assert.equal(marks.length, 1000);
+    assert.ok(marks.every(b => b.x >= narrow.frame.left && b.x + b.width! <= narrow.frame.left + 80));
+});
+
+test('a year of daily distributions stays legible without a grouping channel', async () => {
+    const data = observations(Array.from({ length: 365 }, (_, i) => i + 1));
+    const plan = compileWorksheet({ ...base, columns: field('time'), stretch: 'both' });
+    const m = buildModel(plan, await executePlan(plan, reference(data)), { width: 600, height: 360 });
+    const boxes = bodies(m);
+    assert.equal(boxes.length, 365);
+    assert.ok(boxes.every(b => b.width! >= 2.99));
+});
+
+test('one close pair of ages, dates or floating-point observations does not flatten distant boxes', async () => {
+    const ages = [.42, .67, .75, .83, .92, ...Array.from({ length: 80 }, (_, i) => i + 1)];
+    for (const [axis, values] of [['group', ages], ['time', [1, 2, 366]], ['group', [.3, .1 + .2, 3, 4]]] as const) {
+        const m = await model({ ...base, columns: field(axis), pane: { width: 750 } }, observations([...values]));
+        const boxes = bodies(m);
+        assert.equal(boxes.length, values.length);
+        assert.ok(boxes.every(b => b.width! >= 5 && b.x >= m.frame.left && b.x + b.width! <= m.frame.left + m.columns.size));
+        const centers = boxes.map(b => center(b, false));
+        // A close pair keeps its actual data spacing, not the width used for the body.
+        assert.ok(centers[2] - centers[1] > 0);
+        assert.ok(centers[centers.length - 1] - centers[centers.length - 2] > centers[1] - centers[0]);
+    }
+});
+
+test('facets use the combined count of dates only when the date range is shared', async () => {
+    const data = ['A', 'B', 'C'].flatMap((region, i) =>
+        observations(Array.from({ length: 90 }, (_, day) => i * 90 + day + 1)).map(r => ({ ...r, region })));
+    for (const scaleScope of ['shared', 'independent', 'pane'] as const) {
+        const plan = compileWorksheet({
+            ...base, scaleScope, columns: nest(field('region'), field('time')), stretch: 'both',
+        });
+        const m = buildModel(plan, await executePlan(plan, reference(data)), { width: 600, height: 360 });
+        assert.equal(bodies(m).length, 270);
+        assert.ok(bodies(m).every(b => b.width! >= 2.99));
+        assert.equal(m.columns.size > 3000, scaleScope === 'shared');
+    }
+});

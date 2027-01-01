@@ -1,6 +1,7 @@
 {
     "config": {
         "split_paths_by_details": "詳細ごとにパスを分割",
+        "pie_facets": "行と列で円グラフを分割",
         "scheme": "スキーム",
         "primary_color": "プライマリカラー",
         "color_palette": "カラーパレット",

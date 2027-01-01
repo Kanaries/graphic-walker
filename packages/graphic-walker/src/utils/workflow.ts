@@ -22,7 +22,7 @@ import { MEA_KEY_ID, MEA_VAL_ID } from '../constants';
 import { parseChart } from '../models/visSpecHistory';
 import { replaceFid, walkFid } from '../lib/sql';
 import { replaceAggForFold } from '../lib/op/fold';
-import { viewEncodingKeys } from '@/models/visSpec';
+import { shelfFields, viewEncodingKeys } from '@/models/visSpec';
 
 const walkExpression = (expression: IExpression, each: (field: string) => void): void => {
     for (const param of expression.params) {
@@ -373,7 +373,10 @@ export function chartToQuery(chart: IVisSpec | IChart) {
 }
 
 function projectedWorkflow(parsedChart: IChart): IDataQueryPayload {
-    const viewEncodingFields = viewEncodingKeys(parsedChart.config?.geoms?.[0] ?? 'auto').flatMap<IViewField>((k) => parsedChart.encodings?.[k] ?? []);
+    const geom = parsedChart.config?.geoms?.[0] ?? 'auto';
+    const keys = viewEncodingKeys(geom, parsedChart.layout);
+    const viewEncodingFields = keys.flatMap(k => shelfFields(geom, k, parsedChart.encodings?.[k]));
+    // The toolbar stores the limit direction on the original shelves even when the mark hides them.
     const rows = parsedChart.encodings?.rows ?? [];
     const columns = parsedChart.encodings?.columns ?? [];
     const limit = parsedChart.config?.limit ?? -1;
