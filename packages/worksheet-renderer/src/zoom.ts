@@ -42,7 +42,8 @@ export function zoomed(leaf: AxisLeaf, from: readonly [number, number], t: numbe
     const { to, from: back } = warp(type, domain[0]);
     const low = to(from[0]), high = to(from[1]), [fullLow, fullHigh] = (full ?? domain).map(to);
     const span = high - low, whole = fullHigh - fullLow;
-    const next = Math.min(whole * widest, Math.max(whole * closest, span * factor));
+    // Clamp the fraction, preserving the direction of a descending time axis.
+    const next = whole * Math.min(widest, Math.max(closest, span / whole * factor));
     const at = low + span * t;
     return [back(at - next * t), back(at + next * (1 - t))];
 }

@@ -73,8 +73,15 @@ export function memberLabel(field: FieldInstance | undefined, value: Value, form
 
 /** Calendar ticks for a time range. The domain stays the data range, like tickScale. */
 export function timeScale(min: number, max: number, pixels: number, gap: number, format: Format = resolveFormats()): AxisScale {
+    if (min > max) {
+        const scale = timeScale(max, min, pixels, gap, format);
+        return { domain: [min, max], ticks: scale.ticks.reverse(), labels: scale.labels?.reverse() };
+    }
     const formats = format.date;
-    if (min === max) { min -= day / 2; max += day / 2; }
+    if (min === max) {
+        min = Math.max(-8.64e15, min - day / 2);
+        max = Math.min(8.64e15, max + day / 2);
+    }
     const wanted = Math.max(2, Math.floor(pixels / gap));
     // The spacing whose tick count is closest to the wanted one, compared as a ratio like the linear ticks.
     const distance = (size: number) => Math.abs(Math.log((max - min) / size / wanted));

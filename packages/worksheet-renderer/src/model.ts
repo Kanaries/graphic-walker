@@ -191,7 +191,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     const bars = plan.spec.mark === 'bar';
     const shares = stackMode(plan) === 'normalize';
     const shared = new Set<string>();
-    // The axis settings of this shelf. They do not apply to time axes.
+    // A time axis uses display timestamps as bounds and always has linear spacing.
     const options = plan.spec.scales?.[axis === 'x' ? 'columns' : 'rows'];
     for (const pane of panes) {
         const group = axis === 'x' ? pane.column : pane.row;
@@ -257,17 +257,17 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const step = sorted.length > 1 ? Math.min(...sorted.slice(1).map((v, i) => v - sorted[i])) : undefined;
         if (step) { min -= step / 2; max += step / 2; }
         // Ends of the range set by hand win over the data.
-        const fixed = options?.min !== undefined || options?.max !== undefined;
-        if (options?.min !== undefined) min = options.min;
-        if (options?.max !== undefined) max = options.max;
+        const valid = (v: number) => !time || Number.isFinite(new Date(v).getTime());
+        const hasMin = options?.min !== undefined && valid(options.min);
+        const hasMax = options?.max !== undefined && valid(options.max);
+        const fixed = hasMin || hasMax;
+        if (hasMin) min = options!.min!;
+        if (hasMax) max = options!.max!;
+        // Preserve a pair of descending bounds. When a single bound excludes all
+        // points, keep a one-day window on its open side where representable.
         if (time && fixed) {
-            // Bounds are already in the display time zone used by the axis. When a
-            // single edge excludes every point, leave a day on its unbound side.
-            if (min >= max && options.min === undefined) min = max - 86_400_000;
-            if (min >= max && options.max === undefined) max = min + 86_400_000;
-            if (min > max || !Number.isFinite(new Date(min).getTime()) || !Number.isFinite(new Date(max).getTime())) {
-                throw new Error('A time axis needs an ordered range of valid timestamps.');
-            }
+            if (!hasMin && min >= max) min = Math.max(-8.64e15, max - 86_400_000);
+            if (!hasMax && min >= max) max = Math.min(8.64e15, min + 86_400_000);
         }
         if (type === 'log') {
             // Apply the same padding to both signs, working in increasing magnitudes.
@@ -294,7 +294,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const id = `${axis}|${key}`;
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
-        if (zoomed && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
+        if (zoomed && zoomed.every(valid) && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
         let scale = make(gap);
         // Labels along a horizontal axis must not run into each other. A format that writes long labels gets fewer ticks.
         for (let round = 0; axis === 'x' && round < 3 && scale.ticks.length > 1; round++) {
@@ -322,9 +322,14 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
 }
 
 // The range of a continuous channel: the extent of the data, with the ends set by hand in their place.
-function continuousRange(extent: [number, number], options?: ScaleOptions): { domain?: [number, number]; type?: ScaleOptions['type']; fixed?: boolean } {
+function continuousRange(extent: [number, number], options?: ScaleOptions, size = false): { domain?: [number, number]; type?: ScaleOptions['type']; fixed?: boolean } {
     const fixed = options?.min !== undefined || options?.max !== undefined;
     let [low, high] = extent[0] <= extent[1] ? extent : [NaN, NaN];
+    // Specifying only the upper size bound leaves the natural zero baseline in place.
+    if (size && fixed && options?.type !== 'log') {
+        low = Math.min(0, low);
+        high = Math.max(0, high);
+    }
     if (options?.min !== undefined) low = options.min;
     if (options?.max !== undefined) high = options.max;
     const type = options?.type && options.type !== 'linear' ? options.type : undefined;
@@ -509,7 +514,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
-            : { field: span.field, ...continuousRange(span.domain, options) };
+            : { field: span.field, ...continuousRange(span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
@@ -544,7 +549,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
                 const raw = record[resultKey(field)];
                 if (typeof raw === 'number' && Number.isFinite(raw)) { own[0] = Math.min(own[0], raw); own[1] = Math.max(own[1], raw); }
             }
-            const range = continuousRange(own, spec.scales[channel]).domain;
+            const range = continuousRange(own, spec.scales[channel], channel === 'size' && field.scale !== 'time').domain;
             if (range) (pane.domains ??= {})[channel] = range;
         }
     }

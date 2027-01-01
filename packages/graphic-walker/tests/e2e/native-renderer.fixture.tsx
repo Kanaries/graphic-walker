@@ -22,6 +22,7 @@ export interface RendererFixture {
     /** The charts as the editor would save them. */
     saved(): IChart[];
     setRenderer(renderer: NonNullable<IChart['layout']['renderer']>): void;
+    setScale(scale: IChart['layout']['scale']): void;
     setMap(on: boolean): void;
     setGeom(geom: string): void;
     /** Makes every query fail from now on, or work again. */
@@ -74,12 +75,18 @@ function chartOf(request: ChartRequest, index: number): IChart {
         },
         config: { ...emptyVisualConfig, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...emptyVisualLayout, ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
+        layout: { ...emptyVisualLayout, ...(params.has('dates') && { interactiveScale: true }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
 
 const params = new URLSearchParams(window.location.search);
 const pure = params.has('pure');
+if (params.has('dates')) {
+    const date = dimension('Date', { semanticType: 'temporal' });
+    dimensions.push(date);
+    byId.set(date.fid, date);
+    data.forEach((row, index) => { row.Date = Date.UTC(2024, index, 1); });
+}
 const local = getComputation(data);
 const queries: IDataQueryPayload[] = [];
 let failing = false;
@@ -105,6 +112,7 @@ window.gw = {
     load: (charts) => store().importCode(charts.map(chartOf)),
     saved: () => JSON.parse(JSON.stringify(store().exportCode())),
     setRenderer: (renderer) => store().setVisualLayout('renderer', renderer),
+    setScale: (scale) => store().setVisualLayout('scale', scale),
     setMap: (on) => store().setCoordSystem(on ? 'geographic' : 'generic'),
     setGeom: (geom) => store().setVisualConfig('geoms', [geom]),
     failQueries: (on) => void (failing = on),

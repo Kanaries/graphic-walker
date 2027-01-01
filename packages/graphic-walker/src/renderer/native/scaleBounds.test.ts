@@ -65,3 +65,17 @@ test('range overrides keep zero, both explicit ends, and the default appropriate
         expect(options({}).opacity?.range).toEqual([0, .8]);
     }
 });
+
+test('one-sided size domain and range keep a quantitative zero baseline', async () => {
+    const { model } = await drawn(chart({ columns: [dim('Cat')], rows: [mea('Sales')], size: [mea('Cost')] },
+        { geoms: ['point'] }, { scale: { size: { domainMax: 30, rangeMax: 70 } } }), rows);
+    expect(model.channels.size?.domain).toEqual([0, 30]);
+    expect(marks(model).find(p => p.selection!.values.Cat === 'C')!.size).toBeCloseTo(5 * 70 / 30);
+});
+
+test('reversed date domains place earlier dates further right with all values retained', async () => {
+    const { model } = await drawn(chart({ columns: [date], rows: [mea('Sales')] }, { geoms: ['point'], timezoneDisplayOffset: 0 },
+        { scale: { column: { domainMin: end, domainMax: start } } }), rows);
+    const points = marks(model).sort((a, b) => a.x - b.x);
+    expect(points.map(p => p.selection!.values.Date)).toEqual(rows.map(r => r.Date).reverse());
+});

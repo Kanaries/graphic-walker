@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileWorksheet, executePlan } from '../src/compiler';
+import { zoomed } from '../src/zoom';
 import { buildModel } from '../src/model';
 import { field, nest, type WorksheetSpec } from '../src/types';
 import { fields, model, reference } from './helpers';
@@ -27,8 +28,24 @@ test('a shared time bound leaves each independent facet its own data extent and 
     assert.deepEqual(zoom.panes[1].xDomain, m.panes[1].xDomain);
 });
 
-test('reversed and unrepresentable dates cannot generate a misleading time axis', async () => {
-    for (const columns of [{ min: start, max: start - day }, { min: 1e30 }, { max: -1e30 }]) {
-        await assert.rejects(model({ ...spec, scales: { columns } }, rows), /time axis/);
+test('descending time axes keep calendar ticks in screen order through zoom and pan', async () => {
+    const end = start + day * 8;
+    const plan = compileWorksheet({ ...spec, scales: { columns: { min: end, max: start } } });
+    const result = await executePlan(plan, reference(rows));
+    const leaf = buildModel(plan, result).columns.leaves[0];
+    const scale = leaf.scale!;
+    assert.deepEqual(scale.domain, [end, start]);
+    assert.ok(scale.ticks.length >= 2 && scale.ticks.every((t, i) => !i || scale.ticks[i - 1] > t));
+    const range = zoomed(leaf, scale.domain, 0.5, 0.5);
+    assert.deepEqual(range, [start + 6 * day, start + 2 * day]);
+    const zoom = buildModel(plan, result, undefined, undefined, { [scale.key!]: range });
+    assert.deepEqual(zoom.panes[0].xDomain, range);
+});
+
+test('unrepresentable date settings leave a usable chart at its data extent', async () => {
+    for (const columns of [{ min: 1e30 }, { max: -1e30 }]) {
+        const m = await model({ ...spec, scales: { columns } }, rows);
+        assert.deepEqual(m.panes[0].xDomain, rows.map(r => r.date));
+        assert.equal(m.panes.flatMap(p => p.marks).length, 2);
     }
 });

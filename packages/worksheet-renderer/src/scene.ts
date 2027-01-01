@@ -112,7 +112,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const barAt = (leaf: AxisLeaf) => {
         const { step, domain } = leaf.scale!;
         if (!step) return 12;
-        return Math.min(28, Math.max(1, step / (domain[1] - domain[0]) * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd) * metrics.barFill));
+        return Math.min(28, Math.max(1, step / Math.abs(domain[1] - domain[0]) * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd) * metrics.barFill));
     };
 
     const colorField = spec.color ? spec.instances[spec.color] : undefined;
