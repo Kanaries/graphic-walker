@@ -256,40 +256,49 @@ for (const kind of ['tick', 'point'] as const) {
     });
 }
 
-test('a limited raw Auto tick uses only the clicked folded measure', async ({ page }) => {
-    await page.goto('/tests/e2e/datasets.html?boxes&vega');
-    await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('<svg');
-    await page.evaluate(() => {
-        const chart: IChart = JSON.parse(window.datasets.save());
-        const e = chart.encodings;
-        const owner = e.dimensions.find(f => f.fid === 'customer')!;
-        e.dimensions = e.dimensions.filter(f => f !== owner);
-        e.measures.push({ ...owner, analyticType: 'measure', semanticType: 'quantitative', aggName: 'sum', name: 'customer' });
-        e.measures.find(f => f.fid === 'total')!.name = 'total';
-        chart.config.geoms = ['auto'];
-        chart.config.defaultAggregated = false;
-        chart.config.limit = 10;
-        chart.config.folds = ['total', 'customer'].map(fid => JSON.stringify([fid, 'orders']));
-        e.columns = [e.dimensions.find(f => f.fid === 'gw_mea_key_fid')!];
-        e.rows = [e.measures.find(f => f.fid === 'gw_mea_val_fid')!];
-        e.details = [];
-        e.filters = [];
-        window.datasets.reopen(JSON.stringify(chart));
+for (const label of ['total', 'Total', 'customer', 'Owner']) {
+    test(`a limited raw Auto tick uses the folded measure labelled ${label}`, async ({ page }) => {
+        await page.goto('/tests/e2e/datasets.html?boxes&vega');
+        await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('<svg');
+        await page.evaluate(label => {
+            const chart: IChart = JSON.parse(window.datasets.save());
+            const e = chart.encodings;
+            const owner = e.dimensions.find(f => f.fid === 'customer')!;
+            e.dimensions = e.dimensions.filter(f => f !== owner);
+            e.measures.push({ ...owner, analyticType: 'measure', semanticType: 'quantitative', aggName: 'sum' });
+            e.measures.find(f => f.fid === 'total')!.name = label;
+            chart.config.geoms = ['auto'];
+            chart.config.defaultAggregated = false;
+            chart.config.limit = 10;
+            chart.config.folds = ['total', 'customer'].map(fid => JSON.stringify([fid, 'orders']));
+            e.columns = [e.dimensions.find(f => f.fid === 'gw_mea_key_fid')!];
+            e.rows = [e.measures.find(f => f.fid === 'gw_mea_val_fid')!];
+            e.details = [];
+            e.filters = [];
+            window.datasets.reopen(JSON.stringify(chart));
+        }, label);
+        const tick = page.locator(`.vega-embed svg .mark-rect.role-mark path[aria-label="Measure names: ${label}; Measure values: 1"]`).last();
+        await expect(tick).toBeVisible();
+        const box = (await tick.boundingBox())!;
+        const before = await page.evaluate(() => window.datasets.queries.length);
+        await page.mouse.click(Math.round(box.x + box.width / 2), Math.ceil(box.y));
+        await page.getByText('View Data', { exact: true }).click();
+        if (label === 'Owner') {
+            // Both active measures have this name, so a value alone cannot identify the source.
+            await expect(page.getByRole('dialog')).toContainText('does not identify a single group');
+            expect(await page.evaluate(() => window.datasets.queries.length)).toBe(before);
+            return;
+        }
+        const rows = page.getByRole('dialog').locator('tbody tr');
+        await expect(rows).toHaveCount(1);
+        await expect(rows.first()).toContainText('Figs');
+        const queries = await page.evaluate(before => window.datasets.queries.slice(before), before);
+        expect(queries.length).toBeGreaterThan(0);
+        for (const query of queries) {
+            expect(query.workflow[0]).toEqual({ type: 'filter', filters: [{ fid: 'total', rule: { type: 'one of', value: [1] } }] });
+        }
     });
-    const tick = page.locator('.vega-embed svg .mark-rect.role-mark path[aria-label="Measure names: total; Measure values: 1"]');
-    await expect(tick).toBeVisible();
-    const box = (await tick.boundingBox())!;
-    const before = await page.evaluate(() => window.datasets.queries.length);
-    await page.mouse.click(Math.round(box.x + box.width / 2), Math.ceil(box.y));
-    await page.getByText('View Data', { exact: true }).click();
-    const rows = page.getByRole('dialog').locator('tbody tr');
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText('Figs');
-    const queries = await page.evaluate(before => window.datasets.queries.slice(before), before);
-    for (const query of queries) {
-        expect(query.workflow[0]).toEqual({ type: 'filter', filters: [{ fid: 'total', rule: { type: 'one of', value: [1] } }] });
-    }
-});
+}
 
 test('Shift-deselecting a second area keeps the original imputed path', async ({ page }) => {
     await open(page, 'area', 'imputed');
