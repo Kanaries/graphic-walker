@@ -21,20 +21,20 @@ const orders = [
     { category: 'A', region: 'North', product: 'Plums', sales: 3 },
 ];
 
-async function selections(c: IChart, data: IRow[], columnar = false) {
+async function selections(c: IChart, data: IRow[], columnar = false, target: 'selection' | 'seriesSelection' = 'selection') {
     const source = columnar && sourceOf(data, Array.from(new Set(data.flatMap(row => Object.keys(row)))), 2);
     const query = async (q: IDataQueryPayload) => source ? rowsOf(await runQuery(source, q)) : local(data, q.workflow, q.limit);
     const { model, sent, around } = await drawn(c, data, query);
     const scene = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
-    const marks = scene.items.flatMap(item => item.selection ? [item.selection] : []);
+    const marks = scene.items.flatMap(item => item[target] ?? []);
     return Array.from(new Map(marks.map(mark => [mark.id, mark])).values()).map(mark => {
-        const { payload, box } = markQuery(model, mark)!;
+        const { payload, ...origin } = markQuery(model, mark)!;
         const request = { workflow: composeWorkflow(around, c.config.defaultAggregated, payload), limit: payload.limit };
         expect(sent).toContainEqual(request);
         const fields = markFields(mark.predicates, model.plan.spec.fold);
         const host = jest.fn(query);
-        const plan = detailPlan(c, fields, host, { request, box });
-        return { fields, request, box, host, plan, mark };
+        const plan = detailPlan(c, fields, host, { request, ...origin });
+        return { fields, request, box: origin.box, host, plan, mark };
     });
 }
 
@@ -334,4 +334,57 @@ test.each([false, true])('a complete folded box with sparse detail pairs opens a
         expect(await groups[0].computation({ workflow: [] })).toEqual(data);
         expect(JSON.stringify(host.mock.calls[1])).not.toMatch(/Figs|Limes|East|West/);
     }
+});
+
+describe.each([false, true])('worksheet line details (columnar = %s)', columnar => {
+    const date = { ...category, semanticType: 'temporal' as const };
+    const data = [
+        { category: '2024-01-01', sales: 10, region: 'East' },
+        { category: '2024-02-01', sales: 20, region: 'East' },
+        { category: '2024-03-01', sales: 30, region: 'East' },
+        { category: '2024-01-01', sales: 5, region: 'East' },
+        { category: '2024-02-01', sales: 20, region: 'West' },
+    ];
+    const shelves = { ...base, dimensions: [date, region], columns: [date], color: [region], filters: [] };
+
+    test.each(['line', 'auto'])('limited %s strokes use only the plotted observations', async geom => {
+        for (const defaultAggregated of [true, false]) {
+            const c = chart(shelves, { geoms: [geom], defaultAggregated, limit: 2 });
+            const [{ fields, plan, host }] = await selections(c, data, columnar, 'seriesSelection');
+            expect(fields).toEqual({ region: 'East' });
+            if (plan.kind !== 'groups') throw Error(plan.kind);
+            const groups = await plan.load();
+            expect(host).toHaveBeenCalledTimes(defaultAggregated ? 0 : 1);
+            const rows = (await Promise.all(groups.map(g => g.computation({ workflow: [] })))).flat();
+            const expected = defaultAggregated ? [data[0], data[1], data[3]] : data.slice(0, 2);
+            expect(rows).toEqual(expect.arrayContaining(expected));
+            expect(rows).toHaveLength(expected.length);
+
+            const points = await selections(c, data, columnar);
+            const vertex = points.find(p => p.fields.category === data[0].category)!.plan;
+            if (vertex.kind !== 'rows') throw Error(vertex.kind);
+            expect(await vertex.computation({ workflow: [] })).toEqual(defaultAggregated ? [data[0], data[3]] : [data[0]]);
+        }
+    });
+
+    test('a limit cutting identical raw observations cannot open their unfiltered rows', async () => {
+        const c = chart(shelves, { geoms: ['line'], defaultAggregated: false, limit: 2 });
+        const [{ plan, host }] = await selections(c, [...data, data[0]], columnar, 'seriesSelection');
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        expect(await plan.load()).toEqual([]);
+        expect(host).toHaveBeenCalledTimes(1);
+        expect(host.mock.calls[0][0].limit).toBeLessThanOrEqual(5);
+    });
+
+    test('a missing raw series key does not include the null series', async () => {
+        const c = chart(shelves, { geoms: ['line'], defaultAggregated: false });
+        const sparse = data.slice(0, 2).map(({ category, sales }) => ({ category, sales }));
+        const rows = [...sparse, ...sparse.map(row => ({ ...row, region: null }))];
+        const lines = await selections(c, rows, columnar, 'seriesSelection');
+        expect(lines).toHaveLength(2);
+        const { plan } = lines.find(({ fields }) => fields.region === undefined)!;
+        if (plan.kind !== 'rows') throw Error(plan.kind);
+        const members = await plan.computation({ workflow: [] });
+        expect(members.map(row => row.region)).toEqual([undefined, undefined]);
+    });
 });

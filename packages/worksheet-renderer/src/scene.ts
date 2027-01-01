@@ -5,7 +5,7 @@ import { position, warp } from './warp';
 import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
-import { boxFields, cartesianStack } from './model';
+import { boxFields, cartesianStack, limitedLineRows } from './model';
 import { fitMemberText, fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodBounds, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Row, type Selection, type Value, type WorksheetModel } from './types';
@@ -416,7 +416,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const lineFields = isLine ? distinct([...pane.row.branch.facets, ...pane.column.branch.facets, ...seriesFields]) : [];
         const lineId = (key: string) => JSON.stringify(['line', pane.id, key]);
         type Vertex = { order: number; x: number; y: number; bx: number; by: number; missing: boolean; positive: boolean; color: string; size: number; alpha: number; hit?: Primitive };
-        const lines = new Map<string, { selected: boolean; seriesSelected: boolean; record: Row; transparent: boolean; points: Vertex[] }>();
+        const lines = new Map<string, { selected: boolean; seriesSelected: boolean; record: Row; transparent: boolean; points: Vertex[]; members?: Row[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
@@ -608,11 +608,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
                     const line = lines.get(key) ?? {
                         selected: false, transparent: false, seriesSelected: isLine && selecting && state.selected!.has(lineId(key)), record, points: [],
+                        members: isLine && spec.limit ? [] : undefined,
                     };
                     selected ||= line.seriesSelected;
                     vertex = { order, x, y, bx, by, missing, positive: mark.end >= mark.start, color, size: sizeLevel, alpha };
                     line.transparent ||= alpha === 0;
                     line.points.push(vertex);
+                    if (!missing) line.members?.push(record);
                     line.selected ||= selected;
                     lines.set(key, line);
                 }
@@ -988,7 +990,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
         const areaOpacity = stack ? 0.85 : 0.5;
         let neighbors: ReturnType<typeof areaNeighbors> | undefined;
-        for (const [key, { points, selected, record, transparent }] of lines) {
+        for (const [key, { points, selected, record, transparent, members }] of lines) {
             type Point = typeof points[number];
             let vertices = points;
             // Each populated area run tapers to zero at its immediate neighbours.
@@ -1087,6 +1089,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     id: lineId(key), paneId: pane.id, rowPath: pane.row.path, columnPath: pane.column.path,
                     predicates, values: Object.fromEntries(predicates.map(p => [p.field, p.value])),
                 };
+                if (members) limitedLineRows.set(seriesSelection, members);
             }
             items.push({ kind: 'path', layer: 'body', x: 0, y: 0, seriesSelection, path: strokes.map(line => `M${line.map(p => at(p[0], p[1])).join('L')}`).join(' '), stroke: color,
                 ...(isLine && Number.isFinite(sizeLevel) ? { strokeWidth: lineWidth(sizeLevel) } : ink.lineWidth ? { strokeWidth: ink.lineWidth } : {}),

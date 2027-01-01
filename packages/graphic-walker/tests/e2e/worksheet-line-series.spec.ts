@@ -1,8 +1,18 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { IChart } from '@kanaries/graphic-walker';
 import type {} from './datasets.fixture';
+import type {} from './native-renderer.fixture';
 
-type Scenario = 'series' | 'facet' | 'having' | 'point';
+type Scenario = 'series' | 'facet' | 'having' | 'point' | 'limited aggregate' | 'limited raw' | 'duplicate raw';
+
+async function linePosition(paths: Locator, vertex = false) {
+    return paths.evaluateAll((nodes, vertex) => {
+        const line = (nodes as SVGPathElement[]).sort((a, b) => b.getTotalLength() - a.getTotalLength())[0];
+        const frame = line.closest('svg')!.getBoundingClientRect();
+        const p = line.getPointAtLength(line.getTotalLength() * (vertex ? 1 : 0.5)).matrixTransform(line.getScreenCTM()!);
+        return { x: Math.round(p.x) - frame.x, y: Math.round(p.y) - frame.y };
+    }, vertex);
+}
 
 async function clickLine(page: Page, renderer: 'svg' | 'canvas', scenario: Scenario) {
     await page.goto('/tests/e2e/datasets.html?boxes');
@@ -17,19 +27,20 @@ async function clickLine(page: Page, renderer: 'svg' | 'canvas', scenario: Scena
         e.color = scenario === 'facet' ? [{ ...region, joinPath: amount.joinPath }] : [customer];
         e.details = [];
         if (scenario === 'series' || scenario === 'facet') e.filters = [];
+        if (scenario === 'limited aggregate' || scenario === 'limited raw' || scenario === 'duplicate raw') {
+            chart.config.limit = 2;
+            chart.config.defaultAggregated = scenario === 'limited aggregate';
+            e.color = scenario === 'limited raw' ? [{ ...region, joinPath: amount.joinPath }] : [];
+            e.filters = [];
+            if (scenario === 'limited aggregate') e.columns[0].sort = 'descending';
+        }
         window.datasets.reopen(JSON.stringify(chart));
     }, scenario);
     const sheet = page.getByTestId('worksheet-scroll');
     const paths = sheet.locator('svg .mark-path.role-mark path[stroke][d*="L"]');
     await expect(paths).toHaveCount(scenario === 'facet' ? 2 : 1);
-    // The longest line runs from Figs to Limes, for Alicia (East in the faceted view).
-    // Reuse these exact screen coordinates on the Canvas rendering of the same chart.
-    const position = await paths.evaluateAll((nodes, vertex) => {
-        const line = (nodes as SVGPathElement[]).sort((a, b) => b.getTotalLength() - a.getTotalLength())[0];
-        const frame = line.closest('svg')!.getBoundingClientRect();
-        const p = line.getPointAtLength(line.getTotalLength() * (vertex ? 1 : 0.5)).matrixTransform(line.getScreenCTM()!);
-        return { x: Math.round(p.x) - frame.x, y: Math.round(p.y) - frame.y };
-    }, scenario === 'point');
+    // Reuse the SVG segment coordinates on the Canvas rendering of the same chart.
+    const position = await linePosition(paths, scenario === 'point');
     if (renderer === 'canvas') {
         await page.evaluate(() => {
             const chart: IChart = JSON.parse(window.datasets.save());
@@ -37,13 +48,30 @@ async function clickLine(page: Page, renderer: 'svg' | 'canvas', scenario: Scena
             window.datasets.reopen(JSON.stringify(chart));
         });
         await expect(sheet.locator('canvas')).toBeVisible();
-        await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('Limes');
+        await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain(scenario.includes('raw') || scenario === 'limited aggregate' ? 'Figs' : 'Limes');
     }
     const before = await page.evaluate(() => window.datasets.queries.length);
     await sheet.locator(renderer).click({ position });
     await page.getByText('View Data', { exact: true }).click();
     const dialog = page.getByRole('dialog');
-    if (scenario === 'having') {
+    if (scenario === 'limited aggregate') {
+        // Figs and Plums have the two largest sums. Limes is outside the limit.
+        await expect(dialog).toContainText('107 rows');
+        await expect(dialog.locator('tbody tr')).toHaveCount(100);
+        await expect(dialog.locator('tbody tr').filter({ hasNotText: 'Figs' })).toHaveCount(0);
+        await dialog.getByRole('button', { name: 'Next' }).click();
+        await expect(dialog.locator('tbody tr')).toHaveCount(7);
+        await expect(dialog.locator('tbody')).toContainText('Plums');
+        await expect(dialog.locator('tbody')).not.toContainText('Limes');
+        return;
+    }
+    if (scenario === 'limited raw') {
+        await expect(dialog.locator('tbody tr')).toHaveCount(2);
+        await expect(dialog.locator('tbody tr').filter({ hasText: 'East' })).toHaveCount(2);
+        await expect(dialog.locator('tbody tr').last().getByRole('cell').last()).toHaveText('2');
+        return;
+    }
+    if (scenario === 'having' || scenario === 'duplicate raw') {
         await expect(dialog).toContainText('This selection does not identify a single group');
         await expect(dialog.locator('tbody tr')).toHaveCount(0);
         expect(await page.evaluate(n => window.datasets.queries.slice(n).some(q =>
@@ -66,11 +94,32 @@ async function clickLine(page: Page, renderer: 'svg' | 'canvas', scenario: Scena
 }
 
 for (const renderer of ['svg', 'canvas'] as const) {
+    for (const scenario of ['limited aggregate', 'limited raw', 'duplicate raw'] as const) {
+        test(`a line segment respects the plotted row limit for ${scenario} (${renderer})`, async ({ page }) => clickLine(page, renderer, scenario));
+    }
     test(`a line segment selects all orders of the joined customer (${renderer})`, async ({ page }) => clickLine(page, renderer, 'series'));
     test(`a line segment keeps both the facet and its color (${renderer})`, async ({ page }) => clickLine(page, renderer, 'facet'));
     test(`a line spanning multiple aggregate groups cannot expose their unfiltered rows (${renderer})`, async ({ page }) => clickLine(page, renderer, 'having'));
     test(`a line vertex still identifies one qualifying aggregate group (${renderer})`, async ({ page }) => clickLine(page, renderer, 'point'));
 }
+
+test('Auto inspects only the two dates in a limited temporal line', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?series');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Sales by date', geom: 'auto', useSvg: true, aggregate: true, limit: 2,
+        columns: ['Recorded'], rows: ['Sales'], color: ['Region'],
+    }]));
+    const svg = page.getByTestId('worksheet-scroll').locator('svg');
+    const line = svg.locator('.mark-path.role-mark path[stroke][d*="L"]');
+    await expect(line).toHaveCount(1);
+    await svg.click({ position: await linePosition(line) });
+    await page.getByText('View Data', { exact: true }).click();
+    const rows = page.getByRole('dialog').locator('tbody tr');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first().getByRole('cell', { name: '10', exact: true })).toBeVisible();
+    await expect(rows.last().getByRole('cell', { name: '20', exact: true })).toBeVisible();
+});
 
 for (const edit of ['change mark', 'split by Details'] as const) {
     test(`line selection clears on ${edit} without changing the single-dataset query`, async ({ page }) => {

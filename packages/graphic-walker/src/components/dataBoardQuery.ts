@@ -80,10 +80,12 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     const pane = source?.request.workflow.find(step => step.type === 'view');
     const drawn = pane?.type === 'view' ? pane.query[0] : undefined;
     const grouped = new Set(!source?.markType && drawn?.op === 'aggregate' ? drawn.groupBy : []);
-    // A path supplies its own complete, pre-Vega keys. The public selection
-    // can omit observations or contain a display-adjusted series coordinate.
-    const selected = new Map(Object.entries(path ? {} : mark).filter(([fid, value]) =>
-        !virtual.has(fid) && (value !== undefined || grouped.has(fid))));
+    // Worksheet series predicates are raw keys, even when a projected property is absent.
+    // A Vega path instead supplies complete pre-transform keys in its members.
+    const worksheet = chart.layout.renderer !== 'vega-lite';
+    const projected = worksheet && drawn?.op === 'raw' ? new Set(drawn.fields) : undefined;
+    const selected = new Map(Object.entries(path && !worksheet ? {} : mark).filter(([fid, value]) =>
+        !virtual.has(fid) && (value !== undefined || grouped.has(fid) || projected?.has(fid))));
     const foldName = mark[MEA_KEY_ID];
     const foldValue = mark[MEA_VAL_ID];
     const rawVega = chart.layout.renderer === 'vega-lite' && config.defaultAggregated === false;
@@ -119,7 +121,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     // An Auto tick or point is an individual observation, even with a limit.
     const aggregated = config.defaultAggregated !== false;
     const geom = config.geoms[0];
-    const series = chart.layout.renderer === 'vega-lite' ? pathFields(source?.markType ?? geom, encodings, aggregated) : undefined;
+    const series = worksheet ? undefined : pathFields(source?.markType ?? geom, encodings, aggregated);
     const splitSeries = series && (config.limit > 0 || series.some(f =>
         (aggregated && f.analyticType === 'measure') || (!virtual.has(f.fid) && !selected.has(f.fid))
     ));
@@ -142,7 +144,9 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     const raw = query?.op === 'raw';
     const groupBy = query?.op === 'aggregate' ? query.groupBy : raw && (path || splitSeries) ? query.fields.filter(fid => !virtual.has(fid)) : [];
     if (raw && (path || splitSeries) && !groupBy.length) return { kind: 'missing' };
-    if (path && (!path.length || !series || (!raw && query?.op !== 'aggregate'))) return { kind: 'missing' };
+    // The worksheet attaches members only to limited line strokes, including
+    // Auto panes that resolve to a line. Vertices retain their own predicates.
+    if (path && (!path.length || (worksheet ? !request.limit : !series) || (!raw && query?.op !== 'aggregate'))) return { kind: 'missing' };
     const missing = groupBy.filter(fid => !selected.has(fid));
     if (!missing.length) return { kind: 'rows', computation: rowsFor() };
 

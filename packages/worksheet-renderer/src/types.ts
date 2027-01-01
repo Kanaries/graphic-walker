@@ -344,6 +344,8 @@ export interface AxisLayout {
 /** The task that supplied a clicked pane, kept separate from the public selection. */
 export interface MarkQuery {
     payload: QueryPayload;
+    /** Members of a line after the pane's sort and row limit, never a vertex selection. */
+    path?: readonly Row[];
     box?: BoxCoordinates & {
         temporal: boolean;
         dimensions: string[];
