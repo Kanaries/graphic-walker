@@ -180,7 +180,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const span = Math.abs(b - a);
         // Do not let a one-pixel separator consume the entire bar. Keep
         // its target centered in the actual interval when space is tight.
-        if (span > 0 && span < 2 && (onX ? b > a : a > b)) {
+        if (span > 0 && (span < minimum || (span < 2 && (onX ? b > a : a > b)))) {
             return { center: (a + b) / 2, width: Math.max(.25, Math.min(1, span)) };
         }
         const spacing = span < minimum ? span - minimum : 1;
@@ -204,18 +204,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             // Clip the projected edges directly. Reconstructing them from a
             // midpoint can leave a sliver of the previous month after zoom.
             const span = Math.abs(last - first);
-            const width = span >= .25 ? span : output ? rangedBand(first, last, project === px, .25).width : .25;
-            // On a reversed range the spacing correction can cancel an
-            // eighth-pixel period. Keep its target over the actual interval.
-            const cancelled = span > 0 && width < 1e-9;
-            const shift = output && !cancelled ? .5 : 0;
-            let start = Math.min(first, last) + shift, stop = Math.max(first, last) + shift;
-            if (stop > start && (stop <= low || start >= high)) return;
-            if (span < .25) {
-                const pad = ((cancelled ? .25 : width) - span) / 2;
-                start -= pad;
-                stop += pad;
-            }
+            let start = Math.min(first, last), stop = Math.max(first, last);
+            if (span > 0 ? stop <= low || start >= high : stop < low || start > high) return;
+            // Test the actual interval before Vega's half-pixel alignment.
+            // A very narrow period stays centered on its date even in reverse.
+            const shift = output && (span >= .25 || span === 0) && start + .5 < high ? .5 : 0;
+            const pad = Math.max(0, .25 - span) / 2;
+            start += shift - pad;
+            stop += shift + pad;
             start = Math.max(low, start);
             stop = Math.min(high, stop);
             if (stop > start) return { center: (start + stop) / 2, size: stop - start };

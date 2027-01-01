@@ -200,3 +200,24 @@ test('a reversed eighth-pixel period keeps a target in its interval only when it
         assert.deepEqual(marks(crossing).map(p => p.selection!.values.date), axis === 'x' ? [jan, jan + day] : [jan + day, jan + 2 * day]);
     }
 });
+
+test('a reversed subpixel day stays visible just above and below an eighth of a pixel', async () => {
+    const days = Array.from({ length: 3 }, (_, i) => ({ date: jan + i * day, value: 2 }));
+    for (const axis of ['x', 'y'] as const) for (const step of [.12, .13]) {
+        const end = 10 + step * days.length;
+        const spec = chart(axis, 'day', { range: axis === 'x' ? [end, 10] : [10, end] });
+        for (const mark of ['rect', 'bar'] as const) {
+            const m = await model({ ...spec, mark }, days);
+            const expected = days.map((_, i) => [10 + (i + .5) * step - .125, .25]);
+            check(bounds(m, axis), axis === 'x' ? expected.reverse() : expected);
+        }
+    }
+});
+
+test('an explicit pixel range cannot move a neighbouring month into a one-month pane', async () => {
+    for (const axis of ['x', 'y'] as const) for (const reversed of [false, true]) {
+        const size = span(await model(chart(axis), rows), axis).leaf.size;
+        const m = await model(chart(axis, 'month', { min: feb, max: mar, range: reversed ? [size, 0] : [0, size] }), rows);
+        assert.deepEqual(marks(m).map(p => p.selection!.values.date), [feb]);
+    }
+});
