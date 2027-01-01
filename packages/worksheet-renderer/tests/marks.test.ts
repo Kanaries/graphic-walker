@@ -532,3 +532,48 @@ test('labels on repeated raw bins stay within their own stack segments', async (
         }
     }
 });
+
+test('a continuous dimension can align sparse bins without reserving thousands of empty positions', async () => {
+    const weight = { ...byWeight.instances.weight, dimension: true };
+    const spec = { ...byWeight, instances: { ...byWeight.instances, weight }, color: 'weight' };
+    const sparse = await model(spec, [
+        { category: 'x', weight: [1, 2], value: 1 }, { category: 'x', weight: [2, 3], value: 2 },
+        { category: 'y', weight: [2, 3], value: 3 },
+    ]);
+    assert.deepEqual(sparse.panes[0].marks.find(mark => mark.record.category === 'y')!.slot, [1, 2]);
+    for (const length of [5, 1000]) {
+        const many = await model(spec, Array.from({ length }, (_, i) => ({ category: String(i), weight: i, value: i })));
+        assert.equal(many.boxSlots, undefined);
+        assert.equal(many.boxSlotCount, 1);
+        assert.ok(many.panes[0].marks.every(mark => !mark.slot));
+    }
+});
+
+test('a sparse box keeps every available position in a dense band, including months and horizontal sizes', async () => {
+    const weight = { ...byWeight.instances.weight, dimension: true };
+    const columns = field('category'), rows = field('value');
+    for (const horizontal of [false, true]) {
+        const count = horizontal ? 3 : 12;
+        const spec = {
+            ...byWeight, instances: { ...byWeight.instances, weight },
+            ...(horizontal ? { columns: rows, rows: columns, size: 'weight' } : { columns, rows, color: 'weight' }),
+        };
+        const m = await model(spec, [
+            ...Array.from({ length: count }, (_, i) => ({ category: 'x', weight: i + 1, value: i })),
+            { category: 'y', weight: count - 1, value: 5 }, { category: 'y', weight: count, value: 6 },
+        ]);
+        assert.deepEqual(m.panes[0].marks.filter(mark => mark.record.category === 'y').map(mark => mark.slot), [[count - 2, count], [count - 1, count]]);
+        assert.equal(m.boxSlotCount, count);
+    }
+});
+
+test('one box per continuous coordinate stays centered without space for unrelated groups', async () => {
+    const weight = { ...byWeight.instances.weight, dimension: true };
+    const position = { ...weight, field: 'position', id: 'position', label: 'Position' };
+    const spec = { ...byWeight, instances: { ...byWeight.instances, weight, position }, color: 'weight', columns: field('position') };
+    const data = Array.from({ length: 100 }, (_, i) => ({ position: i, weight: i % 9, value: 1 }));
+    const m = await model(spec, data);
+    assert.equal(m.boxSlotCount, 1);
+    assert.ok(m.columns.size < 500);
+    assert.ok(m.panes[0].marks.every(mark => !mark.slot));
+});

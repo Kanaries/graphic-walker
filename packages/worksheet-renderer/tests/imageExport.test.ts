@@ -335,3 +335,27 @@ test('fractional repeated plots keep exact coordinates inside integral SVG cell 
         assert.equal(symbols(cell.data), repeatedRows.length);
     }
 });
+
+test('a repeated sparse time group keeps its slot when the image contains only one cell', async () => {
+    const plan = compileWorksheet({
+        ...matrix, mark: 'boxplot', columns: field('category'), color: 'month', shareRawRows: true,
+        instances: {
+            ...fields(['category']),
+            ...Object.fromEntries(['profit', 'weight'].map(id => [id, { id, field: id, label: id, display: 'continuous' as const }])),
+            month: { id: 'month', field: 'month', label: 'Month', scale: 'time', display: 'continuous', dimension: true },
+        },
+    });
+    const data = Array.from({ length: 12 }, (_, i) => ({
+        category: 'A', month: Date.UTC(2024, i, 1), profit: i === 11 ? null : i, weight: i === 0 ? null : i,
+    }));
+    const result = await executePlan(plan, reference(data));
+    const full = buildModel(plan, result);
+    assert.equal(full.boxSlotCount, 12);
+    for (const i of [0, 1]) {
+        const cell = buildModel({ ...plan, rows: [plan.rows[i]], bindings: [plan.bindings[i]] }, result, { width: 0, height: 0, boxSource: full });
+        assert.deepEqual(cell.panes[0].marks.map(m => m.slot), Array.from({ length: 11 }, (_, k) => [k + i, 12]));
+    }
+    const grid = await worksheetImageGrid(full, result, lightTheme, 'svg');
+    assert.deepEqual([grid.nRows, grid.nCols], [2, 1]);
+    for (const chart of grid.charts) assert.doesNotMatch(chart.data, /NaN|Infinity/);
+});
