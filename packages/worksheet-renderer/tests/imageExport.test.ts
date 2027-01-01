@@ -127,6 +127,101 @@ test('a fitted cell keeps the capped headers and the plot width of its source co
     }
 });
 
+// The first rectangle is the plot background. A cell's total image size also
+// includes the local axes, headers and legend, which can differ between cells.
+function plot(svg: string) {
+    const path = /<g class="mark-rect [^>]+><path[^>]*d="M([.\d-]+),([.\d-]+)h([.\d-]+)v([.\d-]+)/.exec(svg)!;
+    return { left: Number(path[1]), width: Number(path[3]), height: Number(path[4]) };
+}
+
+const five = concat(...['sales', 'cost', 'profit', 'weight', 'tax'].map(field));
+const repeated: WorksheetSpec = {
+    ...matrix, columns: five, rows: field('profit'), fit: 'both', stretch: undefined,
+    instances: { ...matrix.instances, ...fields([], { tax: ['tax', 'sum'] }) },
+};
+const repeatedRows = rows.map((row, i) => ({ ...row, category: 'category-0' + (i + 1), tax: i + 3 }));
+
+test('a fitted cell reserves its legend once even when each of five measures gets less than 80 px', async () => {
+    for (const fit of ['both', 'width'] as const) {
+        const plan = compileWorksheet({ ...repeated, fit });
+        const results = await executePlan(plan, reference(repeatedRows));
+        const { frame } = buildModel(plan, results);
+        const model = buildModel(plan, results, { width: frame.left + 330 + frame.right, height: 340 });
+        assert.equal(model.columns.size, 330);
+        const grid = await worksheetImageGrid(model, results, lightTheme, 'svg');
+        assert.equal(plot(grid.combinedData).width, 330);
+        assert.equal(grid.charts.length, 5);
+        for (const cell of grid.charts) {
+            const body = plot(cell.data);
+            assert.equal(body.width, 66);
+            assert.equal(cell.width, body.left + 66 + model.legendWidth!);
+            assert.equal(symbols(cell.data), repeatedRows.length);
+            assert.ok(repeatedRows.every(row => labels(cell.data).includes(row.category)));
+        }
+    }
+});
+
+test('a scrolling legend keeps the live viewport unchanged and gives each exported facet its full text', async () => {
+    const plan = compileWorksheet({
+        ...repeated, columns: nest(field('region'), five), scales: { color: { independent: true } },
+    });
+    const data = repeatedRows.map(row => ({ ...row, category: row.category + ' Long answer'.repeat(22) }));
+    const results = await executePlan(plan, reference(data));
+    const { frame } = buildModel(plan, results);
+    const width = frame.left + frame.right + 50;
+    const model = buildModel(plan, results, { width, height: 340 });
+    assert.equal(model.columns.size, width - model.frame.left);
+    assert.ok(model.width > width && model.legendWidth! > model.frame.right);
+    const grid = await worksheetImageGrid(model, results, lightTheme, 'svg');
+    for (const cell of grid.charts) {
+        const body = plot(cell.data);
+        assert.ok(Math.abs(body.width * 5 - model.columns.size) < 1e-6);
+        assert.ok(Math.abs(cell.width - body.left - body.width - model.legendWidth!) < 1e-6);
+        assert.ok(data.every(row => labels(cell.data).includes(row.category)));
+    }
+});
+
+test('a vertical repeat with different Y labels keeps the same width for both plots', async () => {
+    const plan = compileWorksheet({ ...repeated, rows: matrix.rows, columns: field('sales') });
+    const results = await executePlan(plan, reference(repeatedRows.map(row => ({ ...row, weight: row.weight * 1e6 }))));
+    const formats = { tick: String };
+    const model = buildModel(plan, results, { width: 420, height: 341 }, formats);
+    const grid = await worksheetImageGrid(model, results, lightTheme, 'svg', formats);
+    const plots = grid.charts.map(cell => plot(cell.data));
+    assert.notEqual(plots[0].left, plots[1].left);
+    assert.ok(plots.every(p => Math.abs(p.width - model.columns.size) < 1e-6 && Math.abs(p.height - model.rows.size / 2) < 1e-6));
+});
+
+test('the local tick strips between repeated rows and columns stay outside the exported plot', async () => {
+    const plan = compileWorksheet({ ...repeated, rows: matrix.rows, scaleScope: 'pane' });
+    const results = await executePlan(plan, reference(repeatedRows.map(row => ({ ...row, weight: row.weight * 1e6 }))));
+    const model = buildModel(plan, results, { width: 600, height: 340 });
+    assert.ok(model.columns.gap && model.rows.gap);
+    const grid = await worksheetImageGrid(model, results, lightTheme, 'svg');
+    assert.equal(grid.charts.length, 10);
+    for (const cell of grid.charts) {
+        const body = plot(cell.data);
+        assert.ok(Math.abs(body.width - model.columns.groups[cell.colIndex].size) < 1e-6);
+        assert.ok(Math.abs(body.height - model.rows.groups[cell.rowIndex].size) < 1e-6);
+        assert.equal(symbols(cell.data), repeatedRows.length);
+    }
+});
+
+test('fitted and stretched mixed columns retain their different plot widths and the original row height', async () => {
+    for (const fit of ['both', undefined] as const) {
+        const plan = compileWorksheet({ ...matrix, fit, rows: field('profit'), columns: concat(field('region'), matrix.columns) });
+        const results = await executePlan(plan, reference(repeatedRows));
+        const model = buildModel(plan, results, { width: 650, height: 340 });
+        assert.notEqual(model.columns.groups[0].size, model.columns.groups[1].size);
+        const grid = await worksheetImageGrid(model, results, lightTheme, 'svg');
+        for (const cell of grid.charts) {
+            const body = plot(cell.data);
+            assert.ok(Math.abs(body.width - model.columns.groups[cell.colIndex].size) < 1e-6);
+            assert.ok(Math.abs(body.height - model.rows.size) < 1e-6);
+        }
+    }
+});
+
 test('a repeated box with one missing distribution keeps its color and the other category slots', async () => {
     const spec: WorksheetSpec = {
         ...matrix, mark: 'boxplot', color: 'region', rows: concat(field('sales'), field('cost')), columns: field('category'),
@@ -222,4 +317,21 @@ test('repeated boxes keep the shared group range and step when a cell has fewer 
     const cell = buildModel({ ...plan, rows: [plan.rows[1]], bindings: [plan.bindings[1]] }, result, { width: 0, height: 0, boxSource: full });
     assert.deepEqual(cell.columns.leaves[0].scale!.domain, full.columns.leaves[0].scale!.domain);
     assert.equal(cell.columns.leaves[0].scale!.step, full.columns.leaves[0].scale!.step);
+});
+
+test('fractional repeated plots keep exact coordinates inside integral SVG cell boundaries', async () => {
+    const plan = compileWorksheet({ ...repeated, rows: matrix.rows, size: 'profit', opacity: 'weight', shape: 'region' });
+    const results = await executePlan(plan, reference(repeatedRows));
+    const { frame } = buildModel(plan, results);
+    const model = buildModel(plan, results, { width: frame.left + 501 + frame.right, height: frame.top + 337 + frame.bottom });
+    const grid = await worksheetImageGrid(model, results, lightTheme, 'svg');
+    assert.equal(grid.charts.length, 10);
+    for (const cell of grid.charts) {
+        const body = plot(cell.data);
+        assert.ok(Math.abs(body.width - model.columns.size / 5) < 1e-6);
+        assert.ok(Math.abs(body.height - model.rows.size / 2) < 1e-6);
+        assert.ok(Number.isInteger(cell.width) && Number.isInteger(cell.height));
+        assert.ok(cell.data.includes(`width="${cell.width}" height="${cell.height}"`));
+        assert.equal(symbols(cell.data), repeatedRows.length);
+    }
 });
