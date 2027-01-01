@@ -1,4 +1,5 @@
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
+import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IRow } from '../../interfaces';
 import { chartToQuery } from '../../utils/workflow';
 import { chartToWorksheet, markFields } from './adapter';
@@ -186,4 +187,28 @@ test('independent Shape domains and legends use the aggregate alias in every pan
     for (const [i, pair] of [[4, 2], [10, 7], [30, 40]].entries()) {
         for (const value of pair) expect(byValue.get(value)).toBe(['circle', 'square', 'triangle-up'][i]);
     }
+});
+
+test.each([dim(MEA_KEY_ID), mea(MEA_VAL_ID)])('an unpaired $fid on an undrawn channel cannot block an otherwise complete chart', async orphan => {
+    for (const geom of ['rect', 'arc']) {
+        const partial = geom === 'rect' ? { ...axes, shape: [orphan] } : { theta: [mea('Sales')], color: [dim('Cat')], size: [orphan] };
+        const c = chart(partial, { geoms: [geom] });
+        const adapted = chartToWorksheet(c);
+        expect(adapted.error).toBeUndefined();
+        expect(adapted.notes.join(' ')).toMatch(/not drawn/);
+        expect(adapted.spec?.fold).toBeUndefined();
+        const { marks, csv } = await drawn(c, data);
+        expect(marks).toHaveLength(3);
+        expect(csv[0]).not.toContain(orphan.fid);
+    }
+});
+
+test('an unavailable aggregate on retained Shape leaves the chart and its real grouping key usable', async () => {
+    const missing = { ...mea('Missing'), aggName: 'expr' as const };
+    const c = chart({ ...axes, shape: [missing] }, { geoms: ['rect'] });
+    const { plan, marks } = await drawn(c, data);
+    expect(plan.tasks[0].groupBy).toEqual(['Cat']);
+    expect(marks).toHaveLength(3);
+    expect(chartToWorksheet(c).viewMeasures.map(f => f.fid)).toEqual(['Sales']);
+    expect(chartToWorksheet(chart({ ...axes, shape: [missing] }, { geoms: ['point'] })).error).toMatch(/no expression/);
 });

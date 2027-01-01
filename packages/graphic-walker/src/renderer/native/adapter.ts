@@ -117,7 +117,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
 
     function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {
-        used.push(f);
+        const made = makeInstance(id, f, position);
+        if (!('error' in made)) used.push(f);
+        return made;
+    }
+    function makeInstance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {
         if (isMeasure(f)) {
             if (!aggregated) return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', zero });
             const aggregate = f.aggName ?? 'sum';
@@ -254,13 +258,22 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
+        const retained = channel === 'size' ? unsized
+            : channel === 'shape' && mark !== 'point' && mark !== 'circle' && mark !== 'trail' && mark !== 'line';
+        if (retained) {
+            notes.push(`${channel === 'size' ? 'Size' : 'Shape'} is not drawn on ${mark} marks.`);
+            // The query drops an unpaired virtual field. A stale pill here must
+            // not start a fold or invalidate the mark's actual coordinates.
+            const partner = f.fid === MEA_VAL_ID ? MEA_KEY_ID : f.fid === MEA_KEY_ID ? MEA_VAL_ID : undefined;
+            if (partner && !all.some(other => other.fid === partner)) continue;
+        }
         const made = instance(channel, f, channel === 'shape' ? 'encoding' : 'channel');
-        if ('error' in made) return result(made);
-        if (channel === 'size' && unsized) {
-            notes.push(`Size is not drawn on ${mark} marks.`);
-            tooltip.push(made.id);
-        } else if (channel === 'shape' && mark !== 'point' && mark !== 'circle' && mark !== 'trail' && mark !== 'line') {
-            notes.push(`Shape is not drawn on ${mark} marks.`);
+        if ('error' in made) {
+            if (!retained) return result(made);
+            notes.push(made.error);
+            continue;
+        }
+        if (retained) {
             tooltip.push(made.id);
         } else {
             if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape uses a symbol per distinct value. Use Size to show magnitude.`);
