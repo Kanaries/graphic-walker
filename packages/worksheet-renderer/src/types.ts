@@ -69,6 +69,12 @@ export interface WorksheetSpec {
     rows: AxisExpr;
     columns: AxisExpr;
     /**
+     * Draw all branches from one projection of the source rows. The axes and mark
+     * channels must be unaggregated. A field list sets the preferred column order,
+     * limited to the fields actually drawn. Member ordering can still ask for totals.
+     */
+    shareRawRows?: boolean | string[];
+    /**
      * point is a hollow circle, circle a filled one, tick a short line across the value axis.
      * area fills from the start of each mark's interval to its end, joined along the other axis.
      * arc draws one pie per cell of the table; rows and columns then take dimensions only.
@@ -289,6 +295,8 @@ export interface PaneMark {
     end: number;
     /** Sum of the raw Y values at this X position in this pane. */
     stackTotal?: number;
+    /** Sum of absolute angle values for a signed pie, or zero if the pie has no angular extent. */
+    magnitudeTotal?: number;
     /** Under a normalized stack: the mark's share of its pile, between 0 and 1. */
     share?: number;
     /** Set on the one mark that stands for a whole box. Its record holds the dimensions and the median. */

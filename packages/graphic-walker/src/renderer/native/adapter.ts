@@ -270,9 +270,15 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     for (const unused of ['theta', 'radius'] as const) if (layout.scale?.[unused] && Object.keys(layout.scale[unused]!).length) notes.push(`The ${unused} scale is not applied.`);
     if (layout.useSvg) notes.push('The sheet is always drawn on a canvas.');
 
+    // Visual continuity does not imply that a column is a measure. For example, dates
+    // belong with the dimensions in the editor's raw table even on a continuous axis.
+    const repeated = !aggregated && (rows.measures > 1 || columns.measures > 1);
+    const projected = repeated ? viewEncodingKeys(geom).flatMap<IViewField>(key => encodings[key]) : [];
     const spec: WorksheetSpec = {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
+        // Every repeated raw axis reads the same records, including duplicates.
+        ...(repeated ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
         mark, color, detail, text, angle, ...channels,
         // 'zero' is the editor's older name for a plain stack. Only bars and areas pile up.
         stack: layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
