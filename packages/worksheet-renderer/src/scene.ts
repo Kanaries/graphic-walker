@@ -340,8 +340,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const slots = sizeScale && model.boxSlotCount ? model.boxSlotCount : count;
                 const room = step * metrics.barFill / slots;
                 const available = slots > 1 ? room - Math.min(1, room / 4) : room;
-                const thickness = sized && sizeRange ? Math.min(available, Math.max(1, inRange(sizeRange, sizeLevel)))
-                    : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1);
+                // Fit and the automatic sheet limit can leave less than one pixel per group.
+                const thickness = Math.max(1, sized && sizeRange ? Math.min(available, inRange(sizeRange, sizeLevel))
+                    : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1));
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
                 const reach = mark.outlier ? 4 : thickness / 2;
                 if (center + reach < (flat ? top : left) || center - reach > (flat ? axisY : bodyRight)) continue;

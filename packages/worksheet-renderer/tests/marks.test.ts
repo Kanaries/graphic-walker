@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compileWorksheet } from '../src/compiler';
+import { compileWorksheet, executePlan } from '../src/compiler';
+import { buildModel } from '../src/model';
 import { metrics } from '../src/layout';
 import { field, nest, type Row, type WorksheetSpec } from '../src/types';
-import { fields, fullScene, model, near } from './helpers';
+import { fields, fullScene, model, near, reference } from './helpers';
 
 const instances = {
     ...fields(['region', 'category', 'segment', 'name'], { sum: ['value', 'sum'] }),
@@ -320,6 +321,18 @@ test('large group counts bound automatic expansion and cull slots outside the vi
     const scene = buildScene(m, { x: 200, y: 0, width: 300, height: 500 });
     const ids = new Set(scene.items.filter(p => p.selection).map(p => p.selection!.id));
     assert.ok(ids.size > 0 && ids.size < 1000);
+    assert.ok(scene.items.filter(p => p.selection && p.height === 2).every(p => p.width! >= 1));
+});
+
+test('fitting dense boxes to a narrow sheet leaves each body at least one pixel wide', async () => {
+    const plan = compileWorksheet({ ...byWeight, color: 'weight', fit: 'both' });
+    const data = Array.from({ length: 100 }, (_, weight) =>
+        [1, 2, 3, 4, 5].map(value => ({ category: 'a', weight, value }))).flat();
+    const m = buildModel(plan, await executePlan(plan, reference(data)), { width: 200, height: 300 });
+    const rects = fullScene(m).items.filter(p => p.selection && p.kind === 'rect' && p.height! > 2);
+    const bodies = rects.filter(p => p.width! >= 1);
+    assert.equal(bodies.length, 100);
+    assert.equal(rects.filter(p => p.width! < 1).length, 200);
 });
 
 test('a categorical member with no finite observation has no summary, header or selectable box', async () => {
