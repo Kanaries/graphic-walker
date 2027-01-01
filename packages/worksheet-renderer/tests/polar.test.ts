@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { field, type WorksheetSpec } from '../src/types';
+import { field, resultKey, type WorksheetSpec } from '../src/types';
+import { compileWorksheet } from '../src/compiler';
+import { buildModel } from '../src/model';
 import { buildScene } from '../src/scene';
 import { sectorGeometry } from '../src/polar';
 import { sceneToSVG } from '../src/vegaBackend';
@@ -360,13 +362,89 @@ test('centering a single measure fills each independent pie and centers shared f
     }
 });
 
-test('unstacked polar order respects radii clipped to the facet boundary', async () => {
-    const spec: WorksheetSpec = { ...arc, stack: false, columns: field('region'), scales: { radius: { range: [0, 240] } } };
+test('unstacked polar order keeps relative areas when a shared range exceeds the facet boundary', async () => {
+    const spec: WorksheetSpec = { ...arc, stack: false, columns: field('region'), pane: { width: 160, height: 160 }, scales: { radius: { range: [0, 240] } } };
     const m = await model(spec, [
         { region: 'East', category: 'A', value: 20, cost: 10 }, { region: 'East', category: 'B', value: 27, cost: 5 },
         { region: 'West', category: 'C', value: 27, cost: 5 },
     ]);
     const shapes = slices(m);
-    assert.deepEqual(shapes.map(p => p.selection!.values.category), ['B', 'A', 'C']);
-    assert.equal(shapes[0].path!.match(/A([^,]+),/)![1], shapes[1].path!.match(/A([^,]+),/)![1]);
+    assert.deepEqual(shapes.map(p => p.selection!.values.category), ['A', 'B', 'C']);
+    assert.deepEqual(shapes.map(s => visibleRadii(s.path!)[1]), [79.5, 39.75, 39.75]);
+});
+
+const visibleRadii = (path: string) => {
+    const arcs = [...path.matchAll(/A([^,]+),/g)].map(m => Number(m[1]));
+    assert.ok(arcs.length && arcs.every(Number.isFinite));
+    return [arcs[0] === arcs.at(-1) ? 0 : arcs.at(-1)!, arcs[0]];
+};
+
+test('radial bins keep equal widths through the final edge inside a single cell and in shared facets', async () => {
+    for (const count of [3, 10]) for (const facets of [false, true]) {
+        const rows = Array.from({ length: count }, (_, i) => ({
+            value: 1, category: String(i), region: 'A', bin: [i * 10, (i + 1) * 10],
+        }));
+        if (facets) rows.push({ ...rows[0], region: 'B' });
+        const m = await model({ ...arc, radius: 'bin', pane: { width: 504, height: 504 }, ...(facets && { columns: field('region') }) }, rows);
+        const rings = slices(m).map(p => visibleRadii(p.path!));
+        assert.equal(rings.length, rows.length);
+        const step = rings[0][1];
+        assert.ok(step > 230 / count && step <= 251.5 / count + 1e-6);
+        rings.forEach(([inner, outer], i) => {
+            assert.ok(Math.abs(outer - inner - step) < 1e-6);
+            assert.ok(Math.abs(outer - step * (i % count + 1)) < 1e-6);
+        });
+    }
+});
+
+test('an outlying radius keeps the ratios, source values and stroke inside the exported sheet', async () => {
+    const data = [22, 9, 5].map((cost, i) => ({ cost, value: 1, category: String(i) }));
+    const m = await model({ ...arc, scales: { radius: { max: 15 } } }, data);
+    const shapes = slices(m);
+    const drawn = shapes.map(p => visibleRadii(p.path!)[1]);
+    assert.equal(drawn.length, 3);
+    assert.ok(drawn[0] + .5 <= Math.min(m.rows.size, m.columns.size) / 2 + 1e-6);
+    for (const [i, { cost }] of data.entries()) {
+        assert.ok(Math.abs(drawn[i] / drawn[0] - cost / 22) < 1e-6);
+        assert.equal(shapes[i].selection!.values.cost, cost);
+    }
+    const svg = await sceneToSVG(fullScene(m));
+    assert.ok(!/NaN|Infinity/.test(svg));
+});
+
+test('dense radius-only rings leave their fill visible between neighbouring outlines', async () => {
+    const data = Array.from({ length: 500 }, (_, i) => ({ category: String(i), cost: 10 }));
+    const m = await model({ ...arc, angle: undefined }, data);
+    const shapes = slices(m);
+    assert.equal(shapes.length, 500);
+    for (const shape of shapes) {
+        const [inner, outer] = visibleRadii(shape.path!);
+        assert.ok(outer - inner > 0);
+        assert.ok(!shape.stroke || shape.strokeWidth! < outer - inner);
+    }
+});
+
+test('a host returning aggregate measures as BigInt keeps the corresponding slices', () => {
+    const value = { ...arc.instances.value, aggregate: 'sum' as const };
+    const plan = compileWorksheet({ ...arc, radius: undefined, instances: { ...arc.instances, value } });
+    const data = [{ category: 'A', [resultKey(value)]: BigInt(5) }, { category: 'B', [resultKey(value)]: BigInt(3) }];
+    const m = buildModel(plan, new Map([[plan.tasks[0].id, data]]));
+    assert.equal(slices(m).length, 2);
+    assert.deepEqual(m.panes[0].marks.map(m => m.end - m.start), [5 / 8, 3 / 8]);
+});
+
+test('tied aggregate colors and normalized radius bands accept host integer measures', () => {
+    const value = { ...arc.instances.value, aggregate: 'sum' as const };
+    const cost = { ...arc.instances.cost, aggregate: 'sum' as const };
+    for (const radius of [undefined, 'cost']) {
+        const plan = compileWorksheet({ ...arc, color: 'value', detail: ['category'], stack: 'normalize',
+            radius, instances: { ...arc.instances, value, cost } });
+        const data = ['A', 'B'].map(category => ({ category, [resultKey(value)]: BigInt(5), [resultKey(cost)]: BigInt(4) }));
+        const m = buildModel(plan, new Map([[plan.tasks[0].id, data]]));
+        const numeric = data.map(row => ({ category: row.category, [resultKey(value)]: 5, [resultKey(cost)]: 4 }));
+        const reference = buildModel(plan, new Map([[plan.tasks[0].id, numeric]]));
+        assert.deepEqual(angles(m), angles(reference));
+        assert.deepEqual(radii(m), radii(reference));
+        assert.equal(slices(m).length, 2);
+    }
 });

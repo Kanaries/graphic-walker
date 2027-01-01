@@ -3,7 +3,6 @@ import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opac
 import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { isBin, valueKey } from './keys';
-import { sectorInCell } from './polar';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { boxFields, cartesianStack } from './model';
@@ -185,7 +184,6 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const textField = spec.mark === 'text' && spec.text ? spec.instances[spec.text] : undefined;
     // On other marks the text field is a label next to the mark. A box stands for many records and gets none.
     const labelField = spec.mark !== 'text' && spec.mark !== 'boxplot' && spec.text ? spec.instances[spec.text] : undefined;
-    const geometry = spec.mark === 'arc' ? sectorInCell(spec, rows, columns) : undefined;
     const polarFields = spec.mark === 'arc' ? [spec.angle, spec.radius] : [];
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
@@ -367,18 +365,6 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 return;
             }
         };
-        // A stack at an exact time can be thinner than its labels. Use the space
-        // beside it only when the label stays on this side of the next midpoint.
-        const besideDate = (leaf: AxisLeaf, thickness: number, span: number, x: number, y: number) => {
-            if (!dateBar || unit || !leaf.scale || (range && !inside(range, x, y))) return false;
-            const { domain } = leaf.scale;
-            // Exact raw dates use pixel padding and have no layout step. Measure
-            // their gaps from real dates without widening the axis or the bars.
-            const step = leaf.scale.step ?? rawGap;
-            const gap = step === Infinity ? Infinity : Math.abs(along(leaf, domain[0] + step) - along(leaf, domain[0]));
-            const widest = sizeRange ? Math.max(thickness, ...sizeRange) : thickness;
-            return gap >= widest + 2 * (span + 4);
-        };
         const labelOf = (record: Record<string, unknown>) => {
             const raw = record[resultKey(labelField!)];
             if (raw == null) return '';
@@ -387,17 +373,30 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const sectorLabels = new Map<string, (Sector & { x: number; y: number; color: string; label: string; width: number })[]>();
         // With aggregate positions, Color alone does not imply several bars share a stack.
         const counts = new Map<number, number>();
-        const dateStack = dateBar && !!lengthAxis && !!stack;
-        if ((aggregateBar || dateStack) && labelField) for (const mark of pane.marks) {
+        const datePosition = dateBar && !!lengthAxis;
+        const intervalPosition = datePosition || ((binX || binY) && !!lengthAxis);
+        const intervalOnY = intervalPosition && lengthAxis === 'x';
+        if ((aggregateBar || intervalPosition) && labelField) for (const mark of pane.marks) {
             if (!Number.isFinite(mark.end)) continue;
-            const at = positionValue(dateStack && dateY ? yField! : xField!, mark.record);
+            const at = positionValue(intervalOnY ? yField! : xField!, mark.record);
             if (Number.isFinite(at)) counts.set(at, (counts.get(at) ?? 0) + 1);
         }
-        let rawGap = Infinity;
-        if (dateStack && !unit && counts.size > 1) {
-            const dates = [...counts.keys()].sort((a, b) => a - b);
-            for (let i = 1; i < dates.length; i++) rawGap = Math.min(rawGap, dates[i] - dates[i - 1]);
+        // A thin date bar can carry its label beside it. Check each side in
+        // screen order. One close pair must not suppress labels on other dates.
+        const gaps = new Map<number, [number, number]>();
+        if (datePosition && !unit && counts.size) {
+            const leaf = dateY ? pane.yAxis ?? rows.leaves[pane.row.start] : pane.xAxis ?? columns.leaves[pane.column.start];
+            const dates = [...counts.keys()].map(t => dateY ? py(leaf, t) : px(leaf, t)).sort((a, b) => a - b);
+            dates.forEach((p, i) => gaps.set(p, [p - (dates[i - 1] ?? -Infinity), (dates[i + 1] ?? Infinity) - p]));
         }
+        const besideDate = (side: 0 | 1, thickness: number, span: number, x: number, y: number) => {
+            const gap = gaps.get(dateY ? y : x)?.[side];
+            if (!gap || (range && !inside(range, x, y))) return false;
+            const widest = sizeRange ? Math.max(thickness, ...sizeRange) : Math.max(thickness, metrics.aggregateBarWidth);
+            // Text spans [baseline - 10, baseline + 2]. A horizontal bar
+            // leaves a pixel above and below its label, including at 20px steps.
+            return gap >= widest + span + (dateY ? 2 : 8);
+        };
         const cellsToPaint: { x: number; y: number; width: number; height: number; color: string;
             label: string; labelWidth: number; extra: Partial<Primitive> }[] = [];
         for (const mark of pane.marks) {
@@ -477,14 +476,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const fade = alpha * (selecting && !selected ? dimmed : 1);
             if (fade < 1) extra.opacity = fade;
             if (spec.mark === 'arc') {
-                const { start, end, inner, outer } = geometry!(mark);
+                if (!mark.sector) continue;
+                const { start, end, inner, outer } = mark.sector;
                 if (![inner, outer, start, end].every(Number.isFinite)) continue;
                 if (mark.angleShare !== undefined) {
                     const shareLabel = mark.magnitudeTotal === undefined ? words.share
                         : `${words.magnitudeShare ?? words.share} (${format.tooltipNumber(mark.magnitudeTotal)})`;
                     extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.angleShare)}`;
                 }
-                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
+                // A paper-coloured stroke on both sides can erase the entire
+                // fill of a thin ring or sliver, especially in a raw chart.
+                const outline = outer - inner >= 2 && (end - start) * 2 * Math.PI * outer >= 2
+                    ? { stroke: ink.paper, strokeWidth: 1 } : {};
+                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, ...outline, ...extra });
                 if (labelField && outer > inner && end > start && fade > 0) {
                     const key = `${mark.row}|${mark.column}`;
                     const sectors = sectorLabels.get(key) ?? [];
@@ -596,7 +600,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A single bar is labelled past its end, or just inside the end when there is no room.
                 const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
                     : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0)
-                        || (dateStack && (counts.get(dateY ? yValue : xValue) ?? 0) > 1);
+                        || (intervalPosition && !!stack && (counts.get(intervalOnY ? yValue : xValue) ?? 0) > 1);
                 const forward = mark.end >= mark.start;
                 // Zero on a log axis is drawn at the edge nearest zero. Test the true end
                 // before giving an in-range bar a minimum half pixel of length inward.
@@ -613,26 +617,33 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     const inward = a === b && mark.start === domain[1];
                     bar((logBase && !forward) || inward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
-                    const beside = !!label && piled && !fits && width >= labelWidth + 8 && besideDate(rowLeaf, thickness, 12, (a + b) / 2, y);
-                    if (label) write(label, labelWidth, piled ? [
-                        fits && { x: (a + b) / 2, y: y + 4, align: 'center', fill: inkOn(color) },
-                        beside && { x: (a + b) / 2, y: y - thickness / 2 - 4, align: 'center' },
-                        beside && { x: (a + b) / 2, y: y + thickness / 2 + 12, align: 'center' },
-                    ]
-                        : [{ x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' }, fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) }]);
+                    if (label) {
+                        const at = piled ? (a + b) / 2 : end - out * (labelWidth / 2 + 4);
+                        const beside = !fits && width >= labelWidth + 8;
+                        write(label, labelWidth, [
+                            !piled && { x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' },
+                            piled && fits && { x: at, y: y + 4, align: 'center', fill: inkOn(color) },
+                            !piled && fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) },
+                            beside && besideDate(0, thickness, 12, at, y) && { x: at, y: y - thickness / 2 - 3, align: 'center' },
+                            beside && besideDate(1, thickness, 12, at, y) && { x: at, y: y + thickness / 2 + 11, align: 'center' },
+                        ]);
+                    }
                 } else {
                     const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end);
                     const height = Math.max(.5, Math.abs(b - a));
                     const inward = a === b && mark.start === domain[0];
                     bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
-                    const beside = !!label && piled && !fits && height >= 14 && besideDate(columnLeaf, thickness, labelWidth, x, (a + b) / 2);
-                    if (label) write(label, labelWidth, piled ? [
-                        fits && { x, y: (a + b) / 2 + 4, align: 'center', fill: inkOn(color) },
-                        beside && { x: x + thickness / 2 + 4, y: (a + b) / 2 + 4, align: 'left' },
-                        beside && { x: x - thickness / 2 - 4, y: (a + b) / 2 + 4, align: 'right' },
-                    ]
-                        : [{ x, y: forward ? end - 4 : end + 12, align: 'center' }, fits && { x, y: forward ? end + 12 : end - 4, align: 'center', fill: inkOn(color) }]);
+                    if (label) {
+                        const at = piled ? (a + b) / 2 : end + (forward ? 8 : -8);
+                        const beside = !fits && height >= 14;
+                        write(label, labelWidth, [
+                            !piled && { x, y: forward ? end - 4 : end + 12, align: 'center' },
+                            fits && { x, y: at + 4, align: 'center', fill: inkOn(color) },
+                            beside && besideDate(1, thickness, labelWidth, x, at) && { x: x + thickness / 2 + 4, y: at + 4, align: 'left' },
+                            beside && besideDate(0, thickness, labelWidth, x, at) && { x: x - thickness / 2 - 4, y: at + 4, align: 'right' },
+                        ]);
+                    }
                 }
             } else if (spec.mark === 'text') {
                 // In a cell the number is written in full; along a value axis it is abbreviated like a tick.
@@ -641,9 +652,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const cell = !xContinuous && !yContinuous;
                 const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
-                text('body', x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown, { align: 'center', fill: colorField ? color : ink.text, fontSize, ...extra });
-            } else if (spec.mark === 'rect' || (noAxes && (spec.mark === 'bar' || spec.mark === 'area'))) {
-                // With no position or length, bars and areas occupy the cell as well.
+                const list = noAxes && (f?.display === 'discrete' || columnLeaf.size > bodyRight - left);
+                text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown,
+                    { align: list ? 'left' : 'center', fill: colorField ? color : ink.text, fontSize, ...extra });
+            } else if (noAxes && (spec.mark === 'rect' || spec.mark === 'bar' || spec.mark === 'area')) {
+                // Every record shares this centre. Paint the widest cells first
+                // so smaller records can still be selected and labelled.
+                const side = (step: number) => sized && sizeRange ? fitSize(step, sizeLevel, sizeRange)
+                    : (step - 1) * (sized ? .3 + .7 * sizeLevel : 1);
+                cellsToPaint.push({ x, y, width: side(columnLeaf.size), height: side(rowLeaf.size), color, label, labelWidth, extra });
+            } else if (spec.mark === 'rect') {
                 // A cell mark fills its member step; on a value axis it stays a small square.
                 // Sized cells keep their place in the grid and shrink towards their center.
                 const share = sized ? 0.3 + 0.7 * sizeLevel : 1;
@@ -667,7 +685,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     ? [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]
                     : [{ x, y: y - 6, align: 'center' }]);
             } else {
-                const area = sized ? areaAt(sizeLevel, sizeRange) : 44, reach = Math.sqrt(area / Math.PI) + 3;
+                // With no axis a line becomes a dot. The line range specifies
+                // its diameter, while a point range measures area.
+                const area = !sized ? 44 : noAxes && spec.mark === 'line' && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) ** 2
+                    : areaAt(sizeLevel, sizeRange);
+                const reach = Math.sqrt(area / Math.PI) + 3;
                 // A point is hollow, with a transparent fill so the inside still takes the pointer. A circle is filled.
                 items.push(spec.mark === 'point' && !ink.pointFilled ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: ink.pointStrokeWidth ?? 1.5, ...extra }
                     : { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: color, ...extra });

@@ -14,7 +14,7 @@ function valid(field: FieldInstance, mark: PaneMark) {
     if (field.scale === 'bin') return isBin(raw);
     if (field.scale === 'time') return Number.isFinite(positionValue(field, mark.record));
     if (field.display === 'discrete') return true;
-    return (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) && Number.isFinite(positionValue(field, mark.record));
+    return (typeof raw === 'number' || typeof raw === 'bigint' || (typeof raw === 'string' && raw.trim() !== '')) && Number.isFinite(positionValue(field, mark.record));
 }
 
 function coordinate(spec: WorksheetSpec, axis: Coordinate) {
@@ -54,22 +54,6 @@ export function sectorGeometry(spec: WorksheetSpec) {
         const [a, b] = interval(radial, radius, r0, r1);
         const [from, to] = spec.radius && !spec.angle ? [0, turn] : interval(theta, turn, mark.start, mark.end);
         return { start: from / turn, end: to / turn, inner: Math.max(0, a), outer: Math.max(0, b) };
-    };
-}
-
-/** Both paint order and rendering must use the visible part of the sector. */
-export function sectorInCell(spec: WorksheetSpec, rows: AxisLayout, columns: AxisLayout) {
-    const geometry = sectorGeometry(spec);
-    const multiple = rows.leaves.length > 1 || columns.leaves.length > 1;
-    return (mark: PaneMark) => {
-        const half = Math.min(columns.leaves[mark.column].size, rows.leaves[mark.row].size) / 2;
-        const sector = geometry(mark, Math.max(4, half - 10));
-        // A custom range can extend past the padding. Keep the rim and its stroke inside the facet.
-        if (multiple) {
-            sector.inner = Math.min(sector.inner, half - .5);
-            sector.outer = Math.min(sector.outer, half - .5);
-        }
-        return sector;
     };
 }
 
@@ -207,28 +191,50 @@ export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: Workshee
             } else quantities(marks, channel, spec, place);
         }
     }
+
+    // A final bin can extend beyond the domain of its lower bounds. A manual
+    // domain can also leave an outer radius above one. Fit every ring using
+    // the same factor as its peers, so adjacent bands keep their thickness
+    // and shared facets remain comparable. Use the final layout, never the
+    // scrolled window, and leave room for the one-pixel outline.
+    const geometry = sectorGeometry(spec);
+    const radial = channels.find(c => c.axis === 'radius');
+    for (const marks of radial?.sets ?? [all]) {
+        let fit = 1;
+        for (const mark of marks) {
+            if (!Number.isFinite(mark.start)) continue;
+            const half = Math.min(columns.leaves[mark.column].size, rows.leaves[mark.row].size) / 2;
+            const sector = geometry(mark, Math.max(4, half - 10));
+            if (!Number.isFinite(sector.outer) || !Number.isFinite(sector.inner)) continue;
+            mark.sector = sector;
+            if (sector.outer > half - .5) fit = Math.min(fit, Math.max(0, half - .5) / sector.outer);
+        }
+        if (fit < 1) for (const { sector } of marks) if (sector) {
+            sector.inner *= fit;
+            sector.outer *= fit;
+        }
+    }
     // A nonlinear radius disables stacking even on the default setting.
     // Keep the original paint order for two measures unless stacking was explicitly turned off.
     if ((!angle || spec.stack === false) && channels.some(c => c.field && !c.stack && !positionedAngle(c.field))) {
-        orderOverlaps(spec, panes, channels, rows, columns);
+        orderOverlaps(panes, channels);
     }
 }
 
 // Only reorder sectors that share a baseline in the same cell and band.
 // Use the area after projection: either channel can be reversed, and a smaller
 // sector can be completely hidden even when both channels are measures.
-function orderOverlaps(spec: WorksheetSpec, panes: Pane[], channels: Channel[], rows: AxisLayout, columns: AxisLayout) {
-    const geometry = sectorInCell(spec, rows, columns);
+function orderOverlaps(panes: Pane[], channels: Channel[]) {
     for (const pane of panes) {
         const groups = new Map<string, { index: number; mark: PaneMark; area: number }[]>();
         pane.marks.forEach((mark, index) => {
-            if (!Number.isFinite(mark.start)) return;
+            if (!mark.sector) return;
             let key = cell(mark);
             for (const { axis, field, zero } of channels) {
                 if (positionedAngle(field)) key += ':' + (axis === 'theta' ? [mark.start, mark.end] : mark.radii!).join(',');
                 else if (zero) key += positionValue(field!, mark.record) < 0 ? '-' : '+';
             }
-            const { start, end, inner, outer } = geometry(mark);
+            const { start, end, inner, outer } = mark.sector;
             const area = Math.min(1, end - start) * (outer * outer - inner * inner);
             const group = groups.get(key) ?? [];
             group.push({ index, mark, area });
