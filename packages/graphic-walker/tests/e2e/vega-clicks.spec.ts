@@ -107,3 +107,44 @@ test('date-only strings on Text still select the right bar group', async ({ page
     await expect(rows).toHaveCount(2);
     await expect.poll(() => page.evaluate(() => window.gw.selected())).toMatchObject({ Region: 'East', Recorded: '2024-01-05' });
 });
+
+for (const geom of ['area', 'trail'] as const) {
+    test(`Vega ${geom} keeps the facet and opacity group across dates on Canvas`, async ({ page }) => {
+        await page.goto('/tests/e2e/native-renderer.html?series');
+        await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await page.evaluate(geom => window.gw.load([{
+            name: 'Dated sales', renderer: 'vega-lite', geom, useSvg: true, aggregate: true,
+            rows: ['Region', 'Sales'], columns: ['Recorded'], opacity: ['Category'],
+            ...(geom === 'area' ? { text: ['Subcategory'] } : { sizeFields: ['Subcategory'] }),
+        }]), geom);
+        const path = page.locator(`.vega-embed svg .mark-${geom}.role-mark path[aria-label*="East"][aria-label*="Category: A"]`);
+        await expect(path).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        // Use a painted position inside the path, then click the same location on Canvas.
+        const position = await path.evaluate(mark => {
+            const root = mark.getRootNode() as ShadowRoot;
+            const box = mark.getBoundingClientRect();
+            const origin = mark.closest('svg')!.getBoundingClientRect();
+            for (const fraction of [.5, .3, .1]) {
+                const x = Math.round(box.x + box.width * fraction);
+                for (let y = Math.ceil(box.y); y <= box.bottom; y++) {
+                    if (root.elementFromPoint(x, y) === mark && root.elementFromPoint(x, y + 2) === mark) {
+                        return { x: x - origin.x, y: y + 1 - origin.y };
+                    }
+                }
+            }
+            throw new Error('No visible point inside the series');
+        });
+        await page.evaluate(() => window.gw.setDisplay('useSvg', false));
+        const canvas = page.locator('.vega-embed canvas');
+        await expect(canvas).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        await canvas.click({ position });
+        await page.getByText('View Data', { exact: true }).click();
+        expect(await page.evaluate(() => window.gw.selected())).toEqual({ Region: 'East', Category: 'A' });
+        const rows = page.getByRole('dialog').locator('tbody tr');
+        await expect(rows).toHaveCount(3);
+        await expect(rows.filter({ hasText: 'a1' })).toHaveCount(2);
+        await expect(rows.filter({ hasText: 'a2' })).toHaveCount(1);
+    });
+}

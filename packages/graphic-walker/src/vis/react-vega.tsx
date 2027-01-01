@@ -9,7 +9,7 @@ import { IViewField, IRow, IStackMode, VegaGlobalConfig, IVegaChartRef, IChannel
 import { getVegaTimeFormatRules } from './temporalFormat';
 import canvasSize from 'canvas-size';
 import { Errors, useReporter } from '../utils/reportError';
-import { restoreSelection } from './spec/selection';
+import { imputedPathMember, restoreSelection } from './spec/selection';
 import { toVegaSpec } from '../lib/vega';
 import { addMissingTooltipFormat, formatNumberOrNull, formatTimeOrNull } from './spec/tooltip';
 import { useResizeDetector } from 'react-resize-detector';
@@ -95,7 +95,7 @@ interface ReactVegaProps {
     layoutMode: string;
     width: number;
     height: number;
-    onGeomClick?: (values: any, e: any) => void;
+    onGeomClick?: (values: any, e: any, member?: IRow) => void;
     vegaConfig: VegaGlobalConfig;
     /** @default "en-US" */
     locale?: string;
@@ -310,7 +310,13 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
                 view.runAsync().then(() => {
                     if (vegaRefs.current[index]?.view !== view) return;
                     const values = view.signal(SELECTION_NAME);
-                    if (values && Object.keys(values).length) clickHandler.current?.(restoreSelection(values, specs[index].usermeta?.gwSelection), event);
+                    if (!values || !Object.keys(values).length) return;
+                    const aliases = specs[index].usermeta?.gwSelection;
+                    // A newly clicked path cannot supply keys for a previous Shift selection.
+                    const member = values.vlPoint?.or?.length === 1
+                        ? imputedPathMember(item.mark.items, specs[index].params[0].select.fields, aliases)
+                        : undefined;
+                    clickHandler.current?.(restoreSelection(values, aliases), event, member);
                 }).catch(error => console.warn(error));
             });
         }

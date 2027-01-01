@@ -620,7 +620,7 @@
         "group_hint": "This box contains several groups that passed the aggregate filter. Choose a group to see its rows.",
         "groups_loading": "Loading matching groups…",
         "groups_failed": "Could not load the matching groups.",
-        "incomplete_group": "This selection does not identify a single group. If you selected the entire series by clicking a line with an aggregate filter active, switch to Scatter and select one point. Otherwise, move the grouping fields to Rows or Columns.",
+        "incomplete_group": "This selection does not identify a single group. If you selected the entire series, switch to Scatter and select one point. Otherwise, move the grouping fields to Rows or Columns.",
         "no_matching_rows": "No rows match the current filters",
         "remove_filter": "Remove filter on {{name}}",
         "n_values_one": "{{count}} value",

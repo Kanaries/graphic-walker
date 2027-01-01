@@ -78,14 +78,34 @@ export function projectSelection(view: IRow, projection: ReturnType<typeof selec
     if (extra.length) view.transform = [...(view.transform ?? []), ...extra];
 }
 
-// A line selects its series within this pane, not its first x/y pair.
-// Vega's group datum uses derived names such as "utcyear_Date" and "bin.0";
-// use the same shelves as toVegaSpec to keep the original grouping keys.
-export function lineSeries(mark: IRow, encodings: DraggableFieldState, aggregated: boolean) {
+// Match toVegaSpec's facets using the original keys, before Vega derives
+// field names such as "utcyear_Date" and "bin.0".
+export function pathFields(markType: string, encodings: DraggableFieldState, aggregated: boolean) {
+    if (markType !== 'line' && markType !== 'area' && markType !== 'trail') return;
     const facet = (axis: IViewField[]) => axis.filter(f => aggregated || f.aggName !== 'expr')
         .slice(0, -1).filter(f => f.analyticType === 'dimension').at(-1);
     const { rows, columns, color, opacity, size } = encodings;
-    const fields = [facet(rows), facet(columns), color[0], opacity[0], size[0]];
-    const keys = new Set(fields.filter((field): field is IViewField => !!field && (!aggregated || field.analyticType === 'dimension')).map(f => f.fid));
-    return Object.fromEntries(Object.entries(mark).filter(([key]) => keys.has(key)));
+    // Details only contributes tooltips here and Text is not encoded. Size
+    // groups lines, varies along a trail and is ignored for areas.
+    const fields = [facet(rows), facet(columns), color[0], opacity[0]];
+    if (markType === 'line') fields.push(size[0]);
+    return fields.filter((field): field is IViewField => !!field && (aggregated || field.aggName !== 'expr'));
+}
+
+// A stacked path can start at an imputed zero without selection aliases.
+// Read the same projected fields from a real member of this path, including
+// any shifted time value stored under an alias rather than its original name.
+export function imputedPathMember(items: readonly { datum: IRow }[], fields: string[], aliases?: Record<string, string>) {
+    if (items[0]?.datum?._impute !== true) return;
+    const row = items.find(item => item.datum?._impute !== true)?.datum;
+    if (row) return restoreSelection(Object.fromEntries(fields.map(key => [key, row[key]])), aliases);
+}
+
+// Vega reports the first datum for a whole path. Use the rendered mark type
+// so a symbol drawn over a path still selects its own observation.
+export function scopeMark(mark: IRow, markType: string, encodings: DraggableFieldState, aggregated: boolean, member?: IRow) {
+    const fields = pathFields(markType, encodings, aggregated);
+    if (!fields) return mark;
+    const keys = fields.filter(field => !aggregated || field.analyticType === 'dimension').map(field => field.fid);
+    return Object.fromEntries(keys.map(key => [key, mark[key] === undefined ? member?.[key] : mark[key]]));
 }

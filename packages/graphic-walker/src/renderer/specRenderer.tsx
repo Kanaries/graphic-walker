@@ -25,7 +25,7 @@ export interface SpecRendererProps {
     draggableFieldState: DraggableFieldState;
     visualConfig: IVisualConfigNew;
     layout: IVisualLayout;
-    onGeomClick?: ((values: any, e: any) => void) | undefined;
+    onGeomClick?: ((values: any, e: any, member?: IRow) => void) | undefined;
     onChartResize?: ((width: number, height: number) => void) | undefined;
     locale?: string;
     scales?: IChannelScales;

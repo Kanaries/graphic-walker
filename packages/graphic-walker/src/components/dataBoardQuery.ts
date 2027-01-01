@@ -3,6 +3,7 @@ import type { IChart, IComputationFunction, IRow, IViewField, IVisFilter } from 
 import { getAllFields } from '../store/storeStateLib';
 import { getMeaAggKey, isNotEmpty } from '../utils';
 import { projectedWorkflow, toWorkflow } from '../utils/workflow';
+import { pathFields } from '../vis/spec/selection';
 
 const virtual = new Set([MEA_KEY_ID, MEA_VAL_ID, COUNT_FIELD_ID]);
 const oneOf = (fid: string, value: unknown[]): IVisFilter => ({ fid, rule: { type: 'one of', value } });
@@ -60,15 +61,25 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         return query => computation({ ...query, workflow: [...steps, ...query.workflow] });
     }
 
-    // HAVING qualified the mark, never its source rows. A complete key already identifies
-    // the contributing group, including the single, ungrouped aggregate.
-    if (config.defaultAggregated === false || !encodings.filters.some(f => f.enableAgg && f.aggName && f.rule)) {
-        return { kind: 'rows', computation: rowsFor() };
-    }
+    // An aggregate coordinate can split paths after aggregation, and a limit
+    // can remove observations. Neither can be applied as a source row filter.
+    // Auto can draw a line. Its individual points still supply a complete key.
+    const aggregated = config.defaultAggregated !== false;
+    const geom = config.geoms[0];
+    const series = chart.layout.renderer === 'vega-lite' ? pathFields(geom === 'auto' ? 'line' : geom, encodings, aggregated) : undefined;
+    const splitSeries = series && (config.limit > 0 || series.some(f =>
+        (aggregated && f.analyticType === 'measure') || (!virtual.has(f.fid) && !selected.has(f.fid))
+    ));
+    const having = aggregated && encodings.filters.some(f => f.enableAgg && f.aggName && f.rule);
+    if (!having && !splitSeries) return { kind: 'rows', computation: rowsFor() };
+
+    // A complete group key already identifies the contributors, including the
+    // single, ungrouped aggregate. Never apply HAVING to its source rows.
     const request = projectedWorkflow(chart);
     const view = request.workflow.find(step => step.type === 'view');
     const query = view?.type === 'view' ? view.query[0] : undefined;
-    const groupBy = query?.op === 'aggregate' ? query.groupBy : [];
+    // A limited raw path omits its positions. A point still has every projected field.
+    const groupBy = query?.op === 'aggregate' ? query.groupBy : query?.op === 'raw' && splitSeries ? query.fields : [];
     const missing = groupBy.filter(fid => !selected.has(fid));
     if (!missing.length) return { kind: 'rows', computation: rowsFor() };
 
