@@ -223,7 +223,7 @@ export function fitAxis(layout: AxisLayout, room: number) {
     const squeezed = fixed > 0 && layout.leaves.some(leaf =>
         leaf.size * factor < (leaf.kind === 'continuous' ? metrics.scalePadStart + metrics.scalePadEnd + 1 : 1));
     const floor = layout.axis === 'column' ? metrics.slotMinWidth : metrics.slotMinHeight;
-    resizeAxis(layout, leaf => squeezed ? Math.max(leaf.kind === 'continuous' ? floor : 1, leaf.size * factor) : leaf.size * factor);
+    resizeAxis(layout, leaf => squeezed ? Math.max(leaf.kind === 'continuous' ? floor : 12, leaf.size * factor) : leaf.size * factor);
 }
 /** What the axis measures with every continuous slot at `floor`: the least room it can be stretched into. */
 export function leastSize(layout: AxisLayout, floor: number): number {

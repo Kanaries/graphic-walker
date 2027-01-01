@@ -100,6 +100,8 @@ test('fitting many discrete members reserves only the local axis strips', async 
     const m = buildModel(plan, results, { width: 900, height: 420 });
     assert.ok(Math.abs(m.width - 900) < 1e-6);
     assert.equal(fullScene(m).items.filter(p => p.selection).length, 100);
+    const tight = buildModel(plan, results, { width: 100, height: 420 });
+    assert.ok(tight.columns.leaves.every(leaf => leaf.size >= 12));
     const stretch = buildModel({ ...plan, spec: { ...plan.spec, fit: undefined, stretch: 'both' } }, results, { width: 900, height: 540, scrollbar: 16 });
     assert.ok(stretch.width > 900);
     assert.equal(stretch.height, 524);

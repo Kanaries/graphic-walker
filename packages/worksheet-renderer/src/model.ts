@@ -508,7 +508,11 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
                 rows.gap = next.bottom;
                 resizeAxis(rows, leaf => leaf.size);
             }
-            scales();
+            // Only offsets changed. Keep the ticks computed for the same slot sizes.
+            for (const pane of panes) {
+                if (pane.xAxis) pane.xAxis.offset = pane.column.offset;
+                if (pane.yAxis) pane.yAxis.offset = pane.row.offset;
+            }
         }
         return next;
     };
