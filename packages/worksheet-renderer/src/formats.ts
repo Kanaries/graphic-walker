@@ -1,3 +1,7 @@
+export const englishLegend = {
+    heading: 'Worksheet legends', back: 'Back to chart', color: 'Color', size: 'Size', opacity: 'Opacity', shape: 'Shape',
+};
+
 /** The words the sheet writes itself. A host replaces them to match its language. */
 export interface Words {
     share: string;
@@ -13,6 +17,8 @@ export interface Words {
     missing: string;
     /** The end of a legend list that does not fit, for `count` entries left out. */
     more: (count: number) => string;
+    /** Navigation when some legends are outside the viewport. */
+    legend?: typeof englishLegend;
     /** Shown in place of a sheet whose queries returned nothing. */
     empty: string;
 }

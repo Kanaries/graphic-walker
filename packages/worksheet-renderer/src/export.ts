@@ -17,15 +17,16 @@ export interface ResultTable {
  */
 export function resultTables(plan: Plan, results: Map<string, Row[]>): ResultTable[] {
     const instances = Object.values(plan.spec.instances);
+    const extra = new Set([...(plan.spec.detail ?? []), ...(plan.spec.tooltip ?? []), plan.spec.shape]);
     const shelf = [...plan.rows, ...plan.columns].flatMap(branchFields).filter(f => !f.aggregate).map(f => f.field);
     return [...new Set(plan.bindings.map(binding => binding.taskId))].map(id => {
         const task = plan.tasks.find(t => t.id === id)!;
         const dimension = (field: string) => instances.some(f => f.field === field && !f.aggregate && (f.display === 'discrete' || f.dimension || f.scale === 'bin'));
         const position = (field: string) => { const index = shelf.indexOf(field); return (dimension(field) ? 0 : 1e6) + (index < 0 ? shelf.length : index); };
         const dimensions = plan.spec.shareRawRows ? task.groupBy : [...task.groupBy].sort((a, b) => position(a) - position(b));
-        // Details and polar channels can repeat a measure under different query aliases.
+        // Extra encodings and polar channels can repeat a measure under different query aliases.
         // Keep distinct aggregations and labels, and prefer the main encoding to a duplicate on Details.
-        const repeated = (id: string) => plan.spec.mark === 'arc' || plan.spec.detail?.includes(id);
+        const repeated = (id: string) => plan.spec.mark === 'arc' || extra.has(id);
         return {
             columns: [
                 ...dimensions.map(field => ({ key: field, label: instances.find(f => f.field === field && !f.aggregate)?.label ?? field })),

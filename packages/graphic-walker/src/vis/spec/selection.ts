@@ -1,5 +1,6 @@
-import type { DraggableFieldState, IRow, IViewField } from '../../interfaces';
+import type { DraggableFieldState, IRow, IViewField, IVisualConfigNew } from '../../interfaces';
 import { encodeFid } from './encode';
+import { autoMark } from './mark';
 
 // The compiler reads point selection values literally, but normalizes the field
 // names in the resulting tuple as paths. "No." becomes "No", "a..b" becomes
@@ -78,14 +79,93 @@ export function projectSelection(view: IRow, projection: ReturnType<typeof selec
     if (extra.length) view.transform = [...(view.transform ?? []), ...extra];
 }
 
-// A line selects its series within this pane, not its first x/y pair.
-// Vega's group datum uses derived names such as "utcyear_Date" and "bin.0";
-// use the same shelves as toVegaSpec to keep the original grouping keys.
-export function lineSeries(mark: IRow, encodings: DraggableFieldState, aggregated: boolean) {
+// Match toVegaSpec's facets using the original keys, before Vega derives
+// field names such as "utcyear_Date" and "bin.0".
+export function pathFields(markType: string, encodings: DraggableFieldState, aggregated: boolean) {
+    if (markType === 'auto') {
+        const axes = [encodings.columns, encodings.rows].flatMap(axis =>
+            axis.filter(f => aggregated || f.aggName !== 'expr').slice(-1).map(f => f.semanticType));
+        markType = autoMark(axes, aggregated);
+    }
+    if (!isPath(markType)) return;
     const facet = (axis: IViewField[]) => axis.filter(f => aggregated || f.aggName !== 'expr')
         .slice(0, -1).filter(f => f.analyticType === 'dimension').at(-1);
     const { rows, columns, color, opacity, size } = encodings;
-    const fields = [facet(rows), facet(columns), color[0], opacity[0], size[0]];
-    const keys = new Set(fields.filter((field): field is IViewField => !!field && (!aggregated || field.analyticType === 'dimension')).map(f => f.fid));
-    return Object.fromEntries(Object.entries(mark).filter(([key]) => keys.has(key)));
+    // Details only contributes tooltips here and Text is not encoded. Size
+    // groups lines, varies along a trail and is ignored for areas.
+    const fields = [facet(rows), facet(columns), color[0], opacity[0]];
+    if (markType === 'line') fields.push(size[0]);
+    return fields.filter((field): field is IViewField => !!field && (aggregated || field.aggName !== 'expr'));
+}
+
+// A stacked path can start at an imputed zero without selection aliases.
+// Read the same projected fields from a real member of this path, including
+// any shifted time value stored under an alias rather than its original name.
+export function imputedPathMember(items: readonly { datum: IRow }[], fields: string[], aliases?: Record<string, string>) {
+    if (items[0]?.datum?._impute !== true) return;
+    const row = items.find(item => item.datum?._impute !== true)?.datum;
+    if (row) return restoreSelection(Object.fromEntries(fields.map(key => [key, row[key]])), aliases);
+}
+
+// Vega reports the first datum for a whole path. Use the rendered mark type
+// so a symbol drawn over a path still selects its own observation.
+export function scopeMark(mark: IRow, markType: string, encodings: DraggableFieldState, aggregated: boolean, member?: IRow) {
+    const fields = pathFields(markType, encodings, aggregated);
+    if (!fields) return mark;
+    const keys = fields.filter(field => !aggregated || field.analyticType === 'dimension').map(field => field.fid);
+    return Object.fromEntries(keys.map(key => [key, mark[key] === undefined ? member?.[key] : mark[key]]));
+}
+
+export function isPath(mark: string) {
+    return mark === 'line' || mark === 'area' || mark === 'trail';
+}
+
+type PathItem = { datum: IRow; defined?: boolean };
+export interface SelectedPath {
+    items: readonly PathItem[];
+    member?: IRow;
+}
+
+// Vega keeps the same store tuple when another path is Shift-clicked away.
+// The editor reads the first remaining tuple, which need not be the click target.
+export function pathSelection(fields: string[], aliases?: Record<string, string>) {
+    const paths = new WeakMap<object, SelectedPath>();
+    return (store: readonly IRow[], datum: IRow, items: readonly PathItem[]) => {
+        const added = store.at(-1);
+        if (added?.values?.length === fields.length && !paths.has(added) && fields.every((key, i) => Object.is(added.values[i], datum[key]))) {
+            paths.set(added, { items, member: imputedPathMember(items, fields, aliases) });
+        }
+        return paths.get(store[0]);
+    };
+}
+
+// Keep the original pre-Vega group keys. In particular, dates can be shifted or
+// parsed in-place and stacked marks can be reordered or padded with synthetic rows.
+export function indexPathRows(rows: IRow[], encodings: DraggableFieldState, config: IVisualConfigNew) {
+    const { defaultAggregated, geoms, limit } = config;
+    // Repeated Auto panes can have different actual mark types.
+    const auto = geoms[0] === 'auto' && [...encodings.rows, ...encodings.columns].some(f => f.semanticType === 'temporal');
+    const fields = pathFields(auto ? 'line' : geoms[0], encodings, defaultAggregated);
+    if (!fields) return;
+    const having = encodings.filters.some(f => f.enableAgg && f.aggName && f.rule);
+    const split = fields.some(f => f.analyticType === 'measure');
+    if (!(limit > 0 || (defaultAggregated && (having || split)))) return;
+
+    const reserved = new Set([...encodings.dimensions, ...encodings.measures].map(f => f.fid));
+    let key = '__gw_path_row';
+    while (reserved.has(key) || rows.some(row => Object.prototype.hasOwnProperty.call(row, key))) key += '_';
+    return {
+        data: rows.map((row, index) => ({ ...row, [key]: index })),
+        members(items: readonly PathItem[]) {
+            const result: IRow[] = [];
+            for (const item of items) {
+                if (item.defined === false) continue;
+                const index = item.datum[key];
+                if (index === undefined && item.datum._impute === true) continue;
+                if (!Number.isInteger(index) || !rows[index]) return [];
+                result.push(rows[index]);
+            }
+            return result;
+        },
+    };
 }

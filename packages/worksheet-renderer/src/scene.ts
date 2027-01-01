@@ -1,12 +1,12 @@
 import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
-import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, shapes, thicknessShare } from './channels';
+import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { isBin, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
-import { fitMemberText, fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
+import { fitMemberText, fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
@@ -15,7 +15,7 @@ export interface Viewport { x: number; y: number; width: number; height: number 
 /**
  * Painted in this order. The body scrolls both ways, row headers and the value axis on
  * the left scroll vertically, column headers and the bottom axis scroll horizontally,
- * corners and the legend stay put. Each later layer has an opaque background and covers
+ * corners and short legends stay put. Each later layer has an opaque background and covers
  * what is below. The xAxis layer is the strip under the body: the value axis of the
  * columns, or the innermost column headers when those are placed at the bottom.
  */
@@ -46,7 +46,7 @@ export interface Scene {
     width: number; height: number; items: Primitive[]; visiblePanes: number;
     /** The surface color. Every layer paints it, so the backend may also clear with it. */
     background: string;
-    /** 'omitted' when the window is too narrow for the legend strip; the host should show the colors some other way. */
+    /** 'omitted' when the legend strip is outside a narrow viewport. Scroll right to reveal it. */
     legend: 'none' | 'side' | 'omitted';
     /** Screen rectangle of the scrolling body, where the marks are. */
     body: Box;
@@ -118,17 +118,17 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const { format } = model, { words } = format;
     const memberLabel = (field: FieldInstance | undefined, value: Value) => labelMember(field, value, format);
     const pad = metrics.headerPadding;
-    // The legend strip is drawn when the whole sheet fits, or when the body still keeps a usable
-    // share of a window narrower than the sheet. Otherwise it is left out.
-    const roomy = left + columns.size + frame.right <= viewport.width || viewport.width - left - frame.right >= Math.max(120, viewport.width * 0.3);
+    // In a narrow window the legend scrolls into view after the last column.
+    const roomy = legendPinned(model, viewport.width);
+    const scrollTop = plotScrollTop(model, viewport.y, viewport.height);
     const right = frame.right && roomy ? frame.right : 0;
     // Screen rectangle of the body. The bottom axis sits under the last row, or on the window edge when the sheet is taller.
-    const axisY = Math.max(top, Math.min(viewport.height - frame.bottom, top + rows.size - viewport.y));
+    const axisY = Math.max(top, Math.min(viewport.height - frame.bottom, top + rows.size - scrollTop));
     const bodyRight = Math.max(left, Math.min(viewport.width - right, left + columns.size - viewport.x));
     const [c0, c1] = leafRange(columns, viewport.x, viewport.x + bodyRight - left);
-    const [r0, r1] = leafRange(rows, viewport.y, viewport.y + axisY - top);
+    const [r0, r1] = leafRange(rows, scrollTop, scrollTop + axisY - top);
     const sx = (logical: number) => left + logical - viewport.x;
-    const sy = (logical: number) => top + logical - viewport.y;
+    const sy = (logical: number) => top + logical - scrollTop;
     const rect = (layer: Layer, x: number, y: number, width: number, height: number, fill: string, extra: Partial<Primitive> = {}) => {
         if (width > 0 && height > 0) items.push({ kind: 'rect', layer, x, y, width, height, fill, ...extra });
     };
@@ -197,12 +197,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
     };
     const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, ...polarFields, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
+    const tooltipFields = (spec.tooltip ?? []).map(id => spec.instances[id]);
     const isTrail = spec.mark === 'trail';
     // A trail can vary in width, but a single filled path has one color and opacity.
     // Group both channels by their returned values, including aggregate aliases.
     const seriesFields = encodingFields.filter(f => isTrail
         ? f.id === spec.color || f.id === spec.opacity || (groupsMarks(f) && spec.detail?.includes(f.id))
-        : groupsMarks(f) && f !== textField);
+        : groupsMarks(f) && f !== textField && (spec.mark !== 'line' || f.id !== spec.shape ||
+            f.id === spec.color || f.id === spec.size || f.id === spec.opacity || spec.detail?.includes(f.id)));
+    const lineWidth = (level: number) => sizeRange ? Math.max(.5, inRange(sizeRange, level)) : 1 + 5 * level;
     const trailWidth = (t: number, scale = sizeScale) => {
         if (!Number.isFinite(t)) return spec.size ? 1 : 2;
         const count = scale?.members?.length;
@@ -268,7 +271,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     function drawMarks(pane: Pane) {
         const xField = pane.column.branch.position, yField = pane.row.branch.position;
         const xContinuous = xField?.display === 'continuous', yContinuous = yField?.display === 'continuous';
-        const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields];
+        const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields, ...tooltipFields];
         const dimensions = [...new Map(used.filter(f => !f.aggregate).map(f => [f.field, f])).values()];
         // A field that is on a shelf twice, such as a measure that is both the axis and the label, is described once.
         const distinct = (fields: FieldInstance[]) => fields.filter((f, i) => fields.findIndex(g => g.field === f.field && g.aggregate === f.aggregate) === i);
@@ -312,10 +315,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const unit = dateBar && dateX !== dateY && !binX && !binY ? (dateX ? xField : yField)?.timeUnit : undefined;
         const clip: Box | undefined = aggregateBar || dateBar || binX || binY || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
         // A pane that ranges over its own values on a channel reads its marks against that range.
-        const own = pane.domains;
-        const paneFill = own?.color && model.colorScale ? fillOf(colorField, model.colors, { ...model.colorScale, domain: own.color }, ink, cells) : fill;
-        const paneSize = own?.size && sizeScale ? { ...sizeScale, domain: own.size } : sizeScale;
-        const paneOpacity = own?.opacity && opacityScale ? { ...opacityScale, domain: own.opacity } : opacityScale;
+        const paneFill = pane.members?.color || pane.domains?.color
+            ? fillOf(colorField, pane.members?.color ?? model.colors, paneColor(model.colorScale, pane), pane.palette ? { ...ink, category: pane.palette } : ink, cells)
+            : fill;
+        const paneSize = paneChannel('size', sizeScale, pane);
+        const paneOpacity = paneChannel('opacity', opacityScale, pane);
+        const paneShape = paneChannel('shape', shapeScale, pane);
         // Only values on the same side of zero as the log domain can be drawn.
         const placed = (leaf: AxisLeaf, value: number, record: Record<string, unknown>) => {
             if (leaf.scale!.type !== 'log') return true;
@@ -457,7 +462,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const sized = Number.isFinite(sizeLevel);
             const opacityLevel = paneOpacity ? level(paneOpacity, record) : NaN;
             const alpha = !Number.isFinite(opacityLevel) ? 1 : opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, opacityLevel))) : opacityAt(opacityLevel);
-            const shapeIndex = shapeScale ? memberIndex(shapeScale, record[shapeScale.field.field] as Value) : -1;
+            const shapeIndex = paneShape ? memberIndex(paneShape, record[resultKey(paneShape.field)] as Value) : -1;
             const symbol = shapeIndex < 0 ? undefined : shapes[shapeIndex % shapes.length];
             const label = labelField && !mark.outlier ? labelOf(record) : '';
             const labelWidth = label ? textWidth(label, 10) : 0;
@@ -686,10 +691,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 bar(x - width / 2, y - height / 2, width, height, color, extra);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
             } else if (joined) {
-                // Keep each vertex selectable independently of the series outline.
-                const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
-                const hit: Primitive = isLine ? { kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra }
-                    : { kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined };
+                // A path width is a length, but a symbol size is an area. Keep a
+                // visible margin around the path and outline the symbol against it.
+                let hit: Primitive;
+                if (symbol && !isArea) {
+                    const width = isTrail ? trailWidth(sizeLevel, paneSize) : sized ? lineWidth(sizeLevel) : ink.lineWidth ?? 1.8;
+                    const diameter = 8 + Math.min(8, width);
+                    hit = { kind: 'symbol', layer: 'body', x, y, symbol, size: diameter ** 2, fill: color,
+                        stroke: ink.paper, strokeWidth: 1.25, ...extra };
+                } else if (isLine) hit = { kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra };
+                else {
+                    const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
+                    hit = { kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined };
+                }
                 if (alpha === 0 && vertex) {
                     hit.aria = false;
                     vertex.hit = hit;
@@ -890,7 +904,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             const strokes = segments.flatMap(segment => { const line = segment.map(p => [p.x, p.y] as [number, number]); return clip ? clipLine(clip, line) : [line]; });
             if (strokes.length) items.push({ kind: 'path', layer: 'body', x: 0, y: 0, path: strokes.map(line => `M${line.map(p => at(p[0], p[1])).join('L')}`).join(' '), stroke: color,
-                ...(isLine && Number.isFinite(sizeLevel) ? { strokeWidth: sizeRange ? Math.max(.5, inRange(sizeRange, sizeLevel)) : 1 + 5 * sizeLevel } : ink.lineWidth ? { strokeWidth: ink.lineWidth } : {}),
+                ...(isLine && Number.isFinite(sizeLevel) ? { strokeWidth: lineWidth(sizeLevel) } : ink.lineWidth ? { strokeWidth: ink.lineWidth } : {}),
                 ...(faded < 1 ? { opacity: faded } : {}) });
         }
     }
@@ -1029,53 +1043,62 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         rect('corner', 0, axisY, left, 1, ink.line);
     }
 
-    // ---- legend, right after the body or on the window edge when the sheet is wider
-    if (right && model.legends.length) {
-        const x = bodyRight, inner = right - 24;
-        rect('legend', x, 0, Math.max(right, viewport.width - x), viewport.height, ink.paper);
-        rect('legend', x, 0, 1, Math.min(viewport.height, axisY + frame.bottom), ink.line);
-        // One block per channel, top to bottom. A block that does not fit whole ends with a count; one
-        // that has no room for a single row is left out.
-        let y = 0;
-        for (const block of model.legends) {
-            const room = viewport.height - y - legendTitleHeight - 2;
-            if (block.kind === 'ramp' ? y + block.height > viewport.height : room < block.step) break;
-            text('legend', x + 12, y + 17, fitText(block.title, inner, metrics.fontSize, 600), { fontWeight: 600, tooltip: block.title });
-            if (block.kind === 'ramp' && model.colorScale) {
-                const [low, high] = model.colorScale.domain, steps = 40;
-                for (let i = 0; i < steps; i++) rect('legend', x + 12 + i * inner / steps, y + 28, inner / steps + .5, 10, continuousColor(model.colorScale, low + (high - low) * (i + .5) / steps, ink, cells));
+    // A short legend stays pinned. A tall one can scroll all the way through
+    // the last entry, even after the body has reached its final row.
+    const legendX = roomy ? bodyRight : left + columns.size - viewport.x;
+    const visible = frame.right > 0 && legendX < viewport.width && legendX + frame.right > 0;
+    if (visible) {
+        const scroll = Math.min(viewport.y, Math.max(0, model.legendHeight - viewport.height));
+        rect('legend', legendX, 0, Math.max(frame.right, viewport.width - legendX), viewport.height, ink.paper);
+        rect('legend', legendX, 0, 1, Math.min(viewport.height, model.height), ink.line);
+        // The viewport scrolls through one sorted column. Exports visit every
+        // block, with vertical offsets restarting in each new column.
+        const first = scroll ? lowerBound(model.legends.length, i => model.legends[i].offset + model.legends[i].height <= scroll) : 0;
+        for (let b = first; b < model.legends.length; b++) {
+            const block = model.legends[b];
+            const x = legendX + (block.column?.left ?? 0), inner = (block.column?.width ?? frame.right) - 24;
+            const y = block.offset - scroll;
+            if (y >= viewport.height) break;
+            const facetHeight = block.facets.length * legendFacetHeight;
+            const header = legendTitleHeight + facetHeight;
+            // Keep the current facet and title visible while scrolling a long list.
+            const sticky = block.kind === 'list' && viewport.height >= header + block.step;
+            const titleY = sticky ? Math.max(y, Math.min(0, y + (block.entries.length - 1) * block.step)) : y;
+            text('legend', x + 12, titleY + 17, fitText(block.title, inner, metrics.fontSize, 600), { fontWeight: 600, tooltip: block.title });
+            block.facets.forEach((line, i) => text('legend', x + 12, titleY + 17 + (i + 1) * legendFacetHeight, fitText(line, inner), { fill: ink.muted, tooltip: line }));
+            if (block.kind === 'ramp' && block.colorScale) {
+                const [low, high] = block.colorScale.domain, steps = 40;
+                for (let i = 0; i < steps; i++) rect('legend', x + 12 + i * inner / steps, y + header, inner / steps + .5, 10, continuousColor(block.colorScale, low + (high - low) * (i + .5) / steps, ink, cells));
                 const [first, last] = block.entries;
-                text('legend', x + 12, y + 52, fitText(first.label, inner, 10), { fontSize: 10, fill: ink.muted, tooltip: first.label });
+                text('legend', x + 12, y + facetHeight + 52, fitText(first.label, inner, 10), { fontSize: 10, fill: ink.muted, tooltip: first.label });
                 if (last) text('legend', x + 12 + inner, y + block.height - 12, fitText(last.label, inner, 10), { fontSize: 10, fill: ink.muted, align: 'right', tooltip: last.label });
-                y += block.height;
                 continue;
             }
-            const rows = Math.max(1, Math.floor(room / block.step));
-            const shown = block.entries.length > rows ? rows - 1 : block.entries.length;
+            const palette = block.palette ?? ink.category;
             const gutter = block.channel === 'size' ? 24 : 16;
             const members = block.channel === 'color' ? model.colors : model.channels[block.channel]?.members;
-            block.entries.slice(0, shown).forEach((entry, i) => {
-                const middle = y + legendTitleHeight + i * block.step + block.step / 2 - 4;
-                if (block.channel === 'color') rect('legend', x + 12, middle - 5, 10, 10, ink.category[entry.level % ink.category.length]);
-                // Sizes are drawn as circles whatever the mark, small enough for a row.
+            const start = Math.max(0, sticky ? Math.ceil((titleY - y) / block.step) : Math.floor((-y - header) / block.step));
+            for (let i = start; i < block.entries.length; i++) {
+                const middle = y + header + i * block.step + block.step / 2 - 4;
+                if (middle - block.step / 2 >= viewport.height) break;
+                const entry = block.entries[i];
+                if (block.channel === 'color') rect('legend', x + 12, middle - 5, 10, 10, palette[entry.level % palette.length]);
                 else if (block.channel === 'size' && isTrail) {
-                    const width = Math.min(block.step - 2, trailWidth(entry.level));
+                    const width = Math.min(block.step - 2, trailWidth(entry.level, block.sizeScale));
                     rect('legend', x + 12, middle - width / 2, 18, width, ink.muted);
                 }
                 else if (block.channel === 'size') {
-                    const size = sizeScale?.domain && (spec.mark === 'circle' || spec.mark === 'point')
+                    const size = spec.mark === 'circle' || spec.mark === 'point'
                         ? areaAt(entry.level) * Math.min(1, 256 / Math.max(areaAt(0), areaAt(1)))
                         : (4 + 14 * entry.level) ** 2 * Math.PI / 4;
                     items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size, fill: ink.muted });
                 } else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
-                else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
+                else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' && !ink.pointFilled ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
                 const fontSize = textWidth(entry.label) > inner - gutter ? 10 : metrics.fontSize;
                 text('legend', x + 12 + gutter, middle + 4, fitMemberText(entry.label, inner - gutter, members?.[i], fontSize), { tooltip: entry.label, fontSize });
-            });
-            if (shown < block.entries.length) text('legend', x + 12, y + legendTitleHeight + shown * block.step + block.step / 2, words.more(block.entries.length - shown), { fill: ink.muted });
-            y += legendTitleHeight + Math.min(block.entries.length, shown + (shown < block.entries.length ? 1 : 0)) * block.step + 6;
+            }
         }
     }
-    return { width: viewport.width, height: viewport.height, items, visiblePanes, background: ink.paper, legend: !model.legends.length ? 'none' : right ? 'side' : 'omitted',
+    return { width: viewport.width, height: viewport.height, items, visiblePanes, background: ink.paper, legend: !model.legends.length ? 'none' : visible ? 'side' : 'omitted',
         body: { x0: left, y0: top, x1: bodyRight, y1: axisY } };
 }

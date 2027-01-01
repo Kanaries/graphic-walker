@@ -77,3 +77,10 @@ export function compareValue(a: Value, b: Value): number {
     if (isRange(a) && isRange(b)) return a[0] - b[0] || (a[1] ?? 0) - (b[1] ?? 0);
     return displayValue(a).localeCompare(displayValue(b), undefined, { numeric: true }) || valueKey(a).localeCompare(valueKey(b));
 }
+
+/** Vega compares nominal strings lexically, including embedded digits. */
+export function compareCategory(a: Value, b: Value): number {
+    if (a == null || b == null) return Number(a != null) - Number(b != null);
+    if (typeof a === 'string' && typeof b === 'string') return a < b ? -1 : a > b ? 1 : 0;
+    return compareValue(a, b);
+}

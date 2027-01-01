@@ -3,6 +3,7 @@ import type { IChart, IComputationFunction, IRow, IViewField, IVisFilter } from 
 import { getAllFields, getViewEncodingFields, type MarkSource } from '../store/storeStateLib';
 import { _unstable_encodeRuleValue, getMeaAggKey, isNotEmpty } from '../utils';
 import { projectedWorkflow, toWorkflow } from '../utils/workflow';
+import { pathFields } from '../vis/spec/selection';
 
 const virtual = new Set([MEA_KEY_ID, MEA_VAL_ID, COUNT_FIELD_ID]);
 const oneOf = (fid: string, value: unknown[]): IVisFilter => ({ fid, rule: { type: 'one of', value } });
@@ -36,7 +37,7 @@ export interface DetailGroup {
 export type DetailPlan =
     | { kind: 'rows'; computation: IComputationFunction }
     | { kind: 'missing' }
-    | { kind: 'groups'; load: () => Promise<DetailGroup[]> };
+    | { kind: 'groups'; path?: boolean; load: () => Promise<DetailGroup[]> };
 
 // The classic renderer does not supply the drawing task or the aggregate coordinates.
 // Only resolve a box if the shelves and selected dimensions identify its members.
@@ -66,16 +67,21 @@ function classicBox(chart: IChart, missing: string[]): MarkSource['box'] {
 }
 
 /** The chart and the computation use the same projected field names, including join paths. */
-export function detailPlan(chart: IChart, mark: IRow, computation: IComputationFunction, source?: MarkSource): DetailPlan {
+export function detailPlan(chart: IChart, mark: IRow, computation: IComputationFunction, source?: MarkSource | 'expired'): DetailPlan {
+    if (source === 'expired') return { kind: 'missing' };
+    const path = source?.path;
     const { config, encodings } = chart;
     const fields = detailFields(chart);
     // A worksheet tuple explicitly carries its group keys, including a
     // selected sparse outlier. Absent predicates still mean the whole box.
     const pane = source?.request.workflow.find(step => step.type === 'view');
     const drawn = pane?.type === 'view' ? pane.query[0] : undefined;
-    const grouped = new Set(drawn?.op === 'aggregate' ? drawn.groupBy : []);
-    const selected = new Map(Object.entries(mark).filter(([fid, value]) => !virtual.has(fid) && (value !== undefined || grouped.has(fid))));
-    if (isNotEmpty(mark[MEA_KEY_ID]) && isNotEmpty(mark[MEA_VAL_ID])) {
+    const grouped = new Set(!source?.markType && drawn?.op === 'aggregate' ? drawn.groupBy : []);
+    // A path supplies its own complete, pre-Vega keys. The public selection
+    // can omit observations or contain a display-adjusted series coordinate.
+    const selected = new Map(Object.entries(path ? {} : mark).filter(([fid, value]) =>
+        !virtual.has(fid) && (value !== undefined || grouped.has(fid))));
+    if (!path && isNotEmpty(mark[MEA_KEY_ID]) && isNotEmpty(mark[MEA_VAL_ID])) {
         selected.set(mark[MEA_KEY_ID], mark[MEA_VAL_ID]);
     }
 
@@ -93,26 +99,58 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         return query => computation({ ...query, workflow: [...steps, ...query.workflow] });
     }
 
-    // HAVING qualified the mark, never its source rows. A complete key already identifies
-    // the contributing group, including the single, ungrouped aggregate.
-    const having = encodings.filters.some(f => f.enableAgg && f.aggName && f.rule);
+    // An aggregate coordinate can split paths after aggregation, and a limit
+    // can remove observations. Neither can be applied as a source row filter.
+    // An Auto tick or point is an individual observation, even with a limit.
+    const aggregated = config.defaultAggregated !== false;
+    const geom = config.geoms[0];
+    const series = chart.layout.renderer === 'vega-lite' ? pathFields(source?.markType ?? geom, encodings, aggregated) : undefined;
+    const splitSeries = series && (config.limit > 0 || series.some(f =>
+        (aggregated && f.analyticType === 'measure') || (!virtual.has(f.fid) && !selected.has(f.fid))
+    ));
+    const having = aggregated && encodings.filters.some(f => f.enableAgg && f.aggName && f.rule);
     // Replacing the chart invalidates the private pane request. Missing group keys
     // on a folded box can no longer be resolved from the public dimension filters.
     const expiredFold = config.geoms[0] === 'boxplot' && !source?.box && chart.layout.renderer !== 'vega-lite'
         && !!config.folds?.length && getViewEncodingFields(encodings, 'boxplot').some(f => f.fid === MEA_VAL_ID);
-    const splitBox = config.geoms[0] === 'boxplot' && (source?.box
+    const splitBox = aggregated && geom === 'boxplot' && (source?.box
         ? source.box.aggregates.length > 0 || !!source.box.folded || !!source.request.limit
         : expiredFold || [...encodings.color, ...encodings.size, ...encodings.opacity].some(f => f.analyticType === 'measure'));
-    if (config.defaultAggregated === false || (!having && !splitBox)) return { kind: 'rows', computation: rowsFor() };
+    if (!path && !having && !splitBox && !splitSeries) return { kind: 'rows', computation: rowsFor() };
 
     // The worksheet may drop a channel, reinterpret an expression or rank by a parent.
     // Reuse the request that drew this pane, including the worksheet's own measure aliases.
     const request = source?.request ?? projectedWorkflow(chart);
     const view = request.workflow.find(step => step.type === 'view');
     const query = view?.type === 'view' ? view.query[0] : undefined;
-    const groupBy = query?.op === 'aggregate' ? query.groupBy : [];
+    // A limited raw path omits its positions. A point still has every projected field.
+    const raw = query?.op === 'raw';
+    const groupBy = query?.op === 'aggregate' ? query.groupBy : raw && (path || splitSeries) ? query.fields.filter(fid => !virtual.has(fid)) : [];
+    if (raw && (path || splitSeries) && !groupBy.length) return { kind: 'missing' };
+    if (path && (!path.length || !series || (!raw && query?.op !== 'aggregate'))) return { kind: 'missing' };
     const missing = groupBy.filter(fid => !selected.has(fid));
     if (!missing.length) return { kind: 'rows', computation: rowsFor() };
+
+    if (path) {
+        // Only the rendered groups survived HAVING, the global sort and limit,
+        // and the path split. No second chart query is needed to identify them.
+        if (path.some(row => missing.some(fid => !Object.prototype.hasOwnProperty.call(row, fid)))) return { kind: 'missing' };
+        return {
+            kind: 'groups',
+            path: true,
+            load: () => {
+                const tuples = new Map<string, unknown[]>();
+                const counts = raw ? new Map<string, number>() : undefined;
+                for (const row of path) {
+                    const tuple = missing.map(fid => row[fid] ?? null);
+                    const key = JSON.stringify(tuple.map(memberKey));
+                    tuples.set(key, tuple);
+                    if (counts) counts.set(key, (counts.get(key) ?? 0) + 1);
+                }
+                return tables(tuples, new Map(), [], counts);
+            },
+        };
+    }
 
     if (config.geoms[0] !== 'boxplot' || expiredFold) return { kind: 'missing' };
     const box = source ? source.box : classicBox(chart, missing);
@@ -164,13 +202,36 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         // observation, the source rows already match the public predicates.
         // Avoid splitting one table into a picker for every sparse detail pair.
         if (wholeBox) return [{ label: '', computation: rowsFor() }];
+        return tables(tuples, coordinates, aggregates);
+    }
+    async function tables(
+        tuples: Map<string, unknown[]>, coordinates: Map<string, unknown>,
+        aggregates: NonNullable<MarkSource['box']>['aggregates'], counts?: Map<string, number>
+    ): Promise<DetailGroup[]> {
         const values = Array.from(tuples.values());
         const sets = missing.map((_, i) => new Map(values.map(tuple => [memberKey(tuple[i]), tuple[i]])));
+        const filters = missing.map((fid, i) => groupMembers(fid, Array.from(sets[i].values())));
+        if (counts) {
+            // A limit can split identical raw projections. Verify multiplicities
+            // with bounded counts before requesting any rows.
+            let count = 'count';
+            while (missing.includes(count)) count += '_';
+            const totals = await rowsFor(filters)({
+                workflow: [{ type: 'view', query: [{ op: 'aggregate', groupBy: missing, measures: [{ field: '*', agg: 'count', asFieldKey: count }] }] }],
+                limit: tuples.size + 1,
+            });
+            for (const row of totals) {
+                if (missing.some(fid => !Object.prototype.hasOwnProperty.call(row, fid))) return [];
+                const key = JSON.stringify(missing.map(fid => memberKey(row[fid])));
+                if (counts.get(key) === Number(row[count])) counts.delete(key);
+            }
+            if (counts.size) return [];
+        }
         // Independent IN predicates are exact only if the entire Cartesian product passed.
         if (sets.reduce((count, set) => count * set.size, 1) === tuples.size) {
-            return [{ label: '', computation: rowsFor(missing.map((fid, i) => groupMembers(fid, Array.from(sets[i].values())))) }];
+            return [{ label: '', computation: rowsFor(filters) }];
         }
-        const labels = [...keys, ...missing].map(fid => {
+        const labels = [...coordinates.keys(), ...missing].map(fid => {
             const aggregate = aggregates.find(f => f.key === fid);
             if (aggregate) return aggregate.label;
             const field = fields.find(f => f.fid === fid);
