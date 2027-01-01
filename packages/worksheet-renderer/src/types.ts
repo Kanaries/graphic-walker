@@ -25,9 +25,9 @@ export interface FieldInstance {
      * Stored times come in three kinds that a host may need to shift differently: `epoch` for
      * numbers and Dates, `date` for text that names a day, month or year only, which is read
      * as UTC, and `dateTime` for any other text, which is read in the machine's own zone
-     * unless it names one.
+     * unless it names one. 'local' uses the machine's offset at the given instant.
      */
-    timeOffset?: number | { epoch: number; date: number; dateTime: number };
+    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number };
     /** Whether a linear axis for this field starts from zero. Defaults to true; a time axis never does. */
     zero?: boolean;
     aggregate?: Aggregate;
@@ -91,8 +91,9 @@ export interface WorksheetSpec {
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
     color?: string;
     /**
-     * Dimensions that split marks without coloring them. For a box plot they only set the
-     * grain of the records a box summarises; boxes are split by color alone.
+     * Dimensions split marks without coloring them. For a box plot they only set the grain
+     * of the records a box summarises. Measures add values to tooltips and exported records
+     * without splitting the marks into more series.
      */
     detail?: string[];
     /** The measure that sizes slices. Without angle or radius, each slice has the same share. */
@@ -138,8 +139,9 @@ export interface WorksheetSpec {
     /**
      * Keeps only the first `rows` records of each result, as a query limit does. With `by`
      * the records are first ordered by that field, which makes it a top or bottom N.
+     * Ties use each instance in `thenBy` in turn, in the same direction.
      */
-    limit?: { rows: number; by?: string; direction?: 'ascending' | 'descending' };
+    limit?: { rows: number; by?: string; thenBy?: string[]; direction?: 'ascending' | 'descending' };
     /** Where the innermost column headers go. By default at the bottom when rows carry a value axis, as in Tableau. */
     innerColumnHeader?: 'top' | 'bottom';
     filters?: { field: string; values: Value[] }[];

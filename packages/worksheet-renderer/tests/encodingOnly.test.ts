@@ -23,7 +23,7 @@ test('unpositioned text keeps duplicate raw observations in order and scrolls wi
     assert.deepEqual(page.items.filter(p => p.selection).map(p => p.text), ['2', '3']);
 });
 
-test('a bar or area can use an unpositioned cell, while a discrete axis still needs a measure', async () => {
+test('a bar or area can use an unpositioned cell, and only a positioned area needs a measure', async () => {
     for (const mark of ['bar', 'area'] as const) {
         const spec = { ...single, mark, text: undefined, color: 'region', stack: 'normalize' as const };
         const scene = fullScene(await model(spec, [{ region: 'East' }, { region: 'West' }]));
@@ -31,7 +31,9 @@ test('a bar or area can use an unpositioned cell, while a discrete axis still ne
         assert.equal(cells.length, 2);
         assert.ok(cells.every(p => p.kind === 'rect' && p.width! > 0 && p.height! > 0));
         assert.throws(() => compileWorksheet({ ...spec, color: undefined }), /one measure axis/);
-        assert.throws(() => compileWorksheet({ ...spec, rows: field('region') }), /one measure axis/);
+        const oneAxis = { ...spec, rows: field('region') };
+        if (mark === 'area') assert.throws(() => compileWorksheet(oneAxis), /one measure axis/);
+        else assert.doesNotThrow(() => compileWorksheet(oneAxis));
     }
 });
 

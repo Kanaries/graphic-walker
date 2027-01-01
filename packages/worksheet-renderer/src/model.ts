@@ -65,6 +65,9 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         record: item.record, row: rowIndex.get(item.row)!, column: columnIndex.get(item.column)!,
         ...(sumsByX ? { stackTotal: sumsByX.get(positionValue(x!, item.record)) } : {}),
     });
+    // With no value axis each record fills its categorical cell. Even a
+    // normalized chart has no measure to stack or turn into a percentage.
+    if (plan.spec.mark === 'bar' && !axis) return sorted.map(item => ({ ...place(item), start: 0, end: 0 }));
     if (plan.spec.mark === 'arc') {
         // The signed stack runs around a pie or outwards across a set of rings.
         // Its negative extent determines where zero falls on that scale.
