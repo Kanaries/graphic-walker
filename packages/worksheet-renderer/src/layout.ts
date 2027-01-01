@@ -49,7 +49,11 @@ export interface LeafSizes { band: number; continuous: number }
 export function leafSizes(spec: WorksheetSpec): { row: LeafSizes; column: LeafSizes } {
     // A pie fills a cell of its own, so every position is as large as an axis slot.
     if (spec.mark === 'arc') {
-        const height = Math.max(48, spec.pane?.height ?? metrics.pieSize), width = Math.max(48, spec.pane?.width ?? metrics.pieSize);
+        // Give explicit pixel radii their natural room when no pane size or
+        // viewport has been requested. Constrained panes fit all rings together.
+        const [a = 0, b = 0] = (spec.radius && spec.scales?.radius?.range) || [];
+        const side = Math.max(metrics.pieSize, 2 * Math.max(a, b) + 1);
+        const height = Math.max(48, spec.pane?.height ?? side), width = Math.max(48, spec.pane?.width ?? side);
         return { row: { band: height, continuous: height }, column: { band: width, continuous: width } };
     }
     return {
@@ -189,7 +193,7 @@ export function buildAxis(axis: 'row' | 'column', drafts: Iterable<LeafDraft>, c
         group.size += size;
         offset += size;
     }
-    const depth = Math.max(0, ...leaves.map(leaf => leaf.path.length));
+    const depth = leaves.reduce((depth, leaf) => Math.max(depth, leaf.path.length), 0);
     const levels: HeaderSpan[][] = [];
     const captions: string[] = [];
     for (let level = 0; level < depth; level++) {

@@ -683,15 +683,20 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const sizes = leafSizes(spec);
     // Give a standalone value enough room for the actual formatted label in
     // the full export as well as the scrolling viewport. Respect explicit widths.
-    if (list && spec.text && spec.band?.width === undefined) {
+    if (list && spec.text) {
         const f = spec.instances[spec.text];
         const font = spec.size ? Math.max(24, ...(spec.scales?.size?.range ?? [])) : metrics.fontSize;
-        for (const cell of cells.values()) for (const { record } of cell.items) {
+        if (spec.band?.height === undefined) sizes.row.band = Math.max(sizes.row.band, Math.ceil(font * 1.2) + 4);
+        // Keep a long paragraph from stretching the whole list past image
+        // limits. The original value stays in the tooltip and source records.
+        const maxListWidth = 1024;
+        if (spec.band?.width === undefined) for (const cell of cells.values()) for (const { record } of cell.items) {
+            if (sizes.column.band >= maxListWidth) break;
             const value = record[resultKey(f)];
             if (value == null) continue;
             const label = f.display === 'continuous' && typeof value === 'number'
                 ? format.number(value) : memberLabel(f, value as Value, format);
-            sizes.column.band = Math.max(sizes.column.band, Math.ceil(textWidth(label, font)) + 10);
+            sizes.column.band = Math.max(sizes.column.band, Math.min(maxListWidth, Math.ceil(textWidth(label, font)) + 10));
         }
     }
     const rows = buildAxis('row', rowDrafts.values(), compare, sizes.row, spec.instances);
@@ -799,7 +804,6 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         }
     }
     const warnings: WorksheetWarning[] = [];
-    if (spec.mark === 'arc') placeArcs(spec, panes, warnings);
     const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom, source?.columns);
     const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom, source?.rows);
     const scales = () => { scaleColumns(); scaleRows(); };
@@ -910,6 +914,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         // The last frame is kept and the slots are fitted to it exactly.
         if (!settled) place();
     }
+    if (spec.mark === 'arc') placeArcs(spec, panes, warnings, rows, columns);
     for (const pane of panes) {
         pane.xDomain = (pane.xAxis ?? columns.leaves[pane.column.start]).scale?.domain ?? [0, 1];
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
