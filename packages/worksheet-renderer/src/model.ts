@@ -1,11 +1,11 @@
 import { colorValue } from './color';
-import { compareValue, pathKey, typed, valueKey } from './keys';
+import { compareCategory, compareValue, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position } from './warp';
 import { memberLabel, positionValue, timeScale } from './time';
 import { branchFields, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
-import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
+import { legendFacetHeight, legendTitleHeight, levelOf, paneChannel, paneColor, type ChannelScale, type LegendBlock } from './channels';
 import { groupsMarks, resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
@@ -350,48 +350,94 @@ function continuousRange(field: FieldInstance, extent: [number, number], options
     return { domain: Number.isFinite(low) && Number.isFinite(high) && low <= high ? [low, high] : undefined, ...(type ? { type } : {}), ...(fixed ? { fixed } : {}) };
 }
 
-// What explains each channel, in the order the strip shows it: color, size, opacity, shape.
-function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorScale | undefined, channels: WorksheetModel['channels'], format: Format): LegendBlock[] {
+// One shared legend per channel, or one labelled block per populated facet.
+// Pane order follows the drawn rows and columns, not the query's return order.
+function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: ColorScale | undefined, channels: WorksheetModel['channels'], format: Format) {
+    const { spec } = plan;
     const blocks: LegendBlock[] = [];
-    const list = (channel: LegendBlock['channel'], title: string, entries: LegendBlock['entries'], step = 18) =>
-        blocks.push({ channel, title, kind: 'list', entries, step, height: legendTitleHeight + entries.length * step + 6 });
-    const color = spec.color ? spec.instances[spec.color] : undefined;
-    // A channel whose range differs from pane to pane has no numbers to show, only which end is which.
-    const ends = [format.words.low, format.words.high];
-    // The domains already include the display offset. Applying it again would move the labels.
+    let height = 0;
+    const facets = (pane: Pane) => [pane.row, pane.column].flatMap((group, i) => {
+        const labels = group.path.map(({ instanceId, value }) => {
+            const field = spec.instances[instanceId];
+            return `${field.label} = ${memberLabel(field, value, format)}`;
+        });
+        const branches = i === 0 ? plan.rows : plan.columns;
+        if (branches.length > 1 && group.branch.position) labels.push(group.branch.position.label);
+        return labels;
+    });
+    const add = (pane: Pane | undefined, block: Omit<LegendBlock, 'facets' | 'offset'>) => {
+        const lines = pane ? facets(pane) : [];
+        block.height += legendFacetHeight * lines.length;
+        blocks.push({ ...block, offset: height, facets: lines });
+        height += block.height;
+    };
     const labels = (field: FieldInstance, values: number[]) => field.scale === 'time' ? values.map(format.time) : format.ticks(values);
-    if (color && colorScale) {
-        const [low, high] = colorScale.domain;
-        const entries = (spec.scales?.color?.independent ? ends : labels(color, low === high ? [low] : [low, high]))
-            .map((label, level) => ({ label, level }));
-        // Dates with times may need a second line under the gradient.
-        const height = entries.length > 1 && rampWidth(entries) > metrics.legendMaxWidth - 24 ? 78 : 64;
-        blocks.push({ channel: 'color', title: color.label, kind: 'ramp', step: 0, height, entries });
-    } else if (color?.display === 'discrete') list('color', color.label, colors.map((value, i) => ({ label: memberLabel(color, value, format), level: i })));
-    for (const channel of ['size', 'opacity', 'shape'] as const) {
-        const scale = channels[channel];
-        if (!scale) continue;
-        if (scale.members) {
-            list(channel, scale.field.label, scale.members.map((value, i) => ({ label: memberLabel(scale.field, value, format), level: channel === 'shape' ? i : (i + 1) / scale.members!.length })), channel === 'size' ? 22 : 18);
-        } else if (scale.domain) {
-            // The ends of the range and the middle are enough to read a size or an opacity against.
-            const [low, high] = scale.domain;
-            const own = spec.scales?.[channel as 'size' | 'opacity']?.independent;
-            const samples = own ? [0, 1] : low === high ? [low] : [low, (low + high) / 2, high];
-            list(channel, scale.field.label, own ? samples.map((level, i) => ({ label: ends[i], level }))
-                : labels(scale.field, samples).map((label, i) => ({ label, level: levelOf(scale, samples[i], channel === 'size') })), channel === 'size' ? 22 : 18);
+    let ordered: Pane[] | undefined;
+    let sharedColors: LegendBlock['entries'] | undefined;
+    for (const channel of ['color', 'size', 'opacity', 'shape'] as const) {
+        const id = spec[channel];
+        if (!id) continue;
+        const field = spec.instances[id], title = field.label;
+        const scopes = spec.scales?.[channel]?.independent
+            ? ordered ??= [...panes].sort((a, b) => a.row.index - b.row.index || a.column.index - b.column.index)
+            : [undefined];
+        for (const pane of scopes) {
+            const list = (entries: LegendBlock['entries']) => {
+                const step = channel === 'size' ? 22 : 18;
+                if (entries.length) add(pane, { channel, title, kind: 'list', entries, step, height: legendTitleHeight + entries.length * step + 6,
+                    ...(channel === 'color' && pane?.palette ? { palette: pane.palette } : {}) });
+            };
+            if (channel === 'color') {
+                if (field.display === 'discrete') {
+                    const entries = (values: Value[]) => values.map((value, level) => ({ label: memberLabel(field, value, format), level }));
+                    // Fixed domains apply even to absent members. Share their labels
+                    // across facets, including when the whole image exceeds export limits.
+                    list(pane?.members?.color ? entries(pane.members.color) : sharedColors ??= entries(colors));
+                } else {
+                    const scale = paneColor(colorScale, pane);
+                    if (!scale || (pane && !pane.domains?.color)) continue;
+                    const [low, high] = scale.domain;
+                    const entries = labels(field, low === high ? [low] : [low, high]).map((label, level) => ({ label, level }));
+                    // Dates with times may need a second line under the gradient.
+                    const height = entries.length > 1 && rampWidth(entries) > metrics.legendMaxWidth - 24 ? 78 : 64;
+                    add(pane, { channel, title, kind: 'ramp', step: 0, height, entries, colorScale: scale });
+                }
+                continue;
+            }
+            const scale = paneChannel(channel, channels[channel], pane);
+            if (scale?.members) {
+                const count = scale.members.length;
+                list(scale.members.map((value, i) => ({ label: memberLabel(field, value, format), level: channel === 'shape' ? i : (i + 1) / count })));
+            } else if (scale?.domain && channel !== 'shape' && (!pane || pane.domains?.[channel])) {
+                const [low, high] = scale.domain;
+                const samples = low === high ? [low] : [low, (low + high) / 2, high];
+                list(labels(field, samples).map((label, i) => ({ label, level: levelOf(scale, samples[i], channel === 'size') })));
+            }
         }
     }
-    return blocks;
+    return { legends: blocks, legendHeight: height };
 }
 function rampWidth(entries: LegendBlock['entries']): number {
     return Math.max(110, entries.reduce((sum, entry) => sum + textWidth(entry.label, 10), 10));
 }
 function legendWidth(blocks: LegendBlock[]): number {
     if (!blocks.length) return 0;
-    const widest = Math.max(...blocks.map(block => Math.max(textWidth(block.title, metrics.fontSize, 600),
-        block.kind === 'ramp' ? rampWidth(block.entries) : Math.max(0, ...block.entries.map(entry => textWidth(entry.label))) + (block.channel === 'size' ? 26 : 18))));
-    return Math.ceil(Math.min(metrics.legendMaxWidth, Math.max(metrics.legendMinWidth, widest + 24)));
+    let widest = metrics.legendMinWidth - 24;
+    let previous: LegendBlock['entries'] | undefined;
+    for (const block of blocks) {
+        widest = Math.max(widest, textWidth(block.title, metrics.fontSize, 600));
+        for (const label of block.facets) widest = Math.max(widest, textWidth(label));
+        if (block.entries === previous) continue;
+        previous = block.entries;
+        if (block.kind === 'ramp') {
+            widest = Math.max(widest, Math.min(metrics.legendMaxWidth - 24, rampWidth(block.entries)));
+            for (const entry of block.entries) widest = Math.max(widest, textWidth(entry.label, 10));
+        } else {
+            const gutter = block.channel === 'size' ? 26 : 18;
+            for (const entry of block.entries) widest = Math.max(widest, textWidth(entry.label) + gutter);
+        }
+    }
+    return Math.ceil(widest + 24);
 }
 
 function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: WorksheetSpec, right: number, format: Format, headerBudget?: number): Frame {
@@ -539,12 +585,13 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             if (Number.isFinite(value)) { extent[0] = Math.min(extent[0], value); extent[1] = Math.max(extent[1], value); }
         }
     }
-    const members = [...colors.values()].sort(compareValue);
+    const categoryOrder = spec.categoryOrder === 'lexical' ? compareCategory : compareValue;
+    const members = [...colors.values()].sort(categoryOrder);
     const mapping = plan.colorMapping;
     const palette = color?.display === 'discrete' ? mapping?.domain ?? members : [];
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
-        const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
+        const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(categoryOrder) }
             : { field: span.field, ...continuousRange(span.field, span.domain, options) };
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
@@ -592,27 +639,38 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             ordered: mapping?.min !== undefined || mapping?.max !== undefined,
             ...(mapping?.interpolate ? { interpolate: mapping.interpolate } : {}),
             diverging: !mapping?.interpolate && !color.dimension && color.scale !== 'time' && !global.fixed && !global.type && extent[0] < 0 && extent[1] > 0 } : undefined;
-    // Channels set to range independently: every pane gets the extent of its own records.
-    for (const channel of ['color', 'size', 'opacity'] as const) {
+    // Use the same returned rows for independent scales and their legends.
+    // A saved paint map or an explicit host domain retains its assigned colors.
+    for (const channel of ['color', 'size', 'opacity', 'shape'] as const) {
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
-        if (!spec.scales?.[channel]?.independent || field?.display !== 'continuous') continue;
+        if (!spec.scales?.[channel]?.independent || !field) continue;
         for (const pane of panes) {
-            const own: [number, number] = [Infinity, -Infinity];
-            for (const record of pane.records) {
-                const value = channel === 'color' ? colorValue(field, record) : positionValue(field, record);
-                if (Number.isFinite(value)) { own[0] = Math.min(own[0], value); own[1] = Math.max(own[1], value); }
+            if (field.display === 'discrete') {
+                if (channel === 'color' && mapping?.domain) continue;
+                const members = new Map<string, Value>();
+                const key = resultKey(field);
+                for (const record of pane.records) members.set(valueKey(record[key]), record[key]);
+                (pane.members ??= {})[channel] = [...members.values()].sort(categoryOrder);
+                if (channel === 'color' && mapping?.sample) pane.palette = mapping.sample(members.size);
+            } else if (channel !== 'shape') {
+                const own: [number, number] = [Infinity, -Infinity];
+                for (const record of pane.records) {
+                    const value = channel === 'color' ? colorValue(field, record) : positionValue(field, record);
+                    if (Number.isFinite(value)) { own[0] = Math.min(own[0], value); own[1] = Math.max(own[1], value); }
+                }
+                const range = (channel === 'color' ? colorRange(field, own) : continuousRange(field, own, spec.scales[channel])).domain;
+                if (range) (pane.domains ??= {})[channel] = range;
             }
-            const range = (channel === 'color' ? colorRange(field, own) : continuousRange(field, own, spec.scales[channel])).domain;
-            if (range) (pane.domains ??= {})[channel] = range;
         }
     }
-    const legends = buildLegends(spec, palette, colorScale, channels, format);
+    const { legends, legendHeight } = buildLegends(plan, panes, palette, colorScale, channels, format);
+    const right = legendWidth(legends);
     // Reserve space between facets for their own tick labels. The first Y and last X
     // axes use the fixed strips on the edges, so these gaps never duplicate the frame.
     const localY = panes.some(pane => pane.yAxis) && columns.groups.length > 1;
     const localX = panes.some(pane => pane.xAxis) && rows.groups.length > 1;
     const measure = () => {
-        const next = buildFrame(rows, columns, panes, spec, legendWidth(legends), format, target?.headerWidth);
+        const next = buildFrame(rows, columns, panes, spec, right, format, target?.headerWidth);
         if ((localY && columns.gap !== next.yAxisWidth) || (localX && rows.gap !== next.bottom)) {
             if (localY) {
                 columns.gap = next.yAxisWidth;
@@ -631,20 +689,18 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         return next;
     };
     let frame = measure();
+    // Keep room for the marks when long labels need a horizontally scrolling legend.
+    const plotWidth = (width: number) => width - frame.left - (width - frame.left - frame.right < metrics.slotMinWidth ? 0 : frame.right);
     const fitWidth = target && (spec.fit === 'width' || spec.fit === 'both') && columns.size > 0;
     const fitHeight = target && (spec.fit === 'height' || spec.fit === 'both') && rows.size > 0;
     // Header and axis sizes depend on the steps and the steps on what the headers leave over.
     // Two rounds settle it; the frame of the first round is kept so the second fits it exactly.
     if (fitWidth || fitHeight) for (let round = 0; round < 2; round++) {
-        if (fitWidth) fitAxis(columns, target!.width - frame.left - frame.right);
+        if (fitWidth) fitAxis(columns, plotWidth(target!.width));
         if (fitHeight) fitAxis(rows, target!.height - frame.top - frame.bottom);
         scales();
         if (round === 0) frame = measure();
     }
-    // A short table still leaves room for its legend.
-    // The row cap applies only to lists. A gradient has no rows but still needs both endpoint labels.
-    const legendHeight = legends.reduce((sum, block) => sum + (block.kind === 'ramp' ? block.height
-        : Math.min(block.height, legendTitleHeight + 16 * block.step + 6)), 0);
     const stretch = target && !spec.fit ? spec.stretch : undefined;
     if (target && stretch && columns.leaves.length && rows.leaves.length) {
         const { width: windowWidth, height: windowHeight } = target;
@@ -670,7 +726,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             return changed;
         };
         const place = () => {
-            const roomX = windowWidth - (down ? bar : 0) - frame.left - frame.right, roomY = windowHeight - (across ? bar : 0) - frame.top - frame.bottom;
+            const roomX = plotWidth(windowWidth - (down ? bar : 0)), roomY = windowHeight - (across ? bar : 0) - frame.top - frame.bottom;
             if (pie) {
                 if (!grows) return;
                 const side = Math.max(floors.column, Math.min(roomX / columns.leaves.length, roomY / rows.leaves.length));
@@ -700,5 +756,5 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
     }
     return { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
-        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format, ...(warnings.length ? { warnings } : {}) };
+        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, legendHeight, format, ...(warnings.length ? { warnings } : {}) };
 }

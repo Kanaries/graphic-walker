@@ -1,10 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { parse, View } from 'vega';
-import { continuousColor, darkTheme, lightTheme, withColorScale, type Theme } from './color';
+import { darkTheme, lightTheme, withColorScale, type Theme } from './color';
 import { compileWorksheet, executePlan } from './compiler';
-import { valueKey } from './keys';
-import { defaultFont, setTextMeasure } from './layout';
-import type { Formats } from './formats';
+import { defaultFont, legendPinned, setTextMeasure } from './layout';
+import { englishLegend, type Formats } from './formats';
 import { buildModel, type Zoom } from './model';
 import { axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
@@ -183,7 +182,8 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const stretch = fit ? undefined : compiled.plan?.spec.stretch;
     // A stretched sheet decides for itself where scroll bars come, so it is told the window without them.
     const targetWidth = stretch ? viewport.outer : fit === 'width' || fit === 'both' ? viewport.width : 0;
-    const targetHeight = stretch ? height - (compact ? 0 : 2) : fit === 'height' || fit === 'both' ? height - 2 : 0;
+    const [legendBar, setLegendBar] = useState(0);
+    const targetHeight = stretch ? height - legendBar - (compact ? 0 : 2) : fit === 'height' || fit === 'both' ? height - legendBar - 2 : 0;
     const scrollbar = stretch ? viewport.bar : 0;
     // Row headers get at most 40% of the window. Rounded so that dragging a window edge does not rebuild the layout on every pixel.
     const headerWidth = Math.max(96, Math.round(viewport.width * 0.4 / 24) * 24);
@@ -209,8 +209,14 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const last = useRef(fresh);
     if (fresh) last.current = fresh;
     const model = fresh ?? (loading ? last.current : undefined);
-    // Room for a horizontal scroll bar, so a short worksheet does not gain a vertical one.
-    const hostHeight = model ? Math.min(height, model.height + 18) : height;
+    // With an overflowing legend, link to the first block of each channel.
+    // The links navigate the same scene the viewer can scroll with the keyboard.
+    const links = useMemo(() => model?.legends.filter((block, i, all) => !i || all[i - 1].channel !== block.channel), [model]);
+    const narrow = model && !legendPinned(model, viewport.width);
+    const clipped = model && model.legendHeight > height - (compact ? 0 : 2) - (model.width > viewport.width ? viewport.bar : 0);
+    const linkHeight = links?.length && (narrow || clipped) ? Math.min(24, Math.floor(height / 4)) : 0;
+    useEffect(() => setLegendBar(linkHeight), [linkHeight]);
+    const hostHeight = model ? Math.min(height - linkHeight, model.height + 18) : height;
     useEffect(() => {
         const host = scrollHost.current!;
         // The thickness of a scroll bar here, read off a box that always shows one. Zero where bars lie over the content.
@@ -239,30 +245,29 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const selected = useMemo(() => new Set(selection.keys()), [selection]);
     const scene = useMemo(() => model ? buildScene(model, viewport, { selected, theme }) : emptyScene(theme.paper), [model, viewport, selected, theme]);
     useImperativeHandle(ref, () => {
-        const whole = () => {
+        const size = () => {
             if (!model || loading) throw new Error('Wait for the worksheet query to finish.');
-            return buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }, { theme });
+            return { width: model.width, height: model.height };
         };
+        // Check size before materializing every offscreen legend entry.
+        const whole = () => buildScene(model!, { x: 0, y: 0, ...size() }, { theme });
         return {
             async exportSVG() {
-                const scene = whole();
-                if (scene.width * scene.height > 100_000_000) throw new Error('Full export exceeds the V0 size limit. Filter the worksheet first.');
-                return sceneToSVG(scene);
+                const { width, height } = size();
+                if (width * height > 100_000_000) throw new Error('Full export exceeds the V0 size limit. Filter the worksheet first.');
+                return sceneToSVG(whole());
             },
             async exportPNG(scale = 2) {
-                const scene = whole();
-                const fit = Math.min(scale, maxCanvasSide / scene.width, maxCanvasSide / scene.height, Math.sqrt(maxCanvasArea / (scene.width * scene.height)));
+                const { width, height } = size();
+                const fit = Math.min(scale, maxCanvasSide / width, maxCanvasSide / height, Math.sqrt(maxCanvasArea / (width * height)));
                 if (fit < 0.25) throw new Error('The worksheet is too large for an image. Filter it first, or export SVG.');
-                return sceneToPNG(scene, fit);
+                return sceneToPNG(whole(), fit);
             },
             exportRecords() {
                 if (!model || !compiled.plan || loading || result?.key !== queryKey || !result.data) throw new Error('Wait for the worksheet query to finish.');
                 return resultTables(compiled.plan, result.data);
             },
-            size() {
-                const scene = whole();
-                return { width: scene.width, height: scene.height };
-            },
+            size,
         };
     }, [model, loading, theme, compiled.plan, result, queryKey]);
     const error = compiled.error || colored?.error || built?.error || (result?.key === queryKey ? result.error : '');
@@ -366,9 +371,14 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             element.removeEventListener('dblclick', reset);
         };
     }, [zoomable]);
-    const palette = model?.plan.colorMapping?.range;
-    const category = palette?.length ? palette : theme.category;
-    const colorLegend = model?.legends.find(block => block.channel === 'color');
+    const legend = model?.format.words.legend ?? englishLegend;
+    const jump = (offset?: number) => {
+        const host = scrollHost.current;
+        if (!host || !model) return;
+        if (narrow) host.scrollLeft = offset === undefined ? 0 : model.width - Math.max(model.frame.right, viewport.width);
+        host.scrollTop = offset ?? 0;
+        host.focus({ preventScroll: true });
+    };
     const report = useRef(onError);
     report.current = onError;
     const localError = colored?.error && renderColorError;
@@ -381,13 +391,19 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             : { display: 'flex', gap: 16, padding: '10px 0', flexWrap: 'wrap', color: theme.muted }}>
             {loading ? 'Querying…' : model ? `${model.panes.length} panes · ${scene.visiblePanes} visible · ${model.rows.leaves.length} × ${model.columns.leaves.length} positions · ${model.plan.tasks.length} query tasks · ${model.panes.reduce((n, p) => n + p.records.length, 0)} marks` : 'Worksheet'}
         </div>
-        {/* In a window too narrow for the legend strip the colors are named here instead. */}
-        {model && colorLegend && scene.legend === 'omitted' ? <div data-testid="worksheet-legend" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', paddingBottom: 6, fontSize: 11 }}>
-            <strong>{colorLegend.title}</strong>
-            {model.colorScale
-                ? <><span>{colorLegend.entries[0].label}</span><span style={{ width: 72, height: 8, borderRadius: 2, background: `linear-gradient(to right, ${[0, .25, .5, .75, 1].map(t => continuousColor(model.colorScale!, model.colorScale!.domain[0] + (model.colorScale!.domain[1] - model.colorScale!.domain[0]) * t, theme, model.plan.spec.mark === 'rect')).join(', ')})` }} />{colorLegend.entries[1] && <span>{colorLegend.entries[1].label}</span>}</>
-                : <>{model.colors.slice(0, 12).map((c, i) => <span key={valueKey(c)}><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: category[i % category.length], marginRight: 4 }} />{colorLegend.entries[i].label}</span>)}{model.colors.length > 12 ? <span>{model.format.words.more(model.colors.length - 12)}</span> : null}</>}
-        </div> : null}
+        {linkHeight > 0 && <div data-testid="worksheet-legend" role="group" aria-label={legend.heading}
+            style={{ height: linkHeight, display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: theme.text, background: theme.paper }}>
+            <button type="button" onClick={() => jump()} aria-label={legend.back} style={{ color: 'inherit', cursor: 'pointer', padding: '0 4px' }}>↖</button>
+            {links?.map(block => {
+                const name = legend[block.channel];
+                const description = `${block.title} (${name})`;
+                const duplicate = links.some(other => other !== block && other.title === block.title);
+                return <button type="button" key={block.channel} onClick={() => jump(block.offset)} title={description} aria-label={description}
+                    style={{ color: 'inherit', cursor: 'pointer', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', borderBottom: `1px solid ${theme.line}` }}>
+                    {duplicate ? name : block.title} {narrow ? '→' : '↓'}
+                </button>;
+            })}
+        </div>}
         {error && (localError
             ? <div style={{ position: 'absolute', inset: 0, zIndex: 1, overflow: 'auto', background: theme.paper }}>
                 {localError(error, () => retryColor(n => n + 1))}

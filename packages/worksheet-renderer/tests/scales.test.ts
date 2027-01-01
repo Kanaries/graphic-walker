@@ -252,11 +252,13 @@ test('a channel set to range independently reads every pane against its own valu
     const fills = own.items.filter(p => p.selection).sort((a, b) => a.y - b.y).map(p => p.fill);
     assert.deepEqual(fills, ['rgb(0,0,0)', 'rgb(255,255,255)', 'rgb(0,0,0)', 'rgb(255,255,255)']);
     assert.deepEqual(own.m.panes.map(p => p.domains!.color), [[1, 2], [100, 300]]);
-    // The legend can name no numbers, only which end is which.
-    assert.deepEqual(own.items.filter(p => p.layer === 'legend' && p.fontSize === 10).map(p => p.text), ['Low', 'High']);
-    // A dimension keeps one color per member in every pane, whatever the setting.
+    // Each pane's legend names its own ends.
+    assert.deepEqual(own.items.filter(p => p.layer === 'legend' && p.fontSize === 10).map(p => p.text), ['1', '2', '100', '300']);
+    assert.deepEqual(own.m.legends.map(b => b.facets), [['region = E'], ['region = W']]);
+    // Discrete members have their own lists instead of continuous domains.
     const members = await build({ ...spec, color: 'product', scales: { color: { independent: true } } }, rows, theme);
     assert.equal(members.m.panes.every(p => !p.domains), true);
+    assert.deepEqual(members.m.panes.map(p => p.members?.color), [['a', 'b'], ['a', 'b']]);
 });
 
 // ---- theme style

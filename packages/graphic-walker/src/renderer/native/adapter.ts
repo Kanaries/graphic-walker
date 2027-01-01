@@ -255,14 +255,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             if (options.type || options.min !== undefined || options.max !== undefined) notes.push(`The ${to} scale type and domain apply to a measure, not to a dimension.`);
             delete options.type; delete options.min; delete options.max;
         }
-        // Independent: each pane ranges over its own continuous values.
-        if (channel && layout.resolve?.[to]) {
-            if (continuous(id)) options.independent = true;
-            else if (id) notes.push(`An independent ${to} scale applies to a measure; each member of a dimension keeps its ${to} in every pane.`);
-        }
+        if (channel && id && layout.resolve?.[to]) options.independent = true;
         if (Object.keys(options).length) scales[to] = options;
     }
-    if (layout.resolve?.shape && channels.shape) notes.push('An independent shape scale is not applied; each member keeps its symbol in every pane.');
+    if (layout.resolve?.shape && channels.shape) scales.shape = { independent: true };
     for (const unused of ['theta', 'radius'] as const) if (layout.scale?.[unused] && Object.keys(layout.scale[unused]!).length) notes.push(`The ${unused} scale is not applied.`);
     if (layout.useSvg) notes.push('The sheet is always drawn on a canvas.');
 
@@ -270,6 +266,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
         mark, color, detail, text, angle, ...channels,
+        categoryOrder: 'lexical',
         // 'zero' is the editor's older name for a plain stack. Only bars and areas pile up.
         stack: layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
         order,
