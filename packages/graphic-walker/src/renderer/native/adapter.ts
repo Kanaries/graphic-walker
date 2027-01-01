@@ -213,11 +213,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if ('error' in made) return result(made);
         color = made.id;
     }
+    // An expression such as max(Region) can be stored as a dimension. On
+    // Details, Shape or a tooltip it gives one value per group, not a key.
+    const groupValue = (f: IViewField): IViewField => f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f;
     const detail: string[] = [];
     for (const [index, f] of encodings.details.entries()) {
-        // The editor stores max(Region) or max("Order Date") as a dimension. On Details an
-        // aggregate always describes the group, even when its result is a name or date.
-        const made = instance(`detail${index}`, f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f, 'encoding');
+        const made = instance(`detail${index}`, groupValue(f), 'encoding');
         if ('error' in made) return result(made);
         const dateValue = !made.aggregate || ['expr', 'min', 'max', 'mean', 'median'].includes(made.aggregate);
         if (made.display === 'continuous' && f.semanticType === 'temporal' && dateValue) {
@@ -267,7 +268,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             const partner = f.fid === MEA_VAL_ID ? MEA_KEY_ID : f.fid === MEA_KEY_ID ? MEA_VAL_ID : undefined;
             if (partner && !all.some(other => other.fid === partner)) continue;
         }
-        const made = instance(channel, f, channel === 'shape' ? 'encoding' : 'channel');
+        const made = instance(channel, retained || channel === 'shape' ? groupValue(f) : f, channel === 'shape' ? 'encoding' : 'channel');
         if ('error' in made) {
             if (!retained) return result(made);
             notes.push(made.error);

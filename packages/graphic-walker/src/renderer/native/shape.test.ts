@@ -212,3 +212,25 @@ test('an unavailable aggregate on retained Shape leaves the chart and its real g
     expect(chartToWorksheet(c).viewMeasures.map(f => f.fid)).toEqual(['Sales']);
     expect(chartToWorksheet(chart({ ...axes, shape: [missing] }, { geoms: ['point'] })).error).toMatch(/no expression/);
 });
+
+test.each(['rect', 'point', 'area', 'arc'])('a computed member on %s is evaluated once per group even when its input is a dimension', async geom => {
+    const f = { ...calc('lastRegion', 'Last region', 'max(Region)', 'aggregate'), analyticType: 'dimension' as const, semanticType: 'nominal' as const };
+    const channel = geom === 'area' || geom === 'arc' ? 'size' : 'shape';
+    const c = chart({
+        ...(geom === 'arc' ? { color: [dim('Cat')], theta: [mea('Sales')] } : axes),
+        [channel]: [f], dimensions: [dim('Cat'), dim('Region'), f], measures: [mea('Sales')],
+    }, { geoms: [geom] });
+    const rows = data.filter(row => row.Cat !== 'A' || row.Region !== 'West');
+    const before = JSON.stringify(c);
+    const { model, plan, csv } = await drawn(c, rows);
+    expect(plan.tasks[0].groupBy).toEqual(['Cat']);
+    expect(csv[0].split('\n').sort()).toEqual(['Cat,sum(Sales),Last region', 'A,30,East', 'B,23,West', 'C,16,West'].sort());
+    const items = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }).items.filter(i => i.selection);
+    expect(items).toHaveLength(3);
+    for (const item of items) {
+        const cat = item.selection!.values.Cat;
+        expect(item.tooltip).toContain('Last region: ' + (cat === 'A' ? 'East' : 'West'));
+        expect(item.selection!.predicates).toEqual([{ field: 'Cat', value: cat }]);
+    }
+    expect(JSON.stringify(c)).toEqual(before);
+});
