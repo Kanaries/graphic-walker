@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCompututaion, useVizStore } from '../store';
 import { markSources } from '../store/storeStateLib';
+import { stringifyMember } from '../utils';
 import { datasetComputation, planDatasets } from '../utils/datasets';
 import { detailFields, detailPlan, type DetailGroup, type DetailPlan } from './dataBoardQuery';
 import DataTable from './dataTable';
@@ -34,7 +35,7 @@ const DataBoard = observer(function DataBoardModal({ hideProfiling }: { hideProf
         return () => { active = false; };
     }, [details, attempt]);
 
-    const markKey = JSON.stringify(selectedMarkObject, (_, value) => typeof value === 'bigint' ? { bigint: String(value) } : value);
+    const markKey = stringifyMember(selectedMarkObject);
 
     function renderDetails() {
         if (details.kind === 'missing') return <p>{t('data_table.incomplete_group')}</p>;

@@ -44,6 +44,7 @@ export interface RendererFixture {
     openSettings(): void;
     /** Makes every query fail from now on, or work again. */
     failQueries(on: boolean): void;
+    setMember(value: unknown): void;
     releaseQueries(): Promise<void>;
     queries(): IDataQueryPayload[];
     setScales(scales?: IChannelScales, appearance?: 'light' | 'dark'): void;
@@ -124,8 +125,16 @@ if (params.has('nested-members')) {
         row.Region = { id: row.Region === 'East' ? BigInt(1) : '1n' };
     });
 }
+if (params.has('cache-members')) {
+    const members = [null, NaN, Infinity, -Infinity, new Date(1), new Date(1).toISOString(), 'other'];
+    data.forEach((row, index) => { row.Region = members[index]; row.Category = 'choice-' + index; });
+}
 if (params.has('typed-members')) {
     const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
+    data.forEach((row, index) => { row.Region = members[index]; });
+}
+if (params.has('explain-members')) {
+    const members = [{ id: 1 }, '{"id":1}', [], '[]', '"[]"', '', null];
     data.forEach((row, index) => { row.Region = members[index]; });
 }
 if (params.has('dateOnly')) {
@@ -165,7 +174,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
         encodings: {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
             ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns),
-            filters: params.has('nested-members') ? [{ ...dimensions[0], rule: null }] : [],
+            filters: params.has('nested-members') || params.has('cache-members') ? [{ ...dimensions[0], rule: null }] : [],
             color: pick(request.color), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, ...(boardDates && { timezoneDisplayOffset: 480 }), defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
@@ -187,7 +196,7 @@ let releaseQueries = () => {};
 const gate = params.has('hold') || params.has('holdMap') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
 const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
-    queries.push(params.has('epoch-box') || params.has('bigint-members') || params.has('millisecond-members') || params.has('nested-members') ? payload : JSON.parse(JSON.stringify(payload)));
+    queries.push(params.has('epoch-box') || params.has('bigint-members') || params.has('millisecond-members') || params.has('nested-members') || params.has('cache-members') ? payload : JSON.parse(JSON.stringify(payload)));
     if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))) {
         const task = gate.then(() => local(payload));
         pending.push(task);
@@ -237,6 +246,7 @@ window.gw = {
     openSettings: () => store().setShowVisualConfigPanel(true),
     setGeom: (geom) => store().setVisualConfig('geoms', [geom]),
     setScale: (scale) => store().setVisualLayout('scale', scale),
+    setMember: (value) => store().writeFilter(0, { type: 'one of', value: [value] }),
     failQueries: (on) => void (failing = on),
     releaseQueries: async () => {
         releaseQueries();
