@@ -251,18 +251,22 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     return marks;
 }
 
+function scaleGrouping(layout: AxisLayout, plan: Plan) {
+    const set = plan.spec.scaleScope;
+    const scope = (typeof set === 'object' ? set[layout.axis === 'column' ? 'columns' : 'rows'] : set) ?? 'shared';
+    const keyOf = (leaf: AxisLeaf) => {
+        const id = leaf.branch.position!.id;
+        return scope === 'independent' ? leaf.id : scope === 'prefix' ? JSON.stringify([id, pathKey(layout.axis, leaf.path.slice(0, 1))]) : id;
+    };
+    return { local: scope === 'pane', keyOf };
+}
+
 // Compute ranges from all records, never from the visible window. A pane-local
 // range uses the full facet intersection as its identity, including for zoom.
 // The ranges are read from the records once. What comes back places the ticks for the sizes the
 // slots have at that moment, and is called again whenever the slots are resized.
 function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], zoom?: Zoom, source?: AxisLayout): () => void {
-    const set = plan.spec.scaleScope;
-    const scope = (typeof set === 'object' ? set[axis === 'x' ? 'columns' : 'rows'] : set) ?? 'shared';
-    const keyOf = (leaf: AxisLeaf) => {
-        const id = leaf.branch.position!.id;
-        return scope === 'independent' ? leaf.id : scope === 'prefix' ? JSON.stringify([id, pathKey(layout.axis, leaf.path.slice(0, 1))]) : id;
-    };
-    const local = scope === 'pane';
+    const { local, keyOf } = scaleGrouping(layout, plan);
     const inherited = !local && source ? new Map(source.leaves.map(leaf => [leaf.scale?.key, leaf.scale])) : undefined;
     const slot = axis === 'x' ? 'xAxis' : 'yAxis';
     const targets: { leaf: AxisLeaf; key: string; pane?: Pane }[] = [];
@@ -741,12 +745,19 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             // A continuous leaf contains multiple distributions. Allocate the same
             // minimum per position as a band and carry it through auto stretch.
             let groups = 1;
-            if (continuous) for (const pane of panes) {
-                const field = (flat ? pane.row : pane.column).branch.position;
-                if (!field) continue;
-                const positions = new Set<number>();
-                for (const m of pane.marks) if (m.box) positions.add(positionValue(field, m.record));
-                groups = Math.max(groups, positions.size);
+            if (continuous) {
+                const { local, keyOf } = scaleGrouping(axis, plan);
+                const byScale = new Map<string, Set<number>>();
+                for (const pane of panes) {
+                    const leaf = axis.leaves[(flat ? pane.row : pane.column).start];
+                    const field = leaf.branch.position;
+                    if (!field || leaf.kind !== 'continuous') continue;
+                    const key = local ? pane.id : keyOf(leaf);
+                    const positions = byScale.get(key) ?? new Set<number>();
+                    for (const m of pane.marks) if (m.box) positions.add(positionValue(field, m.record));
+                    byScale.set(key, positions);
+                    groups = Math.max(groups, positions.size);
+                }
             }
             const pad = continuous ? metrics.scalePadStart + metrics.scalePadEnd : 0;
             // Automatic expansion alone must not take the worksheet beyond an exportable canvas.
