@@ -35,21 +35,34 @@ for (const useSvg of [false, true]) test('classic horizontal scrollbars keep a f
     // At 184px the legend scrolls horizontally. At 330px the vertical bar
     // changes the rounded header cap by 24px and the legend fits again.
     // Sample consecutive frames to catch a layout alternating between both.
-    for (const width of [184, 440, 330, 440, 184]) {
+    const resize = async (width: number) => {
         await host.evaluate((el, width) => { el.style.width = width + 'px'; }, width);
         await expect.poll(measure).toEqual(Array(4).fill([width === 184 ? 15 : 0, 0, width]));
         await expect(page.getByTestId('worksheet-legend')).toHaveCount(width === 184 ? 1 : 0);
-    }
-    // The on-screen scrollbar must not reduce the exported plot height.
-    const height = await host.evaluate((el: HTMLElement) => el.offsetHeight);
-    const image = await page.evaluate(async () => {
+    };
+    const image = () => page.evaluate(async () => {
         const svg = (await window.gw.host.exportResult('svg')).charts[0];
         const png = new Image();
         png.src = (await window.gw.host.exportResult('data-url')).charts[0].data;
         await png.decode();
-        return [svg.height, png.naturalHeight];
+        const doc = new DOMParser().parseFromString(svg.data, 'image/svg+xml');
+        const bars = doc.querySelectorAll('.mark-rect')[1].querySelectorAll('path[fill="red"], path[fill="blue"]');
+        return { heights: [svg.height, png.naturalHeight], paths: Array.from(bars, bar => bar.getAttribute('d')) };
     });
-    expect(image).toEqual([height - 2, (height - 2) * 2]);
+
+    // Measure the full plot before the viewport needs either legend links or a scrollbar.
+    await resize(440);
+    const height = await host.evaluate((el: HTMLElement) => el.offsetHeight);
+    const full = await image();
+    expect(full.heights).toEqual([height - 2, (height - 2) * 2]);
+    expect(full.paths).toHaveLength(6);
+    for (const width of [184, 440, 330, 440, 184]) await resize(width);
+    // Both controls take space on screen only. The exported bars retain their geometry.
+    const legend = await page.getByTestId('worksheet-legend').evaluate((el: HTMLElement) => el.offsetHeight);
+    const plot = await host.evaluate((el: HTMLElement) => el.offsetHeight);
+    expect(legend).toBeGreaterThan(0);
+    expect(plot + legend).toBe(height);
+    expect(await image()).toEqual(full);
 
     // A 1px border at 150% can occupy 2/3 CSS px on each side. Trigger
     // the same 330px boundary on a bordered host, then grow it again.
