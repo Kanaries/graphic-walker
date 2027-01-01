@@ -20,7 +20,6 @@ export interface ChartRequest {
     theta?: string[];
     radius?: string[];
     text?: string[];
-    opacity?: string[];
     shape?: string[];
     resolve?: Partial<IChart['layout']['resolve']>;
     aggregate?: boolean;
