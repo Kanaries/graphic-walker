@@ -387,6 +387,8 @@ export interface IVisualConfig {
         opacity?: boolean;
         shape?: boolean;
         size?: boolean;
+        theta?: boolean;
+        radius?: boolean;
     };
     size: {
         mode: 'auto' | 'fixed';
@@ -433,6 +435,8 @@ export interface IVisualLayout {
         opacity?: boolean;
         shape?: boolean;
         size?: boolean;
+        theta?: boolean;
+        radius?: boolean;
     };
     size: {
         mode: 'auto' | 'fixed' | 'full';

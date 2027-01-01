@@ -1,9 +1,10 @@
-import { angleDomain, compareAngle, positionedAngle, type AnglePosition } from './angle';
+import { polarOrder } from './angle';
+import { placeArcs } from './polar';
 import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
-import { fieldTime, memberLabel, periodEnd, positionValue, timeScale } from './time';
+import { memberLabel, periodEnd, positionValue, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
@@ -78,8 +79,9 @@ function compareSeries(fields: FieldInstance[], a: Row, b: Row) {
 // Orders the records of one pane by series and gives each its interval on the measure axis.
 // Stacking accumulates per member, positive and negative values apart.
 // A shared slot map keeps categorical boxes in the same position across members.
-function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: WorksheetModel['boxSlots'], angleAt?: AnglePosition): PaneMark[] {
-    if (angleAt) return items.map(({ record, row, column }) => ({ record, row: rowIndex.get(row)!, column: columnIndex.get(column)!, ...angleAt(record) }));
+function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: WorksheetModel['boxSlots']): PaneMark[] {
+    // Arc scales can span several cells. Keep query order for overlapping sectors until all cells are known.
+    if (plan.spec.mark === 'arc') return items.map(({ record, row, column }) => ({ record, row: rowIndex.get(row)!, column: columnIndex.get(column)!, start: 0, end: 1 }));
     const x = columnBranch.position;
     const y = rowBranch.position;
     const endpoint = normalizedAxis(plan.spec, x, y);
@@ -133,42 +135,6 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Without a quantitative axis there is no measure to stack or turn into
     // a percentage. The scene uses the original positions of the record.
     if ((plan.spec.mark === 'bar' || plan.spec.mark === 'area') && !axis) return sorted.map(item => ({ ...place(item), start: 0, end: 0 }));
-    if (plan.spec.mark === 'arc') {
-        // The signed stack runs around a pie or outwards across a set of rings.
-        // Its negative extent determines where zero falls on that scale.
-        const id = plan.spec.angle ?? plan.spec.radius;
-        const field = id ? plan.spec.instances[id] : undefined;
-        const stacked = !plan.spec.radius || plan.spec.stack !== false;
-        const magnitudeOnly = plan.spec.stack === 'normalize' || plan.spec.stack === 'center';
-        const totals = new Map<string, { positive: number; negative: number; up: number; down: number }>();
-        const slices = sorted.map(item => {
-            const key = JSON.stringify([item.row, item.column]);
-            const value = field ? positionValue(field, item.record) : 1;
-            const total = totals.get(key) ?? { positive: 0, negative: 0, up: 0, down: 0 };
-            if (Number.isFinite(value)) {
-                if (value < 0) total.negative = stacked ? total.negative - value : Math.max(total.negative, -value);
-                else total.positive = stacked ? total.positive + value : Math.max(total.positive, value);
-            }
-            totals.set(key, total);
-            return { item, value, total };
-        });
-        // When discs overlap, leave the outer part of each larger disc visible.
-        if (!stacked) slices.sort((a, b) => Math.abs(b.value || 0) - Math.abs(a.value || 0));
-        return slices.map(({ item, value, total }) => {
-            if (!Number.isFinite(value)) return { ...place(item), start: NaN, end: NaN };
-            const span = total.positive + total.negative;
-            // A zero is a real category with zero angular width, including in an all-zero pie.
-            if (!span) return { ...place(item), start: .5, end: .5, magnitudeTotal: 0 };
-            const zero = magnitudeOnly ? 0 : total.negative;
-            const side = value < 0 && !magnitudeOnly ? 'down' : 'up';
-            const offset = stacked ? total[side] : 0;
-            const from = zero + offset;
-            total[side] = offset + (magnitudeOnly ? Math.abs(value) : value);
-            const to = zero + total[side];
-            return { ...place(item), start: Math.min(from, to) / span, end: Math.max(from, to) / span,
-                ...(total.negative ? { magnitudeTotal: span } : {}) };
-        });
-    }
     if (plan.spec.mark === 'boxplot') {
         const kept = boxFields(plan.spec, rowBranch, columnBranch).map(resultKey);
         const members = new Map<string, Map<string, CellItem[]>>();
@@ -697,8 +663,6 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const paneIndex = new Map<string, Pane>();
     const colors = new Map<string, Value>();
     const color = spec.color ? spec.instances[spec.color] : undefined;
-    const angle = spec.mark === 'arc' && spec.angle ? spec.instances[spec.angle] : undefined;
-    const angles = angle && positionedAngle(angle) ? angleDomain(angle) : undefined;
     const extent: [number, number] = [Infinity, -Infinity];
     // Size, opacity and shape span the complete result too, so a mark keeps its look when the window moves.
     // In a repeated box plot an entire category can be missing for just one measure.
@@ -722,7 +686,6 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     for (const cell of cells.values()) for (const { record } of cell.items) {
         if (binned && missingBin(record, rowGroups.get(cell.row)!.branch, columnGroups.get(cell.column)!.branch)) continue;
         if (shared) shared.set(boxKey(groups, record), record);
-        angles?.add(record);
         for (const span of spans) {
             if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
             else {
@@ -736,11 +699,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             if (raw != null && Number.isFinite(Number(raw))) { extent[0] = Math.min(extent[0], Number(raw)); extent[1] = Math.max(extent[1], Number(raw)); }
         }
     }
-    const angleAt = angles?.resolve();
-    const angleOrder = angleAt && angle && angle.field === color?.field
-        ? angle.scale === 'time' ? (a: Value, b: Value) => fieldTime(angle, a) - fieldTime(angle, b) || compareAngle(a, b) : compareAngle
-        : compareValue;
-    const palette = source?.colors ?? [...colors.values()].sort(angleOrder);
+    const palette = source?.colors ?? [...colors.values()].sort(spec.mark === 'arc' && color ? (a, b) => polarOrder(color, a, b) : compareValue);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
@@ -757,7 +716,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     for (const [id, cell] of cells) {
         const row = rowGroups.get(cell.row)!;
         const column = columnGroups.get(cell.column)!;
-        const marks = paneMarks(cell.items, row.branch, column.branch, plan, rowIndex, columnIndex, slots, angleAt);
+        const marks = paneMarks(cell.items, row.branch, column.branch, plan, rowIndex, columnIndex, slots);
         if (spec.mark === 'boxplot') for (const mark of marks) boxSlotCount = Math.max(boxSlotCount, mark.slot?.[1] ?? 1);
         const pane: Pane = { id, row, column, records: marks.map(mark => mark.record), marks, xDomain: [0, 1], yDomain: [0, 1] };
         panes.push(pane);
@@ -908,6 +867,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         // The last frame is kept and the slots are fitted to it exactly.
         if (!settled) place();
     }
+    if (spec.mark === 'arc') placeArcs(spec, panes, warnings, rows, columns);
     for (const pane of panes) {
         pane.xDomain = (pane.xAxis ?? columns.leaves[pane.column.start]).scale?.domain ?? [0, 1];
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];

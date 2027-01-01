@@ -1,4 +1,3 @@
-import { positionedAngle } from './angle';
 import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
 import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
@@ -52,23 +51,44 @@ export interface Scene {
 }
 /** Opacity of marks outside a non-empty selection. */
 const dimmed = 0.25;
-/** Outline of a pie slice around the origin, from share `start` to share `end` of a turn, clockwise from twelve o'clock. */
-function slice(radius: number, start: number, end: number): string {
-    const point = (share: number) => `${(Math.sin(share * 2 * Math.PI) * radius).toFixed(2)},${(-Math.cos(share * 2 * Math.PI) * radius).toFixed(2)}`;
-    const arc = (to: number, large: boolean) => `A${radius},${radius} 0 ${large ? 1 : 0} 1 ${point(to)}`;
-    // Keep zero-angle categories in the scene without painting a radial stroke.
-    if (start === end) return 'M0,0Z';
-    // A whole disc cannot be one arc, because its start and end coincide.
-    if (end - start > 1 - 1e-9) return `M${point(0)}${arc(.5, false)}${arc(1, false)}Z`;
-    return `M0,0L${point(start)}${arc(end, end - start > .5)}Z`;
+/** A clockwise sector, from twelve o'clock. The inner arc winds back so
+ * the central hole is transparent and hit tests reach the marks below it. */
+function sector(inner: number, outer: number, start: number, end: number): string {
+    if (end === start || outer === inner) return 'M0,0Z';
+    const point = (r: number, t: number) => `${(Math.sin(t * 2 * Math.PI) * r).toFixed(2)},${(-Math.cos(t * 2 * Math.PI) * r).toFixed(2)}`;
+    const arc = (r: number, to: number, large: boolean, sweep: number) => `A${r},${r} 0 ${large ? 1 : 0} ${sweep} ${point(r, to)}`;
+    // A one-arc SVG path collapses when both ends round to the same point.
+    // Split a near-circle into two arcs before that can happen on either rim.
+    const gap = (1 - (end - start)) * 2 * Math.PI * (inner || outer);
+    if (end - start >= 1 - 1e-9 || (end - start > .5 && gap < .015)) {
+        // A whole circle needs two arcs because its start and end coincide.
+        const circle = (r: number, sweep: number) => `M${point(r, 0)}${arc(r, .5, false, sweep)}${arc(r, 1, false, sweep)}Z`;
+        return circle(outer, 1) + (inner ? circle(inner, 0) : '');
+    }
+    const large = end - start > .5;
+    const rim = point(outer, start) + arc(outer, end, large, 1);
+    return inner ? `M${rim}L${point(inner, end)}${arc(inner, start, large, 0)}Z` : `M0,0L${rim}Z`;
 }
-// The inner circle winds the other way, leaving the previous records visible and selectable.
-function ring(inner: number, outer: number): string {
-    if (inner === outer) return 'M0,0Z';
-    const disc = slice(outer, 0, 1);
-    if (!inner) return disc;
-    const arc = `A${inner},${inner} 0 0 0`;
-    return `${disc}M0,-${inner}${arc} 0,${inner}${arc} 0,-${inner}Z`;
+
+interface Sector { inner: number; outer: number; start: number; end: number }
+
+// Adjacent bands and pie slices share an edge, but do not cover one
+// another. Angular intervals may wrap around twelve o'clock.
+function overlap(a: Sector, b: Sector) {
+    if (a.outer <= b.inner || b.outer <= a.inner) return false;
+    const offset = b.start - a.start - Math.floor(b.start - a.start);
+    return offset < a.end - a.start - 1e-9 || offset + b.end - b.start > 1 + 1e-9;
+}
+
+// A positive margin keeps a label inside its sector. A negative one also
+// detects labels partly covered by the boundary of a later sector.
+function inSector({ inner, outer, start, end }: Sector, angle: number, distance: number, margin: number) {
+    if (distance > outer - margin || (inner && distance < inner + margin)) return false;
+    if (end - start >= 1 - 1e-9) return true;
+    if (distance <= Math.abs(margin)) return margin < 0;
+    const gap = Math.asin(margin / distance) / (2 * Math.PI);
+    const offset = angle - start - gap;
+    return offset - Math.floor(offset) <= end - start - 2 * gap;
 }
 export interface SceneState {
     /** Selection ids. While any is set, every other mark is dimmed. */
@@ -159,9 +179,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const textField = spec.mark === 'text' && spec.text ? spec.instances[spec.text] : undefined;
     // On other marks the text field is a label next to the mark. A box stands for many records and gets none.
     const labelField = spec.mark !== 'text' && spec.mark !== 'boxplot' && spec.text ? spec.instances[spec.text] : undefined;
-    const polarField = spec.mark === 'arc' ? spec.angle ?? spec.radius : undefined;
-    const angleField = spec.mark === 'arc' && spec.angle ? spec.instances[spec.angle] : undefined;
-    const angleIsPosition = positionedAngle(angleField);
+    const polarFields = spec.mark === 'arc' ? [spec.angle, spec.radius] : [];
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
     const sizeRange = sizeScale?.range, opacityRange = opacityScale?.range;
@@ -173,7 +191,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const min = low < step ? low : low * step / high;
         return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
     };
-    const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, polarField, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
+    const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, ...polarFields, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
     const isTrail = spec.mark === 'trail';
     // A trail can vary in width, but a single filled path has one color and opacity.
     // Group both channels by their returned values, including aggregate aliases.
@@ -335,7 +353,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (raw == null) return '';
             return read(labelField!, raw);
         };
-        const sectorLabels: { key: string; span: number; label: string; width: number; spot: Spot }[] = [];
+        const sectorLabels = new Map<string, (Sector & { x: number; y: number; color: string; label: string; width: number })[]>();
         // With aggregate positions, Color alone does not imply several bars share a stack.
         const counts = new Map<number, number>();
         const datePosition = dateBar && !!lengthAxis;
@@ -459,28 +477,24 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const fade = alpha * (selecting && !selected ? dimmed : 1);
             if (fade < 1) extra.opacity = fade;
             if (spec.mark === 'arc') {
-                const radius = Math.max(4, Math.min(columnLeaf.size, rowLeaf.size) / 2 - 10);
-                if (spec.radius) {
-                    const inner = radius * mark.start, outer = radius * mark.end;
-                    items.push({ kind: 'shape', layer: 'body', x, y, path: ring(inner, outer), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
-                    if (label && outer - inner >= 12) write(label, labelWidth, [{ x, y: y - (inner + outer) / 2 + 4, align: 'center', fill: inkOn(color) }]);
-                    continue;
-                }
-                // A positioned sector can be shared by several records. Its width is not a data share.
-                if (!angleIsPosition) {
+                if (!mark.sector) continue;
+                const { start, end, inner, outer } = mark.sector;
+                if (![inner, outer, start, end].every(Number.isFinite)) continue;
+                if (mark.angleShare !== undefined) {
                     const shareLabel = mark.magnitudeTotal === undefined ? words.share
                         : `${words.magnitudeShare ?? words.share} (${format.tooltipNumber(mark.magnitudeTotal)})`;
-                    extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.end - mark.start)}`;
+                    extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.angleShare)}`;
                 }
-                items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
-                // Inside the slice, where it is wide enough to hold the text.
-                const middle = (mark.start + mark.end) * Math.PI;
-                if (labelField && mark.end > mark.start) {
-                    const spot: Spot = { x: x + Math.sin(middle) * radius * 0.62, y: y - Math.cos(middle) * radius * 0.62 + 4, align: 'center', fill: inkOn(color) };
-                    // Coincident sectors are drawn in query order. Only the last can
-                    // supply its label, even if that label is missing or too wide.
-                    if (angleIsPosition) sectorLabels.push({ key: `${x}|${y}|${mark.start % 1}`, span: mark.end - mark.start, label, width: labelWidth, spot });
-                    else if (label && mark.end - mark.start >= 0.05) write(label, labelWidth, [spot]);
+                // A paper-coloured stroke on both sides can erase the entire
+                // fill of a thin ring or sliver, especially in a raw chart.
+                const outline = outer - inner >= 2 && (end - start) * 2 * Math.PI * outer >= 2
+                    ? { stroke: ink.paper, strokeWidth: 1 } : {};
+                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, ...outline, ...extra });
+                if (labelField && outer > inner && end > start && fade > 0) {
+                    const key = `${mark.row}|${mark.column}`;
+                    const sectors = sectorLabels.get(key) ?? [];
+                    sectors.push({ inner, outer, start, end, x, y, color, label, width: labelWidth });
+                    sectorLabels.set(key, sectors);
                 }
             } else if (spec.mark === 'boxplot') {
                 // The box sits in the member step across the value axis. Groups share the step side by side.
@@ -673,14 +687,30 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (label) write(label, labelWidth, [{ x: x + reach, y: y + 4, align: 'left' }, { x, y: y - reach - 1, align: 'center' }, { x: x - reach, y: y + 4, align: 'right' }]);
             }
         }
-        if (sectorLabels.length) {
-            // Work from the visible layer down. A sliver with the same start
-            // may leave the centre of an earlier date sector uncovered.
-            const covered = new Map<string, number>();
-            for (const { key, span, label, width, spot } of sectorLabels.reverse()) {
-                const extent = covered.get(key) ?? 0;
-                if (label && span >= 0.05 && span / 2 > extent) write(label, width, [spot]);
-                covered.set(key, Math.max(extent, span));
+        // A label must belong to a visible part of its own sector. Work from
+        // the top down, including any covering sectors that have no label.
+        for (const sectors of sectorLabels.values()) {
+            const above: Sector[] = [];
+            for (let i = sectors.length - 1; i >= 0; i--) {
+                const s = sectors[i];
+                const { inner, outer, start, end, x, y, color, label, width } = s;
+                if (label && outer - inner >= 12 && end - start >= .05 - 1e-9) {
+                    const margin = Math.hypot(width / 2, 6);
+                    const sweep = Math.min(1, end - start);
+                    // Keep ordinary pies' and rings' original label positions.
+                    // A wide label can fit across a thin ring or a narrow slice
+                    // even when a circle around that label does not fit.
+                    const single = !spec.angle || !spec.radius;
+                    const first = spec.radius && !spec.angle ? [0, .5] : [.5, single ? .62 : .55];
+                    const spots = [first, [.5, .8], [.5, .3], [.25, .55], [.75, .55]].map(([part, ratio], index): Spot | false => {
+                        const angle = start + part * sweep, r = inner + (outer - inner) * ratio;
+                        if ((!single || index > 0) && !inSector(s, angle, r, margin)) return false;
+                        if (above.some(next => (!single || overlap(s, next)) && inSector(next, angle, r, -margin))) return false;
+                        return { x: x + Math.sin(angle * 2 * Math.PI) * r, y: y - Math.cos(angle * 2 * Math.PI) * r + 4, align: 'center', fill: inkOn(color) };
+                    });
+                    write(label, width, spots);
+                }
+                above.push(s);
             }
         }
         if (cellsToPaint.length) {
