@@ -29,5 +29,17 @@ for (const scale of [
         expect(saved?.radius).toEqual(scale.radius);
         await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
         expect(await exported()).toEqual(before);
+
+        if (scale.radius.domainMax != null) {
+            await page.evaluate(() => window.gw.openSettings());
+            const maximum = dialog.locator('input[type="number"][value="30"]');
+            await maximum.fill('45');
+            await dialog.getByRole('button', { name: 'Confirm' }).click();
+            await expect(dialog).toHaveCount(0);
+            const edited = await page.evaluate(() => window.gw.saved()[0].layout.scale);
+            expect(edited?.theta).toEqual(scale.theta);
+            expect(edited?.radius).toEqual({ ...scale.radius, domainMax: 45 });
+            await expect.poll(exported).not.toEqual(before);
+        }
     });
 }
