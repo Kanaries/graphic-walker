@@ -5,7 +5,7 @@ import { GraphicWalker, PureRenderer, getComputation } from '@kanaries/graphic-w
 import type { IReactVegaHandler } from '../../src/vis/react-vega';
 import { emptyEncodings, emptyVisualConfig, emptyVisualLayout } from '../../src/utils/save';
 import type { IChart, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
-import type { VizSpecStore } from '../../src/store/visualSpecStore';
+import type { VizSpecStore } from '@kanaries/graphic-walker';
 
 /** Production-package editor with a controlled data source. */
 export interface ChartRequest {
@@ -13,6 +13,8 @@ export interface ChartRequest {
     renderer?: IChart['layout']['renderer'];
     rows?: string[];
     columns?: string[];
+    color?: string[];
+    aggregate?: boolean;
     geom?: string;
     scale?: IChart['layout']['scale'];
     map?: boolean;
@@ -32,6 +34,7 @@ export interface RendererFixture {
         chartCount(): number;
         chartIndex(): number;
         openChart(index: number): void;
+        exportResult(mode: IChartExportResult['mode']): Promise<IChartExportResult>;
         exportChart(): Promise<{ title: string; chartType?: string; images: number; data: string }>;
         exportChartList(): Promise<{ index: number; title: string; chartType?: string; images: number }[]>;
     };
@@ -70,9 +73,9 @@ function chartOf(request: ChartRequest, index: number): IChart {
         name: request.name,
         encodings: {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
-            ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns), latitude: pick(['Lat']), longitude: pick(['Lon']),
+            ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns), color: pick(request.color), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
-        config: { ...emptyVisualConfig, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
+        config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
         layout: { ...emptyVisualLayout, ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
@@ -80,7 +83,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
 
 const params = new URLSearchParams(window.location.search);
 const pure = params.has('pure');
-const local = getComputation(data);
+const local = getComputation(params.has('no-data') ? [] : data);
 const queries: IDataQueryPayload[] = [];
 let failing = false;
 const computation = async (payload: IDataQueryPayload) => {
@@ -114,6 +117,7 @@ window.gw = {
         chartCount: () => host().chartCount,
         chartIndex: () => host().chartIndex,
         openChart: (index) => host().openChart(index),
+        exportResult: (mode) => host().exportChart(mode),
         exportChart: async () => told(await host().exportChart('svg')),
         exportChartList: async () => {
             const list: { index: number; title: string; chartType?: string; images: number }[] = [];
@@ -127,7 +131,9 @@ window.gw = {
 };
 
 const pureRef = React.createRef<IReactVegaHandler>();
-const pureChart = chartOf({ name: 'Default worksheet', rows: ['Region', 'Category', 'Subcategory'], columns: ['Sales'] }, 0);
+const pureChart = chartOf(params.has('repeat')
+    ? { name: 'Repeated bars', geom: 'bar', rows: ['Sales', 'Cost'], columns: ['Region'] }
+    : { name: 'Default worksheet', rows: ['Region', 'Category', 'Subcategory'], columns: ['Sales'] }, 0);
 window.pureExport = () => pureRef.current!.getSVGData();
 
 createRoot(document.getElementById('root')!).render(

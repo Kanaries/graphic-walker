@@ -51,6 +51,39 @@ describe('installNativeExport', () => {
         const png = await ctx.exportChart('data-url');
         expect(png.charts[0].data).toBe('data:image/png;base64,AAAA');
     });
+    test.each(['svg', 'data-url'] as const)('exports the complete sheet and its own %s cell images and dimensions', async (mode) => {
+        const { ctx } = host();
+        const exportGrid = jest.fn(async (format: 'svg' | 'data-url') => ({
+            combinedData: `sheet-${format}`, nRows: 1, nCols: 2,
+            charts: [
+                { rowIndex: 0, colIndex: 0, width: 300, height: 180, data: `sales-${format}` },
+                { rowIndex: 0, colIndex: 1, width: 320, height: 200, data: `cost-${format}` },
+            ],
+        }));
+        const whole = jest.fn();
+        installNativeExport(ctx, source({ ...handle, exportGrid, exportSVG: whole, exportPNG: whole, size: whole }));
+        const output = await ctx.exportChart(mode);
+        expect(exportGrid).toHaveBeenCalledWith(mode);
+        expect(whole).not.toHaveBeenCalled();
+        expect(output).toMatchObject({ mode, nRows: 1, nCols: 2, combinedData: `sheet-${mode}`, chartType: 'worksheet' });
+        expect(output.charts).toMatchObject([
+            { rowIndex: 0, colIndex: 0, width: 300, height: 180, canvasWidth: 300, canvasHeight: 180, data: `sales-${mode}` },
+            { rowIndex: 0, colIndex: 1, width: 320, height: 200, canvasWidth: 320, canvasHeight: 200, data: `cost-${mode}` },
+        ]);
+        expect(output.charts.map(chart => chart.canvas())).toEqual([null, null]);
+    });
+    test('a failed grid export cannot be mistaken for a complete single-cell image', async () => {
+        const { ctx } = host();
+        installNativeExport(ctx, source({ ...handle, exportGrid: async () => { throw new Error('Cannot export cell'); } }));
+        const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        try {
+            const result = await ctx.exportChart();
+            expect(result).toMatchObject({ charts: [], nRows: 0, nCols: 0 });
+            expect(result.combinedData).toBeUndefined();
+        } finally {
+            errors.mockRestore();
+        }
+    });
     test('waits for a chart that is still loading and gives an empty result when it fails', async () => {
         const loading = host('computing');
         installNativeExport(loading.ctx, source());

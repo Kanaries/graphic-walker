@@ -509,8 +509,8 @@ export interface IChartExportResult<T extends 'svg' | 'data-url' = 'svg' | 'data
     mode: T;
     title: string;
     /**
-     * The complete chart, with repeated Vega views composed into one image.
-     * Individual view exports remain available in `charts`.
+     * The complete chart, including every repeated view. Worksheet returns the whole sheet here.
+     * Individual views in `charts` follow the repeated row and column fields in row-major order.
      */
     combinedData?: string;
     nCols: number;

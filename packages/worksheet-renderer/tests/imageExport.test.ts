@@ -1,0 +1,92 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { compileWorksheet, executePlan } from '../src/compiler';
+import { darkTheme, lightTheme } from '../src/color';
+import { worksheetImage, worksheetImageGrid } from '../src/imageExport';
+import { buildModel } from '../src/model';
+import { concat, field, nest, type WorksheetSpec } from '../src/types';
+import { fields, reference } from './helpers';
+
+const matrix: WorksheetSpec = {
+    kind: 'worksheet', specVersion: 2, mark: 'point', color: 'category', stretch: 'both',
+    rows: concat(field('profit'), field('weight')), columns: concat(field('sales'), field('cost')),
+    instances: fields(['category', 'region'], {
+        profit: ['profit', 'sum'], weight: ['weight', 'sum'], sales: ['sales', 'sum'], cost: ['cost', 'sum'],
+    }),
+};
+const rows = [
+    { region: 'East', category: 'A', profit: 1, weight: 10, sales: 4, cost: 3 },
+    { region: 'West', category: 'B', profit: 2, weight: 4, sales: 10, cost: 8 },
+];
+const labels = (svg: string) => Array.from(svg.matchAll(/<text [^>]*>([^<]+)<\/text>/g), m => m[1]);
+const symbols = (svg: string) => (svg.match(/<g class="mark-symbol [^>]*>(.*?)<\/g>/)?.[1].match(/<path /g) ?? []).length;
+
+test('each exported aggregate view has its own axes and legend, and the complete SVG is unchanged', async () => {
+    const plan = compileWorksheet(matrix);
+    const result = await executePlan(plan, reference(rows));
+    const model = buildModel(plan, result, { width: 560, height: 400 });
+    const grid = await worksheetImageGrid(model, result, darkTheme, 'svg');
+    assert.deepEqual([grid.nRows, grid.nCols], [2, 2]);
+    assert.deepEqual(grid.charts.map(c => [c.rowIndex, c.colIndex]), [[0, 0], [0, 1], [1, 0], [1, 1]]);
+    const axes = (svg: string) => labels(svg).filter(label => ['PROFIT', 'WEIGHT', 'SALES', 'COST'].includes(label));
+    assert.deepEqual(grid.charts.map(c => axes(c.data)), [['PROFIT', 'SALES'], ['PROFIT', 'COST'], ['WEIGHT', 'SALES'], ['WEIGHT', 'COST']]);
+    for (const cell of grid.charts) {
+        assert.ok(cell.data.includes(`width="${cell.width}" height="${cell.height}"`));
+        assert.ok(cell.data.includes(darkTheme.paper));
+        assert.ok(['category', 'A', 'B'].every(label => labels(cell.data).includes(label)));
+        assert.equal(symbols(cell.data), rows.length);
+    }
+    assert.equal(symbols(grid.combinedData), rows.length * 4);
+    assert.equal(grid.combinedData, (await worksheetImage(model, darkTheme, 'svg')).data);
+    assert.equal(model.plan.bindings.length, 4);
+});
+
+test('raw records shared by the matrix keep duplicates, their branch zoom and their format', async () => {
+    const instances = Object.fromEntries(Object.entries(matrix.instances).map(([id, f]) => [id, { ...f, aggregate: undefined }]));
+    const plan = compileWorksheet({ ...matrix, instances, shareRawRows: true });
+    const result = await executePlan(plan, reference([...rows, rows[0]]));
+    assert.equal(plan.tasks.length, 1);
+    const key = buildModel(plan, result).columns.leaves[1].scale!.key!;
+    const zoom = { [key]: [1, 5] as [number, number] };
+    const formats = { tick: (v: number) => `@${v}` };
+    const model = buildModel(plan, result, undefined, formats, zoom);
+    const grid = await worksheetImageGrid(model, result, lightTheme, 'svg', formats, zoom);
+    assert.deepEqual(grid.charts.map(c => symbols(c.data)), [3, 2, 3, 2]);
+    assert.ok(grid.charts.every(c => labels(c.data).some(label => label.startsWith('@'))));
+    assert.equal(symbols(grid.combinedData), 10);
+});
+
+test('nested dimensions stay inside their repeated view, including members outside the viewport', async () => {
+    const plan = compileWorksheet({ ...matrix, mark: 'bar', rows: nest(field('region'), matrix.rows), columns: field('category') });
+    const data = Array.from({ length: 12 }, (_, i) => ({ ...rows[i % 2], region: `R${i}` }));
+    const result = await executePlan(plan, reference(data));
+    const model = buildModel(plan, result, { width: 350, height: 120 });
+    const grid = await worksheetImageGrid(model, result, lightTheme, 'svg');
+    assert.deepEqual([grid.nRows, grid.nCols, grid.charts.length], [2, 1, 2]);
+    for (const c of grid.charts) {
+        assert.ok(c.height > 120);
+        const text = labels(c.data);
+        assert.ok(data.every(row => text.includes(row.region)));
+        assert.ok(text.includes(c.rowIndex ? 'WEIGHT' : 'PROFIT'));
+    }
+});
+
+test('single-image charts return the complete image without splitting facets into separate cells', async () => {
+    const plan = compileWorksheet({ ...matrix, rows: nest(field('region'), field('profit')), columns: field('cost') });
+    const result = await executePlan(plan, reference(rows));
+    const model = buildModel(plan, result);
+    assert.equal(model.panes.length, 2);
+    const grid = await worksheetImageGrid(model, result, lightTheme, 'svg');
+    assert.deepEqual(grid.charts, [{ rowIndex: 0, colIndex: 0, width: model.width, height: model.height, data: grid.combinedData }]);
+});
+
+test('empty results keep the grid and use the localized no-data message in place of zero-sized images', async () => {
+    const plan = compileWorksheet({ ...matrix, mark: 'bar', columns: field('category'), color: undefined });
+    const results = await executePlan(plan, reference([]));
+    const formats = { words: { empty: '没有符合条件的数据' } };
+    const model = buildModel(plan, results, undefined, formats);
+    const grid = await worksheetImageGrid(model, results, lightTheme, 'svg', formats);
+    assert.deepEqual([grid.nRows, grid.nCols, grid.charts.length], [2, 1, 2]);
+    assert.ok(grid.charts.every(c => c.width > 0 && c.height > 0 && c.data === grid.combinedData));
+    assert.deepEqual(labels(grid.combinedData), [formats.words.empty]);
+});

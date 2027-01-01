@@ -84,6 +84,7 @@ function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onE
         return {
             exportSVG: async () => ready().exportSVG(),
             exportPNG: async () => ready().exportPNG(),
+            exportGrid: async (mode) => ready().exportGrid(mode),
             exportCSV: () => ready().exportRecords().map(tableToCSV).join('\n\n'),
             size: () => ready().size(),
         };
