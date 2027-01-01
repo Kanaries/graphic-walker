@@ -713,7 +713,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const raw = f ? record[resultKey(f)] : undefined;
                 // Bins change position on a numeric scale but still identify a text table's cells.
                 const cell = (!xContinuous || binX) && (!yContinuous || binY);
-                const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
+                const shown = !f ? '•' : raw == null ? '' : read(f, raw, n =>
+                    cell || (n !== 0 && Math.abs(n) < 1) ? format.number(n) : format.tick(n));
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
                 const content = cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown;
                 const half = binX ? textWidth(content, fontSize) / 2 : 0;
