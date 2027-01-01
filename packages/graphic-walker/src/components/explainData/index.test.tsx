@@ -11,7 +11,9 @@ let mockSelection: Record<string, unknown>;
 jest.mock('../../store', () => ({
     useCompututaion: () => async () => [],
     useVizStore: () => ({
-        allFields: [], viewDimensions: [{ fid: 'Group' }, { fid: 'Band', expression: { op: 'bin' } }], viewMeasures: [], viewFilters: [],
+        allFields: [{ fid: 'Imported', expression: { op: 'bin' } }],
+        viewDimensions: [{ fid: 'Group' }, { fid: 'Band', expression: { op: 'bin' } }, { fid: 'Imported' }],
+        viewMeasures: [], viewFilters: [],
         config: {}, showInsightBoard: true, selectedMarkObject: mockSelection,
     }),
 }));
@@ -49,5 +51,5 @@ test.each([
         expect(dialog).not.toContain(shelf);
         expect(dialog).toContain(`>${renderToStaticMarkup(<>{label}</>)}<`);
     }
-    expect(render({ Group: [1, 2], Band: [1, 2] })).toContain('>[1,2] · 1 - 2<');
+    expect(render({ Group: [1, 2], Band: [1, 2], Imported: [1, 2] })).toContain('>[1,2] · 1 - 2 · 1 - 2<');
 });

@@ -305,12 +305,16 @@ const ExplainData: React.FC<{
     const hasSelection = Object.keys(ctx.selectedMark).length > 0;
     const emptyLabel = t('data_table.empty_value');
     const selectedMarkSummary = useMemo(() => {
-        if (!showInsightBoard) return '';
         return viewDimensions
             .filter(({ fid }) => ctx.selectedMark[fid] !== undefined)
-            .map(({ fid, expression }) => formatSelectedMember(ctx.selectedMark[fid], emptyLabel, expression?.op === 'bin'))
+            .map(({ fid, expression }) => {
+                const value = ctx.selectedMark[fid];
+                // Imported shelves can leave the bin expression on the dataset field.
+                const bin = Array.isArray(value) && (expression ?? allFields.find(field => field.fid === fid)?.expression)?.op === 'bin';
+                return formatSelectedMember(value, emptyLabel, bin);
+            })
             .join(' · ');
-    }, [ctx.selectedMark, emptyLabel, showInsightBoard, viewDimensions]);
+    }, [allFields, ctx.selectedMark, emptyLabel, viewDimensions]);
 
     useEffect(() => {
         let cancelled = false;
