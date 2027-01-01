@@ -79,3 +79,23 @@ test('reversed date domains place earlier dates further right with all values re
     const points = marks(model).sort((a, b) => a.x - b.x);
     expect(points.map(p => p.selection!.values.Date)).toEqual(rows.map(r => r.Date).reverse());
 });
+
+test.each([false, true])('descending numeric axes clip both ends without removing query or export rows (transpose %s)', async transpose => {
+    const fields = transpose ? { columns: [dim('Cat')], rows: [mea('Sales')] } : { columns: [mea('Sales')], rows: [dim('Cat')] };
+    for (const raw of [false, true]) {
+        const chartSpec = chart(fields, { geoms: ['point'], defaultAggregated: !raw }, {
+            scale: { [transpose ? 'row' : 'column']: { domainMin: 10, domainMax: 6 } },
+        });
+        const data = [4, 6, 7, 9, 10, 12].map((Sales, i) => ({ Cat: String(i), Sales }));
+        const { model, sent, csv } = await drawn(chartSpec, data);
+        expect((transpose ? model.rows : model.columns).leaves[0].scale!.domain).toEqual([10, 6]);
+        expect(sent).toHaveLength(1);
+        expect(csv[0].split('\n')).toHaveLength(7);
+        const points = marks(model);
+        expect(points.map(p => p.selection!.values.Cat)).toEqual(['1', '2', '3', '4']);
+        const pixels = points.map(p => transpose ? -p.y : p.x);
+        expect(pixels[0]).toBeGreaterThan(pixels[3]);
+        expect((pixels[1] - pixels[3]) / (pixels[0] - pixels[3])).toBeCloseTo(.75);
+        expect(points[1].tooltip).toContain('7');
+    }
+});

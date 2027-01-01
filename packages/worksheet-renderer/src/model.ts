@@ -378,11 +378,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         }
         const areaPosition = spec.mark === 'area' && !carriesValue;
         const extent: [number, number] = extents.get(key) ?? [Infinity, -Infinity];
-        // A shared scale must include zero if any view needs it, regardless of shelf order.
-        if (!(time || f.scale === 'bin' || log || narrow || areaPosition || f.zero === false)) {
-            extent[0] = Math.min(extent[0], 0);
-            extent[1] = Math.max(extent[1], 0);
-        }
+        let includeZero = !(time || f.scale === 'bin' || log || narrow || areaPosition || f.zero === false);
         const distinct = (boxes || (bars && !bin && !period && !narrow && !dateSpan)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
@@ -401,6 +397,12 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             }
             counts.hasValue = true;
             if (!Number.isFinite(mark.end) && !keepPosition) continue;
+            // Only a populated view can contribute zero to a shared domain.
+            if (includeZero) {
+                extent[0] = Math.min(extent[0], 0);
+                extent[1] = Math.max(extent[1], 0);
+                includeZero = false;
+            }
             const crossesZero = bin && log && raw[0] < 0 && raw[1] > 0;
             distinct?.add(value);
             if (period) {
@@ -462,7 +464,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const noPositive = extents.get(key)![1] === -Infinity;
         const negative = (options?.max !== undefined && options.max <= 0)
             || (noPositive && log.extent[1] !== -Infinity && (options?.min === undefined || options.min < 0));
-        if (negative) extents.set(key, log.extent[1] === -Infinity ? [-1, 0] : log.extent);
+        if (negative) extents.set(key, log.extent);
         for (const reason of ['zero', negative ? 'positive' : 'negative'] as const) {
             if (log[reason]) warnings.push({ code: 'log-axis-omitted', axis, field: log.field, label: log.label, reason, count: log[reason] });
         }
@@ -470,8 +472,11 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     return () => { for (const { leaf, key, pane } of targets) {
         const time = leaf.branch.position!.scale === 'time';
         let [min, max] = extents.get(key) ?? [0, 1];
-        const empty = (time && min > max) || omissions.get(leaf.branch.position!.id)?.hasValue === false;
-        if (min > max) [min, max] = time ? [0, 86_400_000] : [0, 1];
+        const empty = min > max || omissions.get(leaf.branch.position!.id)?.hasValue === false;
+        if (min > max) {
+            const negativeLog = options?.type === 'log' && options.max !== undefined && options.max <= 0;
+            [min, max] = time ? [0, 86_400_000] : negativeLog ? [-1, 0] : [0, 1];
+        }
         // Equal input values produce one zero-width interval. Leave room around its position.
         if (leaf.branch.position!.scale === 'bin' && min === max) {
             const pad = Math.abs(min) * .05 || .5;
@@ -514,7 +519,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (Number.isFinite(start) && Number.isFinite(end)) [min, max] = [start, end];
         }
         // Ends of the range set by hand win over the data.
-        const valid = (v: number) => !time || Number.isFinite(new Date(v).getTime());
+        const valid = (v: number) => Number.isFinite(v) && (!time || Number.isFinite(new Date(v).getTime()));
         const hasMin = options?.min !== undefined && valid(options.min);
         const hasMax = options?.max !== undefined && valid(options.max);
         const fixed = hasMin || hasMax;
@@ -528,7 +533,11 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (!hasMin && min >= max) min = Math.max(-8.64e15, max - 86_400_000);
             if (!hasMax && min >= max) max = Math.min(8.64e15, min + 86_400_000);
         }
-        if (type === 'log') {
+        // The two settings address the start and end of the axis. Either
+        // can pass the other, including when the other end comes from data.
+        // Never infer a reversal from a fallback extent or across log zero.
+        const descending = min > max && fixed && (!empty || (hasMin && hasMax)) && (type !== 'log' || min < 0 || max > 0);
+        if (!descending && type === 'log') {
             // Apply the same padding to both signs, working in increasing magnitudes.
             if (negative) [min, max] = [-max, -min];
             if (min > 0 && min >= max && (negative ? options?.max : options?.min) !== undefined) max = min * 10;
@@ -538,20 +547,29 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (!(min > 0)) min = nearest > 0 ? Math.min(nearest, max / 1000) : max / 1000;
             else if (min >= max) min = min === max ? max / 10 : max / 1000;
             if (negative) [min, max] = [-max, -min];
-        } else if (zeroPile && options?.max === 0 && options.min === undefined) min = -1;
-        else if (!time && min >= max && fixed) max = min + 1;
+        } else if (!descending && !time && min >= max && fixed) {
+            if (!hasMin) min = max - 1;
+            else max = min + 1;
+        }
         const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
         const make = (gap: number, least = 2) => {
             // Keep usable panes and their scales, but do not label a fallback range as real data.
-            if (empty && !(hasMin && hasMax)) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
-            // A pile of zeroes has just one tick in the middle of the plot.
-            // Keep an invertible domain for zooming around that point.
+            if (empty && !original?.ticks.length && !(hasMin && hasMax)) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
+            if (time) return timeScale(min, max, pixels, gap, format, leaf.branch.position!.timeUnit);
+            // Generate numeric ticks on an increasing interval, then order
+            // them as painted so label thinning works in both directions.
+            // Zero-only stacks keep one tick and an invertible domain for zooming.
             const middle = zeroPile && !fixed && min === max;
-            const scale = time ? timeScale(min, max, pixels, gap, format, leaf.branch.position!.timeUnit) : tickScale(middle ? -1 : min, middle ? 1 : max, pixels, gap, least);
+            const low = Math.min(min, max), high = Math.max(min, max);
+            const scale = tickScale(middle ? -1 : low, middle ? 1 : high, pixels, gap, least);
             if (middle) scale.ticks = [0];
-            if (type === 'log') scale.ticks = logTicks(min, max, Math.max(2, Math.floor(pixels / gap))) ?? scale.ticks;
-            if (!time) scale.labels = mode === 'normalize' ? scale.ticks.map(format.share) : format.ticks(scale.ticks);
+            if (type === 'log') scale.ticks = logTicks(low, high, Math.max(2, Math.floor(pixels / gap))) ?? scale.ticks;
+            if (min > max) {
+                scale.domain.reverse();
+                scale.ticks.reverse();
+            }
+            scale.labels = mode === 'normalize' ? scale.ticks.map(format.share) : format.ticks(scale.ticks);
             return scale;
         };
         const at = (scale: { domain: [number, number] }, tick: number) => position(scale.domain, tick, type) * pixels;
@@ -1167,6 +1185,18 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
     for (const pane of panes) {
         pane.xDomain = (pane.xAxis ?? columns.leaves[pane.column.start]).scale?.domain ?? [0, 1];
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
+        // Positive log bars on a descending scale grow from the largest value.
+        // Sort by painted length without changing which records belong to the pane.
+        const view = viewSpec(spec, pane.row.branch, pane.column.branch);
+        const x = pane.column.branch.position, y = pane.row.branch.position;
+        if (view.mark === 'bar' && !cartesianStack(view, x, y)) {
+            const axis = valueAxis(view.mark, x, y);
+            const scale = axis === 'x' ? (pane.xAxis ?? columns.leaves[pane.column.start]).scale
+                : axis === 'y' ? (pane.yAxis ?? rows.leaves[pane.row.start]).scale : undefined;
+            if (scale?.type === 'log' && scale.domain[0] > scale.domain[1] && scale.domain[1] > 0) {
+                pane.marks.sort((a, b) => a.end - b.end);
+            }
+        }
     }
     return { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
         height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, legendHeight, legendWidth: fullWidth, format, boxSlotCount, boxSlots: slots, ...(warnings.length ? { warnings } : {}) };

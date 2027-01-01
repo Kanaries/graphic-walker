@@ -178,7 +178,7 @@ for (const horizontal of [false, true]) {
         for (const sign of [1, -1]) {
             const rows = [0, 50, 100].map((value, i) => ({ segment: 'ABC'[i], value: sign * value }));
             const [min, max] = sign > 0 ? [0, 80] : [-80, 0];
-            for (const limits of [{ min, max }, { max }, undefined]) {
+            for (const limits of [{ min, max }, { min: max, max: min }, { max }, undefined]) {
                 const plan = compileWorksheet(limits ? { ...base, scales: { [axis]: limits } } : base);
                 const result = await executePlan(plan, reference(rows));
                 const key = buildModel(plan, result)[axis].leaves[0].scale!.key!;
@@ -217,3 +217,20 @@ test('a transparent duplicate cannot claim a date/category, bin/date or bin/bin 
         assert.deepEqual(labels.map(p => p.text), ['2'], x + '/' + y);
     }
 });
+
+for (const horizontal of [true, false]) {
+    test(`overlapping zero labels stay off the bar on the opposite side, horizontal = ${horizontal}`, async () => {
+        for (const reverse of [false, true]) {
+            const axis = horizontal ? 'columns' : 'rows';
+            const spec: WorksheetSpec = {
+                ...pair, stack: false, color: 'segment', instances: { ...instances, ...fields(['category']) },
+                columns: field(horizontal ? 'sum' : 'category'), rows: field(horizontal ? 'category' : 'sum'),
+                scales: { [axis]: reverse ? { min: 100, max: -100 } : { min: -100, max: 100 } },
+            };
+            const rows = [0, 0, reverse ? 50 : -50].map((value, i) => ({ value, category: 'X', segment: String(i) }));
+            const { bars, labels } = marks(fullScene(await model(spec, rows)).items);
+            assert.equal(bars.length, 3);
+            assert.equal(labels.filter(p => p.text === '0').length, 1);
+        }
+    });
+}

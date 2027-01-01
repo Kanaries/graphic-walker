@@ -145,15 +145,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     // Distance of a value from the start of its slot.
     const along = (leaf: AxisLeaf, value: number) => {
-        // Zero lies at the near-zero edge of a log axis, where bars and areas start.
+        // A bin that crosses zero on a log axis ends at the edge nearest zero.
         const { domain, type } = leaf.scale!;
         const share = position(domain, value, type);
-        const baseline = type === 'log' && domain[1] < 0 ? 1 : 0;
+        const baseline = type === 'log' && Math.abs(domain[1]) < Math.abs(domain[0]) ? 1 : 0;
         const { start, end } = scaleInsets(leaf);
         return start + (Number.isNaN(share) ? baseline : share) * (leaf.size - start - end);
     };
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
+    // A descending log bar or area starts at the first end of the full
+    // scale. Ascending log marks retain their baseline nearest zero.
+    const intervalStart = (leaf: AxisLeaf, value: number) => {
+        const { type, domain, full } = leaf.scale!;
+        if (type !== 'log' || value !== 0) return value;
+        return domain[0] > domain[1] ? (full ?? domain)[0] : domain[0] < 0 ? domain[1] : domain[0];
+    };
     // The baseline stays attached to the full domain when zooming or panning.
     // Time and log scales, and axes with zero disabled, start at the first bound.
     const rectSpan = (leaf: AxisLeaf, project: typeof px) => {
@@ -335,7 +342,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // A missing series contributes zero at the previous series' endpoint.
         // Extra vertices belong only to the path, never to the source data.
         const levels = joined && stack && (stack.mode !== 'stack' || (isArea && xContinuous && yContinuous)) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
-        type Vertex = { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number; hit?: Primitive };
+        type Vertex = { order: number; x: number; y: number; bx: number; by: number; missing: boolean; positive: boolean; color: string; size: number; alpha: number; hit?: Primitive };
         const lines = new Map<string, { selected: boolean; transparent: boolean; points: Vertex[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
@@ -494,8 +501,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (isArea && lengthAxis) {
                 // The edges are where the mark's interval starts and ends, which under a stack is not its own value.
                 missing ||= !Number.isFinite(mark.start) || !Number.isFinite(mark.end);
-                if (lengthAxis === 'x') { bx = px(columnLeaf, mark.start); x = px(columnLeaf, mark.end); }
-                else { by = py(rowLeaf, mark.start); y = py(rowLeaf, mark.end); }
+                if (lengthAxis === 'x') { bx = px(columnLeaf, intervalStart(columnLeaf, mark.start)); x = px(columnLeaf, mark.end); }
+                else { by = py(rowLeaf, intervalStart(rowLeaf, mark.start)); y = py(rowLeaf, mark.end); }
             } else if (isArea && !missing && (binX || binY)) {
                 // Two pre-binned channels form a horizontal ribbon from each X
                 // midpoint to its upper bound. Dates span from their original minimum.
@@ -518,14 +525,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const selected = selecting && state.selected!.has(id);
             let vertex: Vertex | undefined;
             if (joined) {
-                const order = alongY ? (yContinuous ? (isArea || dateY || binY ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
+                // Follow the data order even when a continuous axis runs backwards.
+                const order = alongY ? (yContinuous ? (isArea || dateY || binY ? yValue : -yValue) : mark.row) : (xContinuous ? xValue : mark.column);
                 if (Number.isFinite(order)) {
                     if (levels && !missing && !levels.has(order)) {
                         levels.set(order, isArea ? { x: bx, y: by } : lengthAxis === 'x' ? { x: px(columnLeaf, mark.start), y } : { x, y: py(rowLeaf, mark.start) });
                     }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
                     const line = lines.get(key) ?? { selected: false, points: [], transparent: false };
-                    vertex = { order, x, y, bx, by, missing, color, size: sizeLevel, alpha };
+                    vertex = { order, x, y, bx, by, missing, positive: mark.end >= mark.start, color, size: sizeLevel, alpha };
                     line.transparent ||= alpha === 0;
                     line.points.push(vertex);
                     line.selected ||= selected;
@@ -683,31 +691,39 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
                     : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0)
                         || (intervalPosition && !!stack && (counts.get(intervalOnY ? yValue : xValue) ?? 0) > 1);
-                const forward = mark.end >= mark.start;
-                // A zero at the far edge may only have room for its label on
-                // the other side of the baseline, especially with a custom format.
+                const leaf = horizontal ? columnLeaf : rowLeaf;
+                const { type, domain } = leaf.scale!;
+                const start = intervalStart(leaf, mark.start);
+                // Clip the real interval before giving a zero-length log bar its half-pixel hit target.
+                if (type === 'log' && mark.start === 0) {
+                    // An excluded bar can touch the baseline at the domain edge.
+                    // Fractional facet offsets can turn that contact into a visible
+                    // sliver after projection. Only real zero-length targets get a pixel.
+                    const low = Math.min(...domain), high = Math.max(...domain);
+                    if (start === mark.end ? start < low || start > high
+                        : Math.max(start, mark.end) <= low || Math.min(start, mark.end) >= high) continue;
+                }
+                if (mark.start === mark.end && (mark.start < Math.min(...domain) || mark.start > Math.max(...domain))) continue;
+                // Flip a zero label only at an edge. A collision in the middle
+                // is another label, so putting this one across zero could misidentify a bar.
                 const zero = !piled && mark.start === mark.end;
-                // Zero on a log axis is drawn at the edge nearest zero. Test the true end
-                // before giving an in-range bar a minimum half pixel of length inward.
-                const { type, domain } = (lengthAxis === 'x' ? columnLeaf : rowLeaf).scale!;
-                const logBase = type === 'log' && mark.start === 0;
-                if (logBase && (domain[0] < 0 ? mark.end > domain[1] : mark.end < domain[0])) continue;
-                // A zero-length mark on the edge keeps a half-pixel target inside
-                // the plot. Do not widen a clipped mark back into view.
-                const empty = mark.start === mark.end;
-                if (empty && (mark.start < domain[0] || mark.start > domain[1])) continue;
+                const project = horizontal ? px : py;
+                const a = project(leaf, start), b = project(leaf, mark.end);
+                // Caps and labels point away from the baseline. At an endpoint, grow inward.
+                const forward = a === b ? start !== domain[1] : horizontal ? b > a : b < a;
+                const length = Math.max(.5, Math.abs(b - a));
+                // Leave ordinary zero marks at their anchor. Clipped and log axes need the hit target inside.
+                const offset = b < a || (a === b && (clip || type === 'log') && forward !== horizontal) ? a - length : a;
                 if (horizontal) {
-                    const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end);
-                    const width = Math.max(.5, Math.abs(b - a));
-                    const inward = clip && a === b && mark.start === domain[1];
-                    const visible = bar((logBase && !forward) || inward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
-                    const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
+                    const visible = bar(offset, y - thickness / 2, length, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
+                    const end = b, out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
                     if (label && visible) {
                         const at = piled ? (a + b) / 2 : end - out * (labelWidth / 2 + 4);
-                        const beside = !fits && width >= labelWidth + 8;
+                        const beside = !fits && length >= labelWidth + 8;
                         write(label, labelWidth, [
                             !piled && { x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' },
-                            zero && { x: end - 4, y: y + 4, align: 'right' },
+                            zero && (forward ? end + labelWidth + 5 > box.x1 : end - labelWidth - 5 < box.x0)
+                                && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left' },
                             piled && fits && { x: at, y: y + 4, align: 'center', fill: inkOn(color) },
                             !piled && fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) },
                             beside && besideDate(date, 0, thickness, 12, at, y) && { x: at, y: y - thickness / 2 - 3, align: 'center' },
@@ -715,19 +731,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         ]);
                     }
                 } else {
-                    const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end);
-                    const height = Math.max(.5, Math.abs(b - a));
-                    // At a clipped baseline the half-pixel hit target must
-                    // grow into the range so that both it and its label remain.
-                    const inward = clip && a === b && mark.start === domain[0];
-                    const visible = bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
-                    const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
+                    const visible = bar(x - thickness / 2, offset, thickness, length, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
+                    const end = b, fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
                     if (label && visible) {
                         const at = piled ? (a + b) / 2 : end + (forward ? 8 : -8);
-                        const beside = !fits && height >= 14;
+                        const beside = !fits && length >= 14;
                         write(label, labelWidth, [
                             !piled && { x, y: forward ? end - 4 : end + 12, align: 'center' },
-                            zero && { x, y: end + 12, align: 'center' },
+                            zero && (forward ? end - 14 < box.y0 : end + 14 > box.y1)
+                                && { x, y: forward ? end + 12 : end - 4, align: 'center' },
                             fits && { x, y: at + 4, align: 'center', fill: inkOn(color) },
                             beside && besideDate(date, 1, thickness, labelWidth, x, at) && { x: x + thickness / 2 + 4, y: at + 4, align: 'left' },
                             beside && besideDate(date, 0, thickness, labelWidth, x, at) && { x: x - thickness / 2 - 4, y: at + 4, align: 'right' },
@@ -919,7 +931,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 for (const point of points) {
                     present.add(point.order);
                     // A zero belongs to the positive pile, even after a negative series.
-                    if (!point.missing && (!isArea || (alongY ? point.x >= point.bx : point.y <= point.by))) {
+                    if (!point.missing && (!isArea || point.positive)) {
                         levels.set(point.order, { x: point.x, y: point.y });
                     }
                 }
