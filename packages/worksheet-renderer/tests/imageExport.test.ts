@@ -178,3 +178,48 @@ test('an empty repeated measure keeps its title in the sheet and exports an empt
         assert.ok(labels(grid.combinedData).includes('Cost'));
     }
 });
+
+test('an empty repeated numeric grouping field keeps its axis title and empty exported cell', async () => {
+    const spec: WorksheetSpec = {
+        ...matrix, mark: 'boxplot', rows: field('profit'), color: undefined, shareRawRows: true,
+        instances: Object.fromEntries(['profit', 'sales', 'cost'].map(id => [id, { id, field: id, label: id, display: 'continuous' as const }])),
+    };
+    for (const scaleScope of ['shared', 'pane'] as const) {
+        const plan = compileWorksheet({ ...spec, scaleScope });
+        const result = await executePlan(plan, reference(rows.map(row => ({ ...row, cost: null }))));
+        const m = buildModel(plan, result);
+        const grid = await worksheetImageGrid(m, result, lightTheme, 'svg');
+        assert.deepEqual([grid.nRows, grid.nCols], [1, 2]);
+        assert.equal(m.panes.length, 1);
+        assert.deepEqual(labels(grid.charts[1].data), [m.format.words.empty]);
+        assert.ok(labels(grid.combinedData).includes('sales'));
+        assert.ok(labels(grid.combinedData).includes('cost'));
+    }
+});
+
+test('a repeated cell export respects local box slots when Size repeats a group axis', async () => {
+    const plan = compileWorksheet({
+        ...matrix, mark: 'boxplot', rows: field('profit'), color: 'region', size: 'sales', shareRawRows: true,
+        instances: {
+            ...fields(['region']),
+            ...Object.fromEntries(['profit', 'sales', 'cost'].map(id => [id, { id, field: id, label: id, display: 'continuous' as const }])),
+        },
+    });
+    const result = await executePlan(plan, reference(rows));
+    const full = buildModel(plan, result);
+    const cell = buildModel({ ...plan, columns: [plan.columns[0]], bindings: [plan.bindings[0]] }, result, { width: 0, height: 0, boxSource: full });
+    assert.equal(full.boxSlots, undefined);
+    assert.deepEqual(cell.panes[0].marks.map(m => m.slot), full.panes[0].marks.map(m => m.slot));
+});
+
+test('repeated boxes keep the shared group range and step when a cell has fewer valid groups', async () => {
+    const plan = compileWorksheet({
+        ...matrix, mark: 'boxplot', columns: field('sales'), color: undefined, shareRawRows: true,
+        instances: Object.fromEntries(['profit', 'weight', 'sales'].map(id => [id, { id, field: id, label: id, display: 'continuous' as const }])),
+    });
+    const result = await executePlan(plan, reference([...rows, { profit: 12, sales: 11, weight: null, cost: 6 }]));
+    const full = buildModel(plan, result);
+    const cell = buildModel({ ...plan, rows: [plan.rows[1]], bindings: [plan.bindings[1]] }, result, { width: 0, height: 0, boxSource: full });
+    assert.deepEqual(cell.columns.leaves[0].scale!.domain, full.columns.leaves[0].scale!.domain);
+    assert.equal(cell.columns.leaves[0].scale!.step, full.columns.leaves[0].scale!.step);
+});

@@ -155,7 +155,6 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const { mark } = viewSpec(spec, row, column);
         const axes = [row.position, column.position];
         const continuous = axes.filter(isScalarAxis);
-        const rawBar = isRawNumericBar(mark, column.position, row.position);
         const unpositioned = !row.position && !column.position;
         const cell = unpositioned && encodings.length > 0;
         if (mark === 'bar' && unpositioned && !cell) {
@@ -174,12 +173,13 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         }
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
-        // Each source row contributes its own bar segment or observation to a box.
-        // With dimensions alone the usual group-by query returns distinct tuples.
-        // A host in raw mode requests those fields per row, as it does for points.
+        // A distinct-tuple query would collapse equal contributions to a stack.
+        // Two dimensions (including a pair of dates) still identify groups.
+        const rawInterval = (mark === 'bar' || mark === 'area') && axes.every(f => f?.display === 'continuous')
+            && continuous.some(f => isRawNumber(f) && !f!.dimension) && !used.some(f => f.aggregate);
         const rawBox = mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
         const rawCell = cell && used.some(f => isRawNumber(f) && !f.dimension);
-        const raw = ((rawBar || rawCell) && !used.some(f => f.aggregate)) || rawBox;
+        const raw = rawInterval || (rawCell && !used.some(f => f.aggregate)) || rawBox;
         // Only fields used to split boxes have to exist on each raw observation.
         if (mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
             throw new WorksheetValidationError('box_raw_channels', 'A box plot of individual records takes unaggregated fields on its channels.');

@@ -63,6 +63,27 @@ test('sharing source rows still checks the mark and rejects aggregated mark fiel
     assert.throws(() => compileWorksheet({ ...mixed, mark: 'area' }), /need one measure axis/);
 });
 
+for (const mark of ['bar', 'area'] as const) {
+    test(`direct ${mark} queries preserve duplicate raw values on a continuous position axis`, async () => {
+        const spec: WorksheetSpec = { ...base, mark, rows: field('value'), columns: field('date'), instances: {
+            ...instances, date: { id: 'date', field: 'date', label: 'Date', display: 'continuous', scale: 'time' },
+            x: { id: 'x', field: 'x', label: 'X', display: 'continuous' },
+        } };
+        for (const [x, y] of [['date', 'value'], ['value', 'date'], ['x', 'value']]) {
+            const plan = compileWorksheet({ ...spec, columns: field(x), rows: field(y) });
+            const fields = [x, y].sort();
+            assert.deepEqual(plan.tasks[0].payload.workflow, [{ type: 'view', query: [{ op: 'raw', fields }] }]);
+            const row = { date: '2024-01-01', x: 1, value: 10 };
+            const results = await executePlan(plan, reference([row, row]));
+            assert.deepEqual(buildModel(plan, results).panes[0].marks.map(m => [m.start, m.end]), [[0, 10], [10, 20]]);
+            const [, first, second] = tableToCSV(resultTables(plan, results)[0]).split('\n');
+            assert.ok(first && second === first);
+        }
+        assert.ok(!compileWorksheet({ ...spec, color: 'sum' }).tasks[0].raw);
+        assert.ok(!compileWorksheet({ ...spec, instances: { ...spec.instances, value: { ...instances.value, dimension: true } } }).tasks[0].raw);
+    });
+}
+
 test('raw bars and categorical cells share one exported table and preserve their own geometry', async () => {
     const spec: WorksheetSpec = { ...base, mark: 'bar', shareRawRows: true,
         rows: concat(field('value'), field('product')), columns: field('region') };
