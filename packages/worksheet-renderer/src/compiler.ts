@@ -82,7 +82,6 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     if (spec.color) {
         const f = instance(spec.color, 'Color');
         if (f.aggregate && f.display !== 'continuous') throw new Error('Color takes a dimension or a continuous field, not a discrete aggregate.');
-        if (spec.mark === 'boxplot' && f.display !== 'discrete') throw new Error('A box plot takes a dimension on color.');
         encodings.unshift(f);
     }
     if (spec.text) encodings.push(instance(spec.text, 'Text'));
@@ -136,13 +135,17 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
         // Each source row contributes its own bar segment or observation to a box.
         const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
+        // Only fields used to split boxes have to exist on each raw observation.
+        if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
+            throw new Error('A box plot of individual records takes unaggregated fields on its channels.');
+        }
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
         let task = tasks.get(id);
         if (!task) {
             task = { id, groupBy, measures: [], raw, payload: { workflow: [] } };
             tasks.set(id, task);
         }
-        for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
+        if (!raw) for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
         bindings.push({ row, column, taskId: id });
     }
     // A row limit applies to the records that become marks, never to the values that only order members.

@@ -88,9 +88,9 @@ describe('chartToWorksheet', () => {
         expect(ids(spec!.columns).map((id) => spec!.instances[id].display)).toEqual(['discrete', 'discrete', 'discrete']);
         expect(spec!.instances[ids(spec!.rows)[0]]).toMatchObject({ field: 'Sales', display: 'continuous', zero: false });
         expect(spec!.instances[ids(spec!.rows)[0]].aggregate).toBeUndefined();
-        expect(spec!.color).toBeUndefined();
+        expect(spec!.instances[spec!.color!]).toMatchObject({ field: 'Profit', display: 'continuous' });
         expect(spec!.detail!.map((id) => spec!.instances[id].field)).toEqual(['Customer']);
-        expect(notes).toEqual(['Profit on Color is ignored: a box plot takes a dimension there.']);
+        expect(notes).toEqual([]);
     });
     test('color takes a dimension as categories and a measure as a continuous scale', () => {
         const byDimension = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')], color: [dim('Segment')], details: [dim('Ship Mode')] })).spec!;
@@ -157,8 +157,8 @@ describe('chartToWorksheet', () => {
         expect(bar.spec!.size).toBeDefined();
         expect(bar.notes).toEqual([]);
         const box = chartToWorksheet(chart({ ...shelves, size: [dim('Segment')], text: [dim('Segment')] }, { geoms: ['boxplot'], defaultAggregated: false }));
-        expect([box.spec!.size, box.spec!.opacity, box.spec!.text]).toEqual([undefined, undefined, undefined]);
-        expect(box.notes).toEqual(['Labels are not drawn on box plots.', 'Size is not drawn on box plot marks.', 'Opacity is not drawn on box plots.']);
+        expect([box.spec!.size, box.spec!.opacity, box.spec!.text].map((id) => box.spec!.instances[id!].field)).toEqual(['Segment', 'Segment', 'Segment']);
+        expect(box.notes).toEqual([]);
         expect(chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] })).notes).toEqual(['Profit on Shape is ignored: only a dimension picks symbols.']);
         expect(chartToWorksheet(chart({ color: [dim('Segment')], theta: [mea('Sales')], radius: [mea('Profit')] }, { geoms: ['arc'] })).notes).toEqual(['Not drawn yet: radius.']);
     });

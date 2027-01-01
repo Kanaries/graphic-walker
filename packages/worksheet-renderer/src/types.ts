@@ -43,7 +43,7 @@ export interface ScaleOptions {
     max?: number;
     /**
      * Channels only: what the lowest and the highest value turn into. For opacity, two numbers
-     * between 0 and 1. For size, px: the area of a point in square px, the thickness of a bar,
+     * between 0 and 1. For size, px: the area of a point in square px, the thickness of a bar or box,
      * the length of a tick, the width of a line, the font size of text.
      */
     range?: [number, number];
@@ -92,9 +92,9 @@ export interface WorksheetSpec {
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
     color?: string;
     /**
-     * Dimensions split marks without coloring them. For a box plot they only set the grain
-     * of the records a box summarises. Measures add values to tooltips and exported records
-     * without splitting the marks into more series.
+     * Dimensions split marks without coloring them. Measures add values to tooltips
+     * and exports without splitting series. On a box plot, Details sets the observation
+     * grain while color, size and opacity separate boxes.
      */
     detail?: string[];
     /**
@@ -105,12 +105,13 @@ export interface WorksheetSpec {
     angle?: string;
     /**
      * The value written by text marks; without it a text mark shows the measure it is positioned
-     * by. On any other mark it is a label written next to the mark, or inside it where it fits.
+     * by. On a box plot it sets the observation grain like detail. On other marks it is a label
+     * written next to the mark, or inside it where it fits.
      * Labels that would run into each other are left out.
      */
     text?: string;
     /**
-     * Sizes marks by a field: the area of points, the thickness of bars, the length of ticks, the
+     * Sizes marks by a field: the area of points, the thickness of bars and boxes, the length of ticks, the
      * width of lines, the font size of text, the side of heat map cells. A measure sizes from
      * zero; a dimension gives each member its own step.
      */
@@ -315,7 +316,7 @@ export interface PaneMark {
     magnitudeTotal?: number;
     /** Under a normalized stack: the mark's share of its pile, between 0 and 1. */
     share?: number;
-    /** Set on the one mark that stands for a whole box. Its record holds the dimensions and the median. */
+    /** Set on the one mark that stands for a whole box. Its record holds the grouping values and the median. */
     box?: BoxSummary;
     /** A record outside the whiskers of its box, drawn on its own. */
     outlier?: boolean;
@@ -384,6 +385,10 @@ export interface WorksheetModel {
     height: number;
     colors: Value[];
     colorScale?: ColorScale;
+    /** Largest number of side-by-side boxes at a member. Size uses one width scale across members. */
+    boxSlotCount?: number;
+    /** Categorical box positions shared by the full sheet and each exported view. */
+    boxSlots?: { fields: FieldInstance[]; positions: Map<string, number> };
 }
 export const field = (instanceId: string): AxisExpr => ({ kind: 'field', instanceId });
 export const nest = (...items: AxisExpr[]): AxisExpr => ({ kind: 'nest', items });

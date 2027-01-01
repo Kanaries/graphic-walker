@@ -5,7 +5,7 @@ import { position } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
-import { normalizedAxis, stackMode } from './model';
+import { boxFields, normalizedAxis, stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, positionValue } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
@@ -129,6 +129,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
     const sizeRange = sizeScale?.range, opacityRange = opacityScale?.range;
+    // Fit an explicit pixel range into a slot without mapping all large sizes to one width.
+    const fitSize = (step: number, t: number) => {
+        const low = Math.min(...sizeRange!), high = Math.max(...sizeRange!);
+        const px = inRange(sizeRange!, t);
+        if (high <= step) return Math.max(1, px);
+        const min = low < step ? low : low * step / high;
+        return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
+    };
     const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, angleField?.id, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
     // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
     const seriesFields = encodingFields.filter(f => f.display === 'discrete' && f !== textField);
@@ -191,10 +199,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const xContinuous = xField?.display === 'continuous', yContinuous = yField?.display === 'continuous';
         const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields];
         const dimensions = [...new Map(used.filter(f => !f.aggregate).map(f => [f.field, f])).values()];
-        // Select the discrete roles before deduplicating: a header can also be a raw measure on Details.
-        const boxKeys = spec.mark === 'boxplot' ? [...new Map(used.filter(f => !f.aggregate && f.display === 'discrete').map(f => [f.field, f])).values()] : [];
         // A field that is on a shelf twice, such as a measure that is both the axis and the label, is described once.
-        const described = used.filter((f, i) => used.findIndex(g => g.field === f.field && g.aggregate === f.aggregate) === i);
+        const distinct = (fields: FieldInstance[]) => fields.filter((f, i) => fields.findIndex(g => g.field === f.field && g.aggregate === f.aggregate) === i);
+        const described = distinct(used);
+        const groups = spec.mark === 'boxplot' ? distinct(boxFields(spec, pane.row.branch, pane.column.branch)) : [];
+        // A computed channel value distinguishes boxes without being a predicate on the source rows.
+        const boxPredicates = groups.filter(f => !f.aggregate);
+        const outlierKeys = spec.mark === 'boxplot' ? [...dimensions, ...groups.filter(f => f.aggregate)] : dimensions;
         // What a value of a field reads as: a moment or a period for a time field, a number for a continuous one, the member's name otherwise.
         const read = (f: FieldInstance, value: unknown): string => {
             if (f.display === 'continuous' && f.scale === 'time') {
@@ -301,9 +312,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const symbol = shapeIndex < 0 ? undefined : shapes[shapeIndex % shapes.length];
             const label = labelField && !mark.outlier ? labelOf(record) : '';
             const labelWidth = label ? textWidth(label, 10) : 0;
-            // A box stands for all its records, so only its dimensions identify it.
-            const keys = mark.box ? boxKeys : dimensions;
-            const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[f.field]))]);
+            const keys = mark.box ? groups : mark.outlier ? outlierKeys : dimensions;
+            const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
             const selected = selecting && state.selected!.has(id);
             if (joined) {
                 const order = alongY ? (yContinuous ? y : mark.row) : (xContinuous ? x : mark.column);
@@ -321,7 +331,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (missing) continue;
             if (range && pointLike && !inside(range, x, y)) continue;
             const selection: Selection = { id, paneId: pane.id, rowPath: rowLeaf.path, columnPath: columnLeaf.path,
-                predicates: keys.map(f => ({ field: f.field, value: record[f.field] as Value })), values: mark.box ? { ...record, ...mark.box } : record };
+                predicates: (mark.box ? boxPredicates : dimensions).map(f => ({ field: f.field, value: record[f.field] as Value })), values: mark.box ? { ...record, ...mark.box } : record };
             const extra: Partial<Primitive> = { selection, tooltip: described.map(f => {
                 const value = record[resultKey(f)];
                 return mark.stackTotal !== undefined && f.field === yField!.field && !f.aggregate
@@ -350,13 +360,21 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     else if (label && mark.end - mark.start >= 0.05) write(label, labelWidth, [spot]);
                 }
             } else if (spec.mark === 'boxplot') {
-                // The box sits in the member step across the value axis. Several colors share the step side by side.
+                // The box sits in the member step across the value axis. Groups share the step side by side.
                 const flat = lengthAxis === 'x';
                 const step = flat ? rowLeaf.size : columnLeaf.size;
                 const [index, count] = mark.slot ?? [0, 1];
-                const room = step * metrics.barFill / count;
-                const thickness = Math.max(2, Math.min(28, room - (count > 1 ? 1 : 0)));
+                // Size must mean the same thickness at sparse and crowded members.
+                // Use the same step for each box but center only the slots present here.
+                const slots = sizeScale && model.boxSlotCount ? model.boxSlotCount : count;
+                const room = step * metrics.barFill / slots;
+                const available = slots > 1 ? room - Math.min(1, room / 4) : room;
+                // Fit and the automatic sheet limit can leave less than one pixel per group.
+                const thickness = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel)
+                    : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1));
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
+                const reach = mark.outlier ? 4 : thickness / 2;
+                if (center + reach < (flat ? top : left) || center - reach > (flat ? axisY : bodyRight)) continue;
                 const at = (value: number) => flat ? px(columnLeaf, value) : py(rowLeaf, value);
                 if (mark.outlier) {
                     const ox = flat ? at(mark.start) : center, oy = flat ? center : at(mark.start);
@@ -364,23 +382,30 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     continue;
                 }
                 const box = mark.box!, measure = flat ? xField! : yField!;
-                const tooltip = [...keys.map(f => describe(f, record[f.field])), measure.label,
+                const tooltip = [...groups.map(f => describe(f, record[resultKey(f)])), measure.label,
                     ...([[words.upperWhisker, box.high], [words.upperQuartile, box.q3], [words.median, box.median], [words.lowerQuartile, box.q1], [words.lowerWhisker, box.low]] as const).map(([name, value]) => `${name}: ${format.number(value)}`),
                     `${words.records}: ${box.count}`].join('\n');
                 // A stretch along the value axis, `across` px wide and at least `least` px long.
-                const stretch = (from: number, to: number, across: number, color: string, least = 1) => {
+                const stretch = (from: number, to: number, across: number, color: string, least = 1, opacity = extra.opacity) => {
                     const a = Math.min(at(from), at(to)), length = Math.max(least, Math.abs(at(to) - at(from)));
                     const start = Math.abs(at(to) - at(from)) < least ? a - least / 2 : a;
-                    if (flat) bar(start, center - across / 2, length, across, color, { ...extra, tooltip });
-                    else bar(center - across / 2, start, across, length, color, { ...extra, tooltip });
+                    if (flat) bar(start, center - across / 2, length, across, color, { ...extra, tooltip, opacity });
+                    else bar(center - across / 2, start, across, length, color, { ...extra, tooltip, opacity });
                 };
-                stretch(box.low, box.high, 1, color);
+                // Drawing the whisker under a translucent box leaves a stripe through its body.
+                const whisker = Math.min(1, thickness / 2);
+                if (box.low < box.q1) stretch(box.low, box.q1, whisker, color, 0);
+                if (box.high > box.q3) stretch(box.q3, box.high, whisker, color, 0);
                 stretch(box.low, box.low, thickness / 2, color);
                 stretch(box.high, box.high, thickness / 2, color);
                 // A box too short to hold a median line, as when it has a single record, is drawn as a dash.
                 const short = Math.abs(at(box.q3) - at(box.q1)) < 4;
                 stretch(box.q1, box.q3, thickness, color, short ? 2 : 1);
-                if (!short) stretch(box.median, box.median, thickness, ink.paper, 2);
+                if (!short && alpha > 0) {
+                    // A translucent fill reads against the paper. Keep its median distinct while preserving selection dimming.
+                    const median = alpha < 0.5 ? ink.text : ink.paper;
+                    stretch(box.median, box.median, thickness, median, 2, selecting && !selected ? dimmed : 1);
+                }
             } else if (spec.mark === 'tick') {
                 // A tick is a short line across its value axis. Between two value axes it stands upright.
                 const length = (leafSize: number, continuous: boolean) => sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
@@ -397,13 +422,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (!member) return step;
                     if (!resize || !sized) return step * .9;
                     if (!sizeRange) return step * .9 * thicknessShare(sizeLevel);
-                    // Fit the range into the band without collapsing distinct large
-                    // values onto the same maximum width.
-                    const low = Math.min(...sizeRange), high = Math.max(...sizeRange);
-                    const px = inRange(sizeRange, sizeLevel);
-                    if (high <= step) return Math.max(1, px);
-                    const min = low < step ? low : low * step / high;
-                    return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
+                    return fitSize(step, sizeLevel);
                 };
                 const width = extent(columnLeaf.size, !!xField, xContinuous, true);
                 const height = extent(rowLeaf.size, !!yField, yContinuous, !xField || xContinuous);
@@ -580,8 +599,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         drawYAxis(local ?? leaf, 'rowHeader', left);
     }
     function drawYAxis(leaf: AxisLeaf, layer: Layer, edge: number) {
-        if (!leaf.scale) return;
-        leaf.scale.ticks.forEach((tick, index) => {
+        // A repeated measure with no finite values has a title but no pane scale.
+        if (!leaf.scale && !(spec.mark === 'boxplot' && leaf.kind === 'continuous')) return;
+        leaf.scale?.ticks.forEach((tick, index) => {
             const y = Math.round(py(leaf, tick));
             if (y < top || y > axisY) return;
             rect(layer, edge - 4, y, 4, 1, ink.line);
@@ -655,10 +675,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         }
     }
     function drawXAxis(leaf: AxisLeaf, layer: Layer, edge: number) {
-        if (!leaf.scale) return;
+        // A repeated measure with no finite values has a title but no pane scale.
+        if (!leaf.scale && !(spec.mark === 'boxplot' && leaf.kind === 'continuous')) return;
         const s0 = sx(leaf.offset), s1 = s0 + leaf.size;
         if (s0 >= left && leaf.offset > 0) rect(layer, s0, edge, 1, frame.bottom, ink.line);
-        leaf.scale.ticks.forEach((tick, index) => {
+        leaf.scale?.ticks.forEach((tick, index) => {
             const x = Math.round(px(leaf, tick));
             if (x < left || x > bodyRight) return;
             const label = tickLabel(leaf, index);
