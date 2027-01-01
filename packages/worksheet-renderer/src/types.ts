@@ -53,6 +53,12 @@ export interface ScaleOptions {
     /** Channels with a continuous field only: every pane ranges over its own values, and the legend names no numbers. */
     independent?: boolean;
 }
+/** Polar ranges are in radians for theta and pixels for radius. Either end can follow the cell size. */
+export interface PolarScaleOptions extends Omit<ScaleOptions, 'range'> {
+    range?: [number?, number?];
+    /** Resolve numeric domains and category bands per cell instead of across the sheet. */
+    independent?: boolean;
+}
 export type TimeUnit = 'year' | 'quarter' | 'month' | 'week' | 'day' | 'hour' | 'minute' | 'second' | 'iso_year' | 'iso_week';
 export type AxisExpr =
     | { kind: 'empty' }
@@ -104,9 +110,12 @@ export interface WorksheetSpec {
     /**
      * A number sizes a slice. A category gives one sector per distinct member,
      * a date sets the angle from the origin, and a bin sets both bounds.
-     * Without angle every record gets the same share.
+     * Without angle or radius every record gets the same share.
      */
     angle?: string;
+    /** A number gives a radial extent. Categories form concentric bands. With an angle,
+     * two numeric fields draw overlapping sectors, one numeric field stacks within the other. */
+    radius?: string;
     /**
      * The value written by text marks; without it a text mark shows the measure it is positioned
      * by. On a box plot it sets the observation grain like detail. On other marks it is a label
@@ -125,7 +134,7 @@ export interface WorksheetSpec {
     /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
     shape?: string;
     /** `rows` and `columns` set bounds for each continuous axis on the shelf. Time bounds are display timestamps in ms. A time axis ignores the scale type. */
-    scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions };
+    scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
     /**
      * How bars and areas that share a position pile up. They stack end to end unless this is
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
@@ -320,10 +329,17 @@ export interface PaneMark {
     column: number;
     /**
      * Value interval on the continuous axis. NaN when the record has no value.
-     * For an arc, the slice as shares of a full turn. For a box, the whisker ends.
+     * For an arc, shares of a full turn, or of the radial span when only radius is set.
+     * For a box, the whisker ends.
      */
     start: number;
     end: number;
+    /** Inner and outer shares of the radial scale when both polar coordinates are present. */
+    radii?: [number, number];
+    /** Final polar geometry in turns and pixels, shared by all viewports. */
+    sector?: { start: number; end: number; inner: number; outer: number };
+    /** A slice's share of its stack, independent of any chosen angular domain or range. */
+    angleShare?: number;
     /** Sum of the raw Y values at this X position in this pane. */
     stackTotal?: number;
     /** Sum of absolute angle values for a signed pie, or zero if the pie has no angular extent. */
@@ -372,7 +388,7 @@ export interface Frame {
 }
 export interface WorksheetWarning {
     code: 'log-axis-omitted';
-    axis: 'x' | 'y';
+    axis: 'x' | 'y' | 'theta' | 'radius';
     /** Source field id and the label of this axis, including its aggregation. */
     field: string;
     label: string;
