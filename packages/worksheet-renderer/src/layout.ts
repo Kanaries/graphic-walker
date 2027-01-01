@@ -38,12 +38,13 @@ export const metrics = {
     aggregateBarWidth: 5,
 };
 
-// A negative log range has a data value at both ends. Split the existing padding
-// evenly so the lowest tick and its point clear the frozen headers.
+// Marks on both endpoints of a scale need clearance from the frozen headers.
+// Redistribute the same padding so zoom continues to use the same inner span.
 const normalInsets = { start: metrics.scalePadStart, end: metrics.scalePadEnd };
 const half = (normalInsets.start + normalInsets.end) / 2;
-const logInsets = { start: half, end: half };
-export const scaleInsets = (leaf: AxisLeaf) => leaf.scale?.type === 'log' && leaf.scale.domain[0] < 0 ? logInsets : normalInsets;
+const balancedInsets = { start: half, end: half };
+export const scaleInsets = (leaf: AxisLeaf) =>
+    leaf.scale?.balancedInsets || (leaf.scale?.type === 'log' && leaf.scale.domain[0] < 0) ? balancedInsets : normalInsets;
 
 export interface LeafSizes { band: number; continuous: number }
 export function leafSizes(spec: WorksheetSpec): { row: LeafSizes; column: LeafSizes } {

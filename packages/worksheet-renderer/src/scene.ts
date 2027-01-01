@@ -150,13 +150,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
     // Project both edges to preserve empty bins and non-linear spacing.
-    const binAt = (leaf: AxisLeaf, value: unknown, project: typeof px) => {
+    const binAt = (leaf: AxisLeaf, value: unknown, project: typeof px, gap: boolean) => {
         if (!isBin(value)) return;
         const a = project(leaf, value[0]), b = project(leaf, value[1]);
         const span = Math.abs(b - a);
         if (!Number.isFinite(span) || (!span && value[0] !== value[1])) return;
-        // Leave a pixel between bins when possible. A constant field has a single zero-width bin.
-        return { center: (a + b) / 2, width: span ? span - Math.min(1, span / 2) : 12 };
+        // Leave a small gap between bars. Rectangles occupy the whole bin.
+        const space = gap ? Math.min(1, span / 2) : 0;
+        return { center: (a + b) / 2, width: span ? span - space : 12 };
     };
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
     // Exact timestamps and aggregate positions use narrow bars. Other continuous fields share a step
@@ -300,8 +301,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const lengthAxis = stack?.axis ?? valueAxis(spec.mark, xField, yField);
         const noAxes = !xField && !yField;
         const isLine = spec.mark === 'line' && !noAxes, isArea = spec.mark === 'area' && !noAxes, joined = isLine || isArea || isTrail;
-        // Trails follow X. Lines follow their date axis, and areas run across the value axis.
-        const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && lineOrderAxis(xField, yField) === 'y';
+        const binX = xContinuous && xField?.scale === 'bin', binY = yContinuous && yField?.scale === 'bin';
+        // Trails follow X. Areas run across the value axis or along Y for two bins.
+        const alongY = isArea || endpoint ? lengthAxis === 'x' || (!lengthAxis && binY) : !isTrail && lineOrderAxis(xField, yField) === 'y';
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
         // A missing series contributes zero at the previous series' endpoint.
         // Extra vertices belong only to the path, never to the source data.
@@ -314,7 +316,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
         const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
         const dateX = xContinuous && xField?.scale === 'time', dateY = yContinuous && yField?.scale === 'time';
-        const binX = xContinuous && xField?.scale === 'bin', binY = yContinuous && yField?.scale === 'bin';
+        const intervals = spec.mark === 'bar' || spec.mark === 'rect';
         const dateBar = spec.mark === 'bar' && (dateX || dateY);
         const unit = dateBar && dateX !== dateY && !binX && !binY ? (dateX ? xField : yField)?.timeUnit : undefined;
         const clip: Box | undefined = aggregateBar || dateBar || binX || binY || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
@@ -330,7 +332,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (leaf.scale!.type !== 'log') return true;
             const negative = leaf.scale!.domain[0] < 0;
             const field = leaf.branch.position;
-            if (field?.scale === 'bin') {
+            if (intervals && field?.scale === 'bin') {
                 const bounds = record[field.field];
                 return isBin(bounds) && (negative ? bounds[0] < 0 : bounds[1] > 0);
             }
@@ -431,15 +433,17 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (spec.mark === 'arc' && !Number.isFinite(mark.start)) continue;
             const { record } = mark;
             const rowLeaf = pane.yAxis ?? rows.leaves[mark.row], columnLeaf = pane.xAxis ?? columns.leaves[mark.column];
-            const xValue = mark.box && lengthAxis === 'x' ? mark.box.median : endpoint === 'x' ? mark.end : xContinuous ? positionValue(xField!, record) : 0;
-            const yValue = mark.box && lengthAxis === 'y' ? mark.box.median : endpoint === 'y' ? mark.end : yContinuous ? positionValue(yField!, record) : 0;
+            const xValue = mark.box && lengthAxis === 'x' ? mark.box.median : endpoint === 'x' ? mark.end : xContinuous ? positionValue(xField!, record, spec.mark) : 0;
+            const yValue = mark.box && lengthAxis === 'y' ? mark.box.median : endpoint === 'y' ? mark.end : yContinuous ? positionValue(yField!, record, spec.mark) : 0;
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue, record)) || (yContinuous && !placed(rowLeaf, yValue, record));
             // An unknown position has no order in a line. A missing measure at
             // a known position still breaks the line at that point.
             if (missing && (!joined || !Number.isFinite(alongY ? yValue : xValue))) continue;
-            const xBin = binX ? binAt(columnLeaf, record[xField.field], px) : undefined;
-            const yBin = binY ? binAt(rowLeaf, record[yField.field], py) : undefined;
-            if ((binX && !xBin) || (binY && !yBin)) continue;
+            // A midpoint must be calculated before scaling. Only interval marks
+            // use the midpoint of the projected edges on a non-linear scale.
+            const xBin = intervals && binX ? binAt(columnLeaf, record[xField.field], px, spec.mark === 'bar') : undefined;
+            const yBin = intervals && binY ? binAt(rowLeaf, record[yField.field], py, spec.mark === 'bar') : undefined;
+            if (intervals && ((binX && !xBin) || (binY && !yBin))) continue;
             let x = xBin?.center ?? (xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2));
             let y = yBin?.center ?? (yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2));
             // A drilled date spans one calendar period, even if the next period is
@@ -457,6 +461,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 missing ||= !Number.isFinite(mark.start) || !Number.isFinite(mark.end);
                 if (lengthAxis === 'x') { bx = px(columnLeaf, mark.start); x = px(columnLeaf, mark.end); }
                 else { by = py(rowLeaf, mark.start); y = py(rowLeaf, mark.end); }
+            } else if (isArea && !missing && (binX || binY)) {
+                // Two pre-binned channels form a horizontal ribbon from each X
+                // midpoint to its upper bound. Dates span from their original minimum.
+                if (binX && binY) bx = px(columnLeaf, record[xField.field][1]);
+                else if (dateX) bx = px(columnLeaf, (columnLeaf.scale!.full ?? columnLeaf.scale!.domain)[0]);
+                else if (dateY) by = py(rowLeaf, (rowLeaf.scale!.full ?? rowLeaf.scale!.domain)[0]);
             }
             const color = paneFill(record);
             // Where the record sits on size and opacity. Without a value there it keeps the default look.
@@ -473,7 +483,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const selected = selecting && state.selected!.has(id);
             let vertex: Vertex | undefined;
             if (joined) {
-                const order = alongY ? (yContinuous ? (isArea || dateY ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
+                const order = alongY ? (yContinuous ? (isArea || dateY || binY ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
                 if (Number.isFinite(order)) {
                     if (levels && !missing && !levels.has(order)) {
                         levels.set(order, isArea ? { x: bx, y: by } : lengthAxis === 'x' ? { x: px(columnLeaf, mark.start), y } : { x, y: py(rowLeaf, mark.start) });
@@ -528,11 +538,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // Size must mean the same thickness at sparse and crowded members.
                 // Use the same step for each box but center only the slots present here.
                 const slots = sizeScale && model.boxSlotCount ? model.boxSlotCount : count;
-                const room = group.kind === 'continuous' ? barAt(group, slots) : group.size * metrics.barFill / slots;
+                let room = group.kind === 'continuous' ? barAt(group, slots) : group.size * metrics.barFill / slots;
+                const field = group.branch.position;
+                const bounds = group.kind === 'continuous' && field?.scale === 'bin' && record[field.field];
+                if (isBin(bounds) && bounds[0] < bounds[1]) {
+                    // Sparse tails inflate the average gap. Keep the whole
+                    // group inside the nearer edge on a warped axis too.
+                    const middle = flat ? y : x;
+                    const project = flat ? py : px;
+                    const radius = Math.min(Math.abs(project(group, bounds[0]) - middle), Math.abs(project(group, bounds[1]) - middle));
+                    if (radius > 0) room = Math.min(room, 2 * radius * metrics.barFill / slots);
+                }
                 const available = slots > 1 ? room - Math.min(1, room / 4) : room;
                 // Fit and the automatic sheet limit can leave less than one pixel per group.
-                const thickness = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel, sizeRange)
+                const width = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel, sizeRange)
                     : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1));
+                const thickness = isBin(bounds) ? Math.min(width, room) : width;
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
                 const reach = mark.outlier ? 4 : thickness / 2;
                 if (center + reach < (flat ? top : left) || center - reach > (flat ? axisY : bodyRight)) continue;
@@ -572,7 +593,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A tick is a short line across its value axis. Between two value axes it stands upright.
                 const length = (leafSize: number, continuous: boolean) => sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
                     : (continuous ? 14 : Math.max(3, leafSize * metrics.barFill)) * (sized ? thicknessShare(sizeLevel) : 1);
-                const upright = noAxes || (xContinuous && !(xBin && yContinuous));
+                const upright = noAxes || binY || (xContinuous && !(binX && yContinuous));
                 if (upright) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
                 else { const w = length(columnLeaf.size, xContinuous); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
                 if (label) write(label, labelWidth, upright ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
@@ -682,13 +703,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // In a cell the number is written in full; along a value axis it is abbreviated like a tick.
                 const f = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
                 const raw = f ? record[resultKey(f)] : undefined;
-                const cell = !xContinuous && !yContinuous;
+                // Bins change position on a numeric scale but still identify a text table's cells.
+                const cell = (!xContinuous || binX) && (!yContinuous || binY);
                 const shown = !f ? '•' : raw == null ? '' : read(f, raw, n =>
                     cell || (n !== 0 && Math.abs(n) < 1) ? format.number(n) : format.tick(n));
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
+                const content = cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown;
+                const half = binX ? textWidth(content, fontSize) / 2 : 0;
                 const list = noAxes && (f?.display === 'discrete' || columnLeaf.size > bodyRight - left);
-                text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown,
-                    { align: list ? 'left' : 'center', fill: colorField ? color : ink.text, fontSize, ...extra });
+                const align = list || x - half < box.x0 ? 'left' : x + half > box.x1 ? 'right' : 'center';
+                text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, content, { align, fill: colorField ? color : ink.text, fontSize, ...extra });
             } else if (noAxes && (spec.mark === 'rect' || spec.mark === 'bar' || spec.mark === 'area')) {
                 // Every record shares this centre. Paint the widest cells first
                 // so smaller records can still be selected and labelled.
@@ -699,7 +723,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A cell mark fills its member step; on a value axis it stays a small square.
                 // Sized cells keep their place in the grid and shrink towards their center.
                 const share = sized ? 0.3 + 0.7 * sizeLevel : 1;
-                const width = (xContinuous ? 10 : columnLeaf.size - 1) * share, height = (yContinuous ? 10 : rowLeaf.size - 1) * share;
+                const width = (xBin?.width ?? (xContinuous ? 10 : columnLeaf.size - 1)) * share;
+                const height = (yBin?.width ?? (yContinuous ? 10 : rowLeaf.size - 1)) * share;
                 bar(x - width / 2, y - height / 2, width, height, color, extra);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
             } else if (joined) {
