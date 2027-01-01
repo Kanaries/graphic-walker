@@ -1,6 +1,7 @@
 import type { Aggregate, AxisExpr, FieldInstance, ScaleOptions, WorksheetSpec } from '@kanaries/worksheet-renderer';
 import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
+import { autoMark } from '../../vis/spec/mark';
 import { viewEncodingKeys } from '../../models/visSpec';
 
 export interface AdaptedChart {
@@ -161,11 +162,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
 
     let mark = marks[geom];
     if (geom === 'auto') {
-        // The editor's automatic choice: two value axes make a scatter; one makes a line along a date,
-        // otherwise bars, or ticks when every record is drawn; none makes a table of text or colored cells.
-        if (rows.measures && columns.measures) mark = 'point';
-        else if (rows.measures || columns.measures) mark = (rows.measures ? columns : rows).terminal?.scale === 'time' ? 'line' : aggregated ? 'bar' : 'tick';
-        else mark = encodings.text[0] ? 'text' : color && instances[color].display === 'continuous' ? 'rect' : 'point';
+        // Use the same terminal fields as the editor's per-view mark chooser.
+        // Facet headers and inactive channels never determine the mark.
+        const types = [encodings.columns, encodings.rows].flatMap(fields => fields.slice(-1).map(f => f.semanticType));
+        mark = marks[autoMark(types, aggregated)];
     }
     if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.` });
     if (geom === 'trail') notes.push('Trail is drawn as a line of one width.');
