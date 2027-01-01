@@ -204,11 +204,44 @@ export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs));
 }
 
+/** Escape type tags at every depth so nested BigInts cannot match JSON lookalikes. */
+export function memberReplacer() {
+    // JSON calls a host's BigInt.prototype.toJSON before the replacer sees the value.
+    const customBigInt = typeof BigInt !== 'undefined' && 'toJSON' in BigInt.prototype;
+    return function (this: Record<string, unknown>, key: string, item: unknown) {
+        const original = customBigInt ? this[key] : item;
+        if (typeof original === 'bigint') return `BigInt(${original})`;
+        // A different object's toJSON can itself return a BigInt.
+        if (typeof item === 'bigint') return `BigInt(${item})`;
+        if (typeof item === 'string' && (item.startsWith('BigInt(') || item.startsWith('String('))) return `String(${item})`;
+        return item;
+    };
+}
+
+export function stringifyMember(value: unknown): string {
+    return JSON.stringify(value, memberReplacer());
+}
+
+/** A cache entry must not outlive a change of filter member type.
+ * In particular JSON writes NaN as null and Date as an ISO string.
+ * Keep this private encoding out of queries, labels and saved specs. */
+export function filterCacheKey(value: unknown): string {
+    return JSON.stringify(value, function (key, item) {
+        // Read the source before Date or a host-provided BigInt.toJSON converted it.
+        const raw = this[key];
+        if (raw instanceof Date) return `@date:${raw.getTime()}`;
+        if (typeof raw === 'bigint') return `@bigint:${raw}`;
+        if (typeof raw === 'number' && !Number.isFinite(raw)) return `@number:${raw}`;
+        if (raw === undefined) return '@undefined';
+        return typeof item === 'string' && item.startsWith('@') ? '@' + item : item;
+    });
+}
+
 export function _unstable_encodeRuleValue(value: any) {
     // Bins and other structured members compare by value. Reserve one prefix
     // for their JSON so a literal label such as "[1,2]" cannot select a bin.
     // Escape that prefix on ordinary strings and keep null as a primitive.
-    if (value !== null && typeof value === 'object') return '@' + JSON.stringify(value);
+    if (value !== null && typeof value === 'object') return '@' + stringifyMember(value);
     if (typeof value === 'string' && value.startsWith('@')) return '@' + value;
     return value;
 }

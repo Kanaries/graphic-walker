@@ -1,5 +1,5 @@
 import { resolveFormats, type Format } from './formats';
-import { displayValue, isBin, isRange } from './keys';
+import { displayValue, isBin, isRange, looksStructured } from './keys';
 import { resultKey, type AxisScale, type FieldInstance, type Row, type TimeUnit, type Value, type WorksheetSpec } from './types';
 
 // Date accepts 100 million days on either side of the epoch. Every integer
@@ -194,6 +194,7 @@ export function timeLabel(ms: number, unit: TimeUnit | undefined, format: Format
 export function memberLabel(field: FieldInstance | undefined, value: Value, format: Format = resolveFormats()): string {
     if (value == null) return format.words.missing;
     if (isRange(value)) return value.map(format.number).join(' – ');
+    if (field && looksStructured(value) && format.hasStructuredMembers?.(resultKey(field))) return JSON.stringify(value);
     if (field?.scale !== 'time') return displayValue(value);
     const ms = fieldTime(field, value);
     if (!Number.isFinite(ms)) return field.display === 'continuous' ? format.words.missing : displayValue(value);

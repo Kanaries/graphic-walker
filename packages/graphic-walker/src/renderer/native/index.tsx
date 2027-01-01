@@ -2,9 +2,10 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObje
 import { Worksheet, WorksheetValidationError, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Computation, type QueryPayload, type Theme, type WorksheetHandle } from '@kanaries/worksheet-renderer';
 import type { IChart } from '../../interfaces';
 import type { NativeRendererProps, NativeUnsupported } from '../nativeTypes';
+import { filterCacheKey } from '../../utils';
 import { toWorkflow } from '../../utils/workflow';
 import { chartToWorksheet, markFields } from './adapter';
-import { composeWorkflow, drawnAtGrain, splitWorkflow, type Around } from './having';
+import { composeWorkflow, drawnAtGrain, splitWorkflow } from './having';
 import { chartFormats } from './formats';
 import { chartColorScale } from './colorScale';
 import ChartNotice from '../chartNotice';
@@ -68,21 +69,21 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, local
     // Everything the editor would run before its own view step: row filters, computed fields, filters on
     // those. The aggregate expressions as it would send them. And what it would run after: filters on
     // aggregated values, which go into the worksheet's queries.
-    const around = useMemo(
-        () => JSON.stringify(splitWorkflow(toWorkflow(chart.encodings.filters, fields, adapted.viewDimensions, adapted.viewMeasures, aggregated, 'none', chart.config.folds, undefined, chart.config.timezoneDisplayOffset))),
-        [chart, fields, adapted, aggregated]
-    );
-    // `around` is compared as text so that an unrelated store update does not restart the queries.
-    // Every query goes to the computation the host gave the editor, expressions included. Nothing is worked out here.
+    const [around, aroundKey] = useMemo(() => {
+        const steps = toWorkflow(chart.encodings.filters, fields, adapted.viewDimensions, adapted.viewMeasures, aggregated, 'none', chart.config.folds, undefined, chart.config.timezoneDisplayOffset);
+        const around = splitWorkflow(steps);
+        return [around, filterCacheKey(around)] as const;
+    }, [chart, fields, adapted, aggregated]);
+    // Compare workflows by key to avoid restarting queries on unrelated updates.
+    // Send the original values so filters retain BigInt members through to the computation.
     const { run, requestFor } = useMemo(() => {
-        const parsed: Around = JSON.parse(around);
-        const requestFor = (payload: QueryPayload) => ({ workflow: composeWorkflow(parsed, aggregated, payload), limit: payload.limit });
+        const requestFor = (payload: QueryPayload) => ({ workflow: composeWorkflow(around, aggregated, payload), limit: payload.limit });
         const run: Computation = async payload => {
             const request = requestFor(payload);
             return request.workflow.length ? computation(request) : [];
         };
         return { run, requestFor };
-    }, [around, aggregated, computation]);
+    }, [aroundKey, aggregated, computation]);
 
     // Exports are of the whole sheet, not only the part scrolled into view. The CSV holds the query
     // result the marks are drawn from, with the values as stored.
