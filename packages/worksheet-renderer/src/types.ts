@@ -105,8 +105,9 @@ export interface WorksheetSpec {
      * boxplot summarises one continuous axis at each position of the other axis.
      */
     mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'trail' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
-    /** Extend rectangles to zero on value axes, or to the start of time, log and zero-disabled axes.
-     * Without this setting rectangles remain compact cells. Binned axes use both bin edges. */
+    /** Extend rectangles to zero on value axes, or to the start of exact time, log and zero-disabled axes.
+     * A drilled date spans its own calendar period. Without this setting rectangles remain compact cells.
+     * Binned axes always use both bin edges. */
     rectFromBaseline?: boolean;
     /** Repeated views can select different automatic marks. Indexed by row and column branch, before faceting. */
     views?: {

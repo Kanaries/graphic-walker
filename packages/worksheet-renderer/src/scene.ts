@@ -7,7 +7,7 @@ import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { boxFields, cartesianStack } from './model';
 import { fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
-import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
+import { memberLabel as labelMember, numberValue, periodBounds, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
@@ -188,6 +188,31 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const a = output ? paneOrigin(leaf, project) : project(leaf, domain[0]);
         const b = output ? a + (project === px ? leaf.size : -leaf.size) : project(leaf, domain[1]);
         const low = Math.min(a, b), high = Math.max(a, b);
+        const unit = field.scale === 'time' && field.timeUnit;
+        if (unit) return (point: number, value: number) => {
+            // A calendar rectangle fills its own period without the bar gap.
+            // Clip both ends before positioning the label or the hit target.
+            const [from, until] = periodBounds(value, unit);
+            const first = from === value ? point : project(leaf, from), last = project(leaf, until);
+            // Clip the projected edges directly. Reconstructing them from a
+            // midpoint can leave a sliver of the previous month after zoom.
+            const span = Math.abs(last - first);
+            const width = span >= .25 ? span : output ? rangedBand(first, last, project === px, .25).width : .25;
+            // On a reversed range the spacing correction can cancel an
+            // eighth-pixel period. Keep its target over the actual interval.
+            const cancelled = span > 0 && width < 1e-9;
+            const shift = output && !cancelled ? .5 : 0;
+            let start = Math.min(first, last) + shift, stop = Math.max(first, last) + shift;
+            if (stop > start && (stop <= low || start >= high)) return;
+            if (span < .25) {
+                const pad = ((cancelled ? .25 : width) - span) / 2;
+                start -= pad;
+                stop += pad;
+            }
+            start = Math.max(low, start);
+            stop = Math.min(high, stop);
+            if (stop > start) return { center: (start + stop) / 2, size: stop - start };
+        };
         return (end: number) => {
             // Both ends may be off the screen while the interval spans the entire axis.
             const start = Math.max(low, Math.min(baseline, end));
@@ -788,7 +813,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     : (step - 1) * (sized ? .3 + .7 * sizeLevel : 1);
                 cellsToPaint.push({ x, y, width: side(columnLeaf.size), height: side(rowLeaf.size), color, label, labelWidth, extra });
             } else if (spec.mark === 'rect') {
-                const xSpan = rectX?.(x), ySpan = rectY?.(y);
+                const xSpan = rectX?.(x, xValue), ySpan = rectY?.(y, yValue);
                 if ((rectX && !xSpan) || (rectY && !ySpan)) continue;
                 if (xSpan) x = xSpan.center;
                 if (ySpan) y = ySpan.center;
