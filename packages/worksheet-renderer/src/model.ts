@@ -1,5 +1,5 @@
 import { angleDomain, compareAngle, positionedAngle, type AnglePosition } from './angle';
-import { compareValue, pathKey, typed, valueKey } from './keys';
+import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
@@ -199,7 +199,12 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         return marks;
     }
     // Marks pile up where they share a member, or a position along a continuous field.
-    const pile = (item: CellItem) => (axis === 'x' ? item.row : item.column) + (along ? `|${positionValue(along, item.record)}` : '');
+    const pile = (item: CellItem) => {
+        const member = axis === 'x' ? item.row : item.column;
+        if (!along) return member;
+        const at = along.scale === 'bin' ? valueKey(item.record[along.field]) : positionValue(along, item.record);
+        return `${member}|${at}`;
+    };
     const valueOf = (item: CellItem) => {
         if ((plan.spec.mark === 'bar' || plan.spec.mark === 'area' || endpoint) && along && !Number.isFinite(positionValue(along, item.record))) return NaN;
         return measure ? positionValue(measure, item.record) : 0;
@@ -210,9 +215,11 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         for (const item of sorted) { const value = valueOf(item); if (Number.isFinite(value)) sums.set(pile(item), (sums.get(pile(item)) ?? 0) + Math.abs(value)); }
         const reached = new Map<string, number>();
         return sorted.map(item => {
-            const value = valueOf(item), key = pile(item), sum = sums.get(key) ?? 0;
+            const value = valueOf(item);
+            if (!Number.isFinite(value)) return { ...place(item), start: NaN, end: NaN };
+            const key = pile(item), sum = sums.get(key) ?? 0;
             // A pile that adds up to nothing has no shares to show.
-            if (!Number.isFinite(value) || (mode === 'normalize' && !(sum > 0))) return { ...place(item), start: NaN, end: NaN };
+            if (mode === 'normalize' && !(sum > 0)) return { ...place(item), start: NaN, end: NaN };
             const size = mode === 'normalize' ? Math.abs(value) / sum : Math.abs(value);
             // Accumulate the unscaled values before dividing. This also makes
             // the last endpoint exactly 1 when rounding the individual shares would not.
@@ -287,6 +294,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const key = local ? pane.id : keyOf(leaf);
         if (local) targets.push({ leaf, key, pane });
         const time = f.scale === 'time';
+        const bin = f.scale === 'bin';
         const log = !time && options?.type === 'log' ? logs.get(key) ?? {
             field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
         } : undefined;
@@ -296,26 +304,30 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const endpoint = normalizedAxis(plan.spec, x, y);
         const carriesValue = (endpoint ?? valueAxis(plan.spec.mark, x, y)) === axis;
         const other = axis === 'x' ? y : x;
-        const datePair = time && other?.scale === 'time' && other.display === 'continuous';
-        // Date pairs span from both minima. A date that positions individual
+        const dateSpan = time && other?.display === 'continuous' && (other.scale === 'time' || other.scale === 'bin');
+        // A date opposite a date or bin spans from the domain minimum. A date that positions individual
         // bars needs room for their thickness. Keep the half-step spacing of a
         // date series with aggregated values.
-        const period = bars && time && !datePair ? f.timeUnit : undefined;
-        const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !datePair && !other?.aggregate));
+        const period = bars && time && !dateSpan ? f.timeUnit : undefined;
+        const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !dateSpan && !other?.aggregate));
         if (narrow) narrowPositions.add(key);
         const areaPosition = plan.spec.mark === 'area' && !carriesValue;
-        const extent = extents.get(key) ?? (time || log || narrow || areaPosition || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
-        const distinct = (boxes || (bars && !period && !narrow && !datePair)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
+        const extent = extents.get(key) ?? (time || bin || log || narrow || areaPosition || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
+        const distinct = (boxes || (bars && !bin && !period && !narrow && !dateSpan)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
+            // A missing interval has no drawable coordinate on either axis.
+            // Keep the source row for exports without stretching its partner.
+            if ((bin && !isBin(raw)) || (other?.scale === 'bin' && !isBin(mark.record[other.field]))) continue;
             // Summary timestamps have already been shifted to the display time zone.
             const value = mark.box && carriesValue ? mark.box.median : positionValue(f, mark.record);
             // A number that is not finite, such as the logarithm of zero, is a missing value and leaves no mark.
             // Anything that is not a number at all means the field is not continuous, which is the caller's mistake.
-            if (raw != null && (time ? Number.isNaN(value) : typeof raw !== 'number')) {
+            if (!bin && raw != null && (time ? Number.isNaN(value) : typeof raw !== 'number')) {
                 throw new Error(time ? `Time field ${f.label} returned a value that is not a date: ${String(raw)}`
                     : `Continuous field ${f.label} returned a value that is not a number: ${String(raw)}`);
             }
+            const crossesZero = bin && log && raw[0] < 0 && raw[1] > 0;
             if (Number.isFinite(value)) {
                 distinct?.add(value);
                 if (period) {
@@ -323,9 +335,14 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
                     if (Number.isFinite(end)) extent[1] = Math.max(extent[1], end);
                 }
                 // Count real values only. The zero where a bar starts is not an omitted record.
-                if (log) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
+                if (log && !crossesZero) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             }
-            for (const v of (spans || endpoint) && carriesValue ? [mark.start, mark.end] : [value]) {
+            // Zero cannot be a log endpoint. Reserve a decade on each side the
+            // interval reaches. A crossing bin can be shown on either signed axis.
+            const edges = crossesZero ? [raw[0], raw[0] / 10, raw[1] / 10, raw[1]]
+                : bin && log && (raw[0] === 0 || raw[1] === 0)
+                    ? [raw[0] || raw[1] / 10, raw[1] || raw[0] / 10] : raw;
+            for (const v of bin ? edges : (spans || endpoint) && carriesValue ? [mark.start, mark.end] : [value]) {
                 if (!Number.isFinite(v) || (log && v === 0)) continue;
                 const range = log && v < 0 ? log.extent : extent;
                 range[0] = Math.min(range[0], v);
@@ -352,6 +369,12 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const time = leaf.branch.position!.scale === 'time';
         let [min, max] = extents.get(key) ?? [0, 1];
         if (min > max) [min, max] = time ? [0, 86_400_000] : [0, 1];
+        // Equal input values produce one zero-width interval. Leave room around its position.
+        if (leaf.branch.position!.scale === 'bin' && min === max) {
+            const pad = Math.abs(min) * .05 || .5;
+            min -= pad;
+            max += pad;
+        }
         const type = time ? undefined : options?.type;
         const negative = type === 'log' && min < 0;
         const nearest = negative ? -max : min;
@@ -664,7 +687,12 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         boxMembers(row, column).some(member => member.field === f.field && member.aggregate === f.aggregate));
     const groups = spec.mark === 'boxplot' ? boxChannels(spec).filter(f => !onAxis(f)) : [];
     const shared = groups.length && groups.every(f => f.display === 'discrete') ? new Map<string, Row>() : undefined;
+    const missingBin = (record: Row, row: AxisBranch, column: AxisBranch) =>
+        (row.position?.scale === 'bin' && !isBin(record[row.position.field]))
+        || (column.position?.scale === 'bin' && !isBin(record[column.position.field]));
+    const binned = [...plan.rows, ...plan.columns].some(branch => branch.position?.scale === 'bin');
     for (const cell of cells.values()) for (const { record } of cell.items) {
+        if (binned && missingBin(record, rowGroups.get(cell.row)!.branch, columnGroups.get(cell.column)!.branch)) continue;
         if (shared) shared.set(boxKey(groups, record), record);
         angles?.add(record);
         for (const span of spans) {
@@ -758,6 +786,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         for (const pane of panes) {
             const own: [number, number] = [Infinity, -Infinity];
             for (const record of pane.records) {
+                if (binned && missingBin(record, pane.row.branch, pane.column.branch)) continue;
                 const raw = record[resultKey(field)];
                 if (typeof raw === 'number' && Number.isFinite(raw)) { own[0] = Math.min(own[0], raw); own[1] = Math.max(own[1], raw); }
             }

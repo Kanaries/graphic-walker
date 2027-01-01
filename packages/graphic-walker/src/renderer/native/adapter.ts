@@ -99,6 +99,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     });
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.', message: { key: 'map' } });
     const headersOnly = geom === 'arc';
+    const bars = geom === 'bar' || (geom === 'auto' && aggregated && (encodings.rows.some(isMeasure) || encodings.columns.some(isMeasure)));
     // A date paired with a numeric dimension groups distinct tuples in aggregate
     // mode. A raw numeric measure at the same positions needs every observation.
     const groupedAxes = aggregated && (geom === 'bar' || geom === 'area') && !encodings.rows.some(isMeasure) && !encodings.columns.some(isMeasure);
@@ -147,6 +148,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous' });
         }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
+        // A histogram uses the actual bin edges. The same field on a header or color still names discrete members.
+        if (position === 'terminal' && bars && (defined.get(f.fid) ?? f).expression?.op === 'bin') {
+            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'bin', zero: false });
+        }
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
             const dimension = groupedAxes || geom === 'boxplot' || (geom === 'auto' && aggregated && !time);
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'linear', zero: false, ...time, ...(dimension ? { dimension } : {}) });

@@ -45,7 +45,9 @@ export function branchFields(branch: AxisBranch): FieldInstance[] {
     return branch.position ? [...branch.facets, branch.position] : branch.facets;
 }
 
-const isRawNumber = (field?: FieldInstance) => field?.display === 'continuous' && field.scale !== 'time' && !field.aggregate;
+// A bin is a grouping field. Its numeric edges locate a bar, never supply its length.
+const isScalarAxis = (field?: FieldInstance) => field?.display === 'continuous' && field.scale !== 'bin';
+const isRawNumber = (field?: FieldInstance) => isScalarAxis(field) && field?.scale !== 'time' && !field?.aggregate;
 
 export function isRawNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): boolean {
     return mark === 'bar' && isRawNumber(x) && isRawNumber(y);
@@ -58,7 +60,7 @@ export function isAggregateNumericBar(mark: WorksheetSpec['mark'], x?: FieldInst
 /** Intervals run along a quantitative axis, preferring Y when both axes are numbers.
  * A date locates an observation and is never a quantity to add to a stack. */
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
-    const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
+    const xContinuous = isScalarAxis(x), yContinuous = isScalarAxis(y);
     // A box plot summarises the quantitative axis when paired with a date.
     // For two numbers or two dates, group by x and summarise y.
     if (mark === 'boxplot' && xContinuous && yContinuous) return y!.scale === 'time' && x!.scale !== 'time' ? 'x' : 'y';
@@ -128,7 +130,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         tasks.set(shared.id, shared);
     }
     for (const row of rows) for (const column of columns) {
-        const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
+        const axes = [row.position, column.position];
+        const continuous = axes.filter(isScalarAxis);
         if (spec.mark === 'area' && !continuous.length) {
             throw new WorksheetValidationError('area_axis', 'Area marks need one measure axis or a continuous date axis.');
         }
@@ -144,7 +147,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
         // A distinct-tuple query would collapse equal contributions to a stack.
         // Two dimensions (including a pair of dates) still identify groups.
-        const rawInterval = (spec.mark === 'bar' || spec.mark === 'area') && continuous.length === 2
+        const rawInterval = (spec.mark === 'bar' || spec.mark === 'area') && axes.every(f => f?.display === 'continuous')
             && continuous.some(f => isRawNumber(f) && !f!.dimension) && !used.some(f => f.aggregate);
         const rawBox = spec.mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
         const raw = rawInterval || rawBox;

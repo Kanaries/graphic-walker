@@ -1,5 +1,5 @@
 import { resolveFormats, type Format } from './formats';
-import { displayValue, isRange } from './keys';
+import { displayValue, isBin, isRange } from './keys';
 import { resultKey, type AxisScale, type FieldInstance, type Row, type TimeUnit, type Value } from './types';
 
 /** Milliseconds since the epoch for a Date, an ISO string or a number. NaN for null or anything unreadable. */
@@ -12,6 +12,7 @@ export function timeValue(raw: unknown): number {
 /** The number a continuous field places a record at. NaN when the record has no value. */
 export function positionValue(field: FieldInstance, record: Row): number {
     const raw = record[resultKey(field)];
+    if (field.scale === 'bin') return isBin(raw) ? raw[0] / 2 + raw[1] / 2 : NaN;
     return field.scale === 'time' ? fieldTime(field, raw) : raw == null ? NaN : Number(raw);
 }
 /** The time a time field stands for, with the field's own offset applied. */
