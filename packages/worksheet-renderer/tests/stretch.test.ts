@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { compileWorksheet, executePlan } from '../src/compiler';
 import { buildModel } from '../src/model';
 import { metrics } from '../src/layout';
-import { field, nest, type Row, type WorksheetSpec } from '../src/types';
+import { concat, field, nest, type Row, type WorksheetSpec } from '../src/types';
 import { fields, fullScene, near, reference } from './helpers';
 
 const instances = fields(['product', 'region', 'segment'], { sum: ['value', 'sum'], cost: ['cost', 'sum'] });
@@ -115,3 +115,36 @@ test('ticks follow the stretched slot', async () => {
     const tall = await stretched({ columns: field('product'), rows: field('sum'), mark: 'bar' }, data(1), { width: 800, height: 900 });
     assert.ok(tall.rows.leaves[0].scale!.ticks.length > short.rows.leaves[0].scale!.ticks.length);
 });
+
+test('stretch subtracts the projected category width before allocating a sibling measure', async () => {
+    const spec: WorksheetSpec = { ...base, columns: concat(field('product'), field('sum')), rows: field('cost'), mark: 'point', stretch: 'both' };
+    const plan = compileWorksheet(spec);
+    const results = await executePlan(plan, reference(data(1)));
+    for (const end of [60, 360]) {
+        const m = buildModel({ ...plan, axisScales: { product: { range: [10, end] } } }, results, window);
+        assert.equal(m.columns.groups[0].size, end);
+        assert.ok(near(m.width, window.width));
+        assert.equal(m.columns.groups[1].offset, end);
+    }
+});
+
+test('a rejected band range does not reserve a scrollbar', async () => {
+    const spec: WorksheetSpec = { ...base, columns: field('product'), rows: field('sum'), mark: 'point', stretch: 'both' };
+    const plan = compileWorksheet(spec);
+    const results = await executePlan(plan, reference(data(1)));
+    const m = buildModel({ ...plan, axisScales: { product: { range: [0, 1e12] } } }, results, { ...window, scrollbar: 16 });
+    assert.ok(near(m.height, window.height));
+});
+
+for (const stretch of ['width', 'height'] as const) {
+    test('stretch ' + stretch + ' reserves a scrollbar when the other axis grows to its pixel range', async () => {
+        const wide = stretch === 'width';
+        const plan = compileWorksheet({
+            ...base, mark: 'point', stretch, columns: field(wide ? 'sum' : 'product'), rows: field(wide ? 'product' : 'sum'),
+        });
+        const results = await executePlan(plan, reference(data(1)));
+        const model = buildModel({ ...plan, axisScales: { product: { range: [0, 1600] } } }, results, { ...window, scrollbar: 16 });
+        assert.ok(near(model[stretch], window[stretch] - 16));
+        assert.ok(model[wide ? 'height' : 'width'] > 1600);
+    });
+}

@@ -1,5 +1,5 @@
 import { pathKey, valueKey } from './keys';
-import type { WorksheetModel, AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, AxisScaleOptions, FieldInstance, HeaderSpan, PathPart, Plan, Value, WorksheetSpec, WorksheetWarning } from './types';
+import type { WorksheetModel, AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, AxisScaleOptions, FieldInstance, HeaderSpan, Pane, PathPart, Plan, Value, WorksheetSpec, WorksheetWarning } from './types';
 
 /** The only place layout sizes are defined. CSS px. */
 export const metrics = {
@@ -289,6 +289,13 @@ export function buildAxis(
         let group = groups[groups.length - 1];
         if (!group || group.id !== draft.groupId) {
             group = { id: draft.groupId, index: groups.length, branch: draft.branch, path: draft.path.slice(0, draft.branch.facets.length), start: leaves.length, end: leaves.length, offset, size: 0 };
+            const position = draft.branch.position;
+            // Pie facets have no Cartesian position. An x/y output range from
+            // a previous chart must neither resize the pies nor reassign slices.
+            if (draft.kind === 'band' && position && plan.spec.mark !== 'arc') {
+                const range = plan.axisScales?.[position.id]?.range ?? plan.spec.scales?.[axis === 'row' ? 'rows' : 'columns']?.range;
+                if (range) group.bandRange = range;
+            }
             groups.push(group);
             group.layoutStep = size;
         }
@@ -297,6 +304,10 @@ export function buildAxis(
         group.size += size;
         offset += size;
     }
+    return { axis, leaves, groups, ...axisHeaders(axis, leaves, instances), size: offset };
+}
+
+function axisHeaders(axis: 'row' | 'column', leaves: AxisLeaf[], instances: WorksheetSpec['instances']) {
     const depth = leaves.reduce((depth, leaf) => Math.max(depth, leaf.path.length), 0);
     const levels: HeaderSpan[][] = [];
     const captions: string[] = [];
@@ -315,7 +326,99 @@ export function buildAxis(
         levels.push(spans);
         captions.push([...names].join(', '));
     }
-    return { axis, leaves, groups, levels, captions, size: offset };
+    return { levels, captions };
+}
+
+function bandOutput(group: AxisGroup, fitted = false) {
+    if (!group.bandRange) return;
+    const [a = 0, b = group.size] = group.bandRange;
+    // Translate a negative start and end together. Preserve both distances
+    // and direction while keeping the first visible slot inside its pane.
+    const start = Math.max(0, Math.min(a, b)), span = Math.abs(b - a);
+    // Fitted charts keep their allocated pane. An auto sheet can also shrink
+    // when a host fits many categories into a short range.
+    const size = Math.max(fitted ? group.size : 1, start + span);
+    return { start, step: span / (group.end - group.start), size, reversed: a > b };
+}
+
+// Label rotation, scrollbar reservation and the final placement must agree
+// when a range exceeds the side limit. Final placement also checks image area.
+function bandProjection(layout: AxisLayout, fitted = false, limit = imageLimits.side / imageLimits.minScale) {
+    if (!layout.groups.some(g => g.bandRange)) return;
+    let extra = 0;
+    const outputs = layout.groups.map(group => {
+        const output = bandOutput(group, fitted);
+        if (output?.step) extra += output.size - group.size;
+        return output;
+    });
+    const oversized = !Number.isFinite(extra) || extra > Math.max(0, limit - layout.size);
+    return { outputs, oversized };
+}
+
+export function bandStep(layout: AxisLayout, leaf: AxisLeaf) {
+    if (!layout.groups[leaf.group].bandRange) return leaf.size;
+    const projection = bandProjection(layout);
+    if (!projection || projection.oversized) return leaf.size;
+    // Facets with extra, unlisted categories can have a smaller step.
+    let step = Infinity;
+    for (const output of projection.outputs) if (output?.step) step = Math.min(step, output.step);
+    return Number.isFinite(step) ? step : leaf.size;
+}
+
+/** Converting between member order and screen order is its own inverse. */
+export const bandIndex = (group: AxisGroup, index: number) => group.reversed ? group.start + group.end - 1 - index : index;
+
+/** Apply the final pixel range once after fit/stretch. Keep leaf offsets in
+ * screen order so headers, binary search, hit testing and exports agree. */
+export function placeBands(
+    layout: AxisLayout, plan: Plan, panes: Pane[], warnings: WorksheetWarning[], frame: number, opposite: number,
+) {
+    const horizontal = layout.axis === 'column';
+    const limit = Math.min(imageLimits.side / imageLimits.minScale, Math.floor(imageLimits.vectorArea / Math.max(1, opposite))) - frame;
+    const fit = plan.spec.fit;
+    const fitted = fit === 'both' || fit === (horizontal ? 'width' : 'height');
+    const projection = bandProjection(layout, fitted, limit);
+    if (!projection) return;
+    const { outputs, oversized } = projection;
+    const skipped = new Map<FieldInstance, number>();
+    let shift = 0, reverse = false;
+    for (const group of layout.groups) {
+        const output = outputs[group.index];
+        group.offset += shift;
+        if (!output || oversized || !output.step) {
+            if (output) {
+                const field = group.branch.position!;
+                skipped.set(field, (skipped.get(field) ?? 0) + 1);
+            }
+            if (shift) for (let i = group.start; i < group.end; i++) layout.leaves[i].offset += shift;
+            continue;
+        }
+        shift += output.size - group.size;
+        group.size = output.size;
+        if (output.reversed) {
+            group.reversed = reverse = true;
+            for (let i = group.start, j = group.end - 1; i < j; i++, j--) {
+                [layout.leaves[i], layout.leaves[j]] = [layout.leaves[j], layout.leaves[i]];
+            }
+        }
+        for (let i = group.start; i < group.end; i++) {
+            const leaf = layout.leaves[i];
+            leaf.index = i;
+            leaf.offset = group.offset + output.start + (i - group.start) * output.step;
+            leaf.size = output.step;
+        }
+    }
+    layout.size += shift;
+    if (reverse) Object.assign(layout, axisHeaders(layout.axis, layout.leaves, plan.spec.instances));
+    if (!oversized) for (const pane of panes) {
+        const group = horizontal ? pane.column : pane.row;
+        const local = horizontal ? pane.xAxis : pane.yAxis;
+        if (local) local.offset = group.offset;
+        if (group.reversed) for (const mark of pane.marks) mark[layout.axis] = bandIndex(group, mark[layout.axis]);
+    }
+    for (const [{ field, label }, count] of skipped) warnings.push({
+        code: 'axis-range-fallback', axis: horizontal ? 'x' : 'y', field, label, count, reason: oversized ? 'oversized' : 'collapsed',
+    });
 }
 
 // Image and scroll bounds for explicit output ranges. A range must not turn
@@ -375,10 +478,15 @@ export function fitAxis(layout: AxisLayout, room: number, minimum?: readonly num
     // cost the canvas a pixel on export. Preserve genuine overflow.
     if (Math.abs(layout.size - room) < 1e-9) layout.size = room;
 }
-/** Minimum room for continuous slots, leaving discrete steps unchanged. */
-export function leastSize(layout: AxisLayout, floor: number, minimum?: readonly number[]): number {
-    return layout.leaves.reduce((sum, leaf) =>
-        sum + (leaf.kind === 'continuous' ? Math.max(floor, minimum?.[leaf.index] ?? 0) : leaf.size), gaps(layout));
+/** What the axis measures with every continuous slot at `floor`: the least room it can be stretched into. */
+export function leastSize(layout: AxisLayout, floor?: number, minimum?: readonly number[]): number {
+    const projection = bandProjection(layout);
+    return layout.groups.reduce((sum, group) => {
+        const output = projection?.outputs[group.index];
+        if (output?.step && !projection?.oversized) return sum + output.size;
+        const leaf = layout.leaves[group.start];
+        return sum + (leaf.kind === 'continuous' && floor !== undefined ? Math.max(floor, minimum?.[leaf.index] ?? 0) : group.size);
+    }, gaps(layout));
 }
 /**
  * Shares `room` among the continuous slots, after the member steps have taken theirs. The steps
@@ -386,10 +494,9 @@ export function leastSize(layout: AxisLayout, floor: number, minimum?: readonly 
  * not fit comes out longer than the room.
  */
 export function stretchAxis(layout: AxisLayout, room: number, floor: number, minimum?: readonly number[]) {
-    let fixed = gaps(layout), slots = 0;
-    for (const leaf of layout.leaves) { if (leaf.kind === 'continuous') slots++; else fixed += leaf.size; }
+    const slots = layout.groups.reduce((count, group) => count + Number(layout.leaves[group.start].kind === 'continuous'), 0);
     if (!slots) return;
-    const size = Math.max(floor, (room - fixed) / slots);
+    const size = Math.max(floor, (room - leastSize(layout, 0)) / slots);
     const step = (leaf: AxisLeaf) => leaf.kind === 'continuous' ? size : leaf.size;
     if (!minimum) return resizeAxis(layout, step);
     reserveSpace(layout, step, leaf => leaf.kind === 'continuous' ? Math.max(floor, minimum[leaf.index]) : leaf.size);
@@ -417,10 +524,39 @@ export function lowerBound(length: number, before: (index: number) => boolean): 
 }
 /** Half-open range of leaves that intersect the logical interval [from, to). */
 export function leafRange(layout: AxisLayout, from: number, to: number): [number, number] {
-    const { leaves } = layout;
-    const start = lowerBound(leaves.length, i => leaves[i].offset + leaves[i].size <= from);
-    const end = lowerBound(leaves.length, i => leaves[i].offset < to);
+    return slotRange(layout.leaves, from, to);
+}
+function slotRange(slots: AxisLeaf[] | AxisGroup[], from: number, to: number): [number, number] {
+    const start = lowerBound(slots.length, i => slots[i].offset + slots[i].size <= from);
+    const end = lowerBound(slots.length, i => slots[i].offset < to);
     return [start, Math.max(start, end)];
+}
+
+/** A category range can leave room on either side of the visible members.
+ * Grids and parent headers still span that room. Axis gaps are outside it. */
+export function visibleRange(layout: AxisLayout, from: number, to: number) {
+    const [start, end] = leafRange(layout, from, to);
+    const [first, last] = slotRange(layout.groups, from, to);
+    const leading = first < last ? layout.groups[first] : undefined;
+    const trailing = first < last ? layout.groups[last - 1] : undefined;
+    // Include a boundary leaf for a visible parent, without visiting the rest
+    // of that parent's offscreen members.
+    const headerStart = leading ? Math.min(start, leading.end - 1) : start;
+    const headerEnd = trailing ? Math.max(end, trailing.start + 1) : end;
+    return { start, end, first, last, leading, trailing, headerStart, headerEnd };
+}
+
+export function headerBounds(layout: AxisLayout, span: HeaderSpan, level: number) {
+    const first = layout.leaves[span.start], last = layout.leaves[span.end - 1];
+    const member = first.kind === 'band' && level === first.path.length - 1;
+    const a = member ? first : layout.groups[first.group], b = member ? last : layout.groups[last.group];
+    return { first, member, start: a.offset, end: b.offset + b.size };
+}
+
+export function groupAt(layout: AxisLayout, pixel: number) {
+    const { groups } = layout;
+    const group = groups[lowerBound(groups.length, i => groups[i].offset + groups[i].size <= pixel)];
+    return group && group.offset <= pixel ? group : undefined;
 }
 /** Spans that intersect the half-open leaf range. */
 export function spansIn(spans: HeaderSpan[], start: number, end: number): HeaderSpan[] {

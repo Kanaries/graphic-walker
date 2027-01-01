@@ -1,5 +1,5 @@
 import type { Box } from './clip';
-import { leafRange, plotScrollTop, scaleSpan, scaleStart } from './layout';
+import { groupAt, plotScrollTop, scaleSpan, scaleStart } from './layout';
 import type { Zoom } from './model';
 import type { Viewport } from './scene';
 import type { AxisLeaf, WorksheetModel } from './types';
@@ -15,12 +15,11 @@ export interface AxesAt { x?: { leaf: AxisLeaf; t: number }; y?: { leaf: AxisLea
 export function axesAt(model: WorksheetModel, body: Box, viewport: Viewport, px: number, py: number): AxesAt {
     if (px < body.x0 || px >= body.x1 || py < body.y0 || py >= body.y1) return {};
     const lx = px - model.frame.left + viewport.x, ly = py - model.frame.top + plotScrollTop(model, viewport.y, viewport.height);
-    const c = model.columns.leaves[leafRange(model.columns, lx, lx + 1e-6)[0]];
-    const r = model.rows.leaves[leafRange(model.rows, ly, ly + 1e-6)[0]];
-    if (!c || !r || lx < c.offset || ly < r.offset) return {};
-    const pane = model.paneIndex.get(JSON.stringify([model.rows.groups[r.group].id, model.columns.groups[c.group].id]));
-    const column = pane?.xAxis ?? c;
-    const row = pane?.yAxis ?? r;
+    const c = groupAt(model.columns, lx), r = groupAt(model.rows, ly);
+    if (!c || !r) return {};
+    const pane = model.paneIndex.get(JSON.stringify([r.id, c.id]));
+    const column = pane?.xAxis ?? model.columns.leaves[c.start];
+    const row = pane?.yAxis ?? model.rows.leaves[r.start];
     const found: AxesAt = {};
     if (column?.scale?.key && scaleSpan(column)) found.x = { leaf: column, t: (lx - column.offset - scaleStart(column)) / scaleSpan(column) };
     // The local coordinate on Y starts at the bottom of the slot.
