@@ -549,6 +549,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             [min, max] = original.full ?? original.domain;
             step = original.step;
         }
+        const singleDate = original?.singleDate ?? (time && min === max && !empty ? min : undefined);
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
         if (zoomed && zoomed.every(valid) && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
@@ -575,6 +576,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         }
         const target = pane ? (pane[slot] = { ...leaf }) : leaf;
         target.scale = { ...scale, step, key: id, full, ...(type && type !== 'linear' ? { type } : {}), ...(fixed ? { fixed } : {}) };
+        if (singleDate !== undefined) target.scale.singleDate = singleDate;
         if (axis === 'y' && plan.spec.mark === 'text' && leaf.branch.position!.scale === 'bin') target.scale.balancedInsets = true;
     } };
 }

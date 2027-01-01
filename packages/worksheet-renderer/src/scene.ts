@@ -155,8 +155,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // Time and log scales, and axes with zero disabled, start at the first bound.
     const rectSpan = (leaf: AxisLeaf, project: typeof px) => {
         const field = leaf.branch.position!;
-        const { domain, full, type } = leaf.scale!;
-        const origin = field.scale === 'time' || type === 'log' || field.zero === false ? (full ?? domain)[0] : 0;
+        // A calendar period names its own interval. Never fill it back to the first date.
+        if (field.scale === 'time' && field.timeUnit) return;
+        const { domain, full, type, singleDate } = leaf.scale!;
+        const origin = field.scale === 'time' || type === 'log' || field.zero === false ? singleDate ?? (full ?? domain)[0] : 0;
         const baseline = project(leaf, origin);
         const a = project(leaf, domain[0]), b = project(leaf, domain[1]);
         const low = Math.min(a, b), high = Math.max(a, b);
