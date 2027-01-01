@@ -121,9 +121,12 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
                     portalContainerContext={portal}
                 >
                     <div className={`${darkMode === 'dark' ? 'dark' : ''} App font-sans bg-background text-foreground m-0 p-0`}>
-                        <div className={classNames('bg-background text-foreground', fullSheet
-                            ? 'grid h-full grid-cols-1 grid-rows-[auto_minmax(160px,1fr)] gap-y-2 overflow-auto'
-                            : 'flex flex-col space-y-2')}>
+                        <div className={classNames(
+                            'bg-background text-foreground',
+                            fullSheet ? 'grid h-full grid-cols-1 gap-y-2 overflow-auto' : 'flex flex-col space-y-2',
+                            // Without filters the sheet can use its 60px minimum plus padding.
+                            fullSheet ? (vizStore.viewFilters.length ? 'grid-rows-[auto_minmax(160px,1fr)]' : 'grid-rows-[auto_minmax(76px,1fr)]') : undefined
+                        )}>
                             <Errorpanel />
                             <FilterSection />
                             <div className={props.containerClassName} style={props.containerStyle}>

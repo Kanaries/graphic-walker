@@ -13,7 +13,7 @@ for (const useSvg of [true, false]) test('full viewer fits its host through tall
     await expect(surface).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
     const requests = await page.evaluate(() => window.gw.queries().length);
-    for (const [width, height] of [[1050, 810], [375, 240], [900, 650]]) {
+    for (const [width, height] of [[1050, 810], [375, 240], [390, 145], [900, 650]]) {
         // Change the embed, independently of the browser window.
         await page.locator('#root').evaluate((root, [w, h]) => {
             root.style.width = w + 'px';
@@ -43,6 +43,15 @@ test('filter controls leave a reachable chart and preserve an explicit container
     const height = () => view.evaluate(el => el.clientHeight);
     await expect(view.locator('svg.marks')).toBeVisible();
     await expect.poll(height).toBeGreaterThan(120);
+    // Open the last dropdown in a short embed. Its last option must
+    // remain usable even when the panel extends below the chart.
+    const selector = page.getByRole('button', { name: 'a1, a2, b1' });
+    await selector.click();
+    await page.getByText('b1', { exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.gw.saved()[0].encodings.filters[2].rule)).toMatchObject({
+        type: 'one of', value: ['a1', 'a2'],
+    });
+    await page.keyboard.press('Escape');
     await view.scrollIntoViewIfNeeded();
     await expect(view).toBeInViewport({ ratio: 0.95 });
     await page.setViewportSize({ width: 375, height: 780 });
