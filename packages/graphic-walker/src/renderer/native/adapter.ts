@@ -498,6 +498,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         ...(Object.keys(scales).length ? { scales } : {}),
         // The editor's limit cuts the query result, after sorting by all active measures when a sort is on.
         limit: config.limit > 0 ? { rows: config.limit, ...ranked } : undefined,
+        ...(aggregated && encodings.filters.some(f => f.enableAgg && f.aggName && f.rule) && { hasAggregateFilter: true }),
         // The editor's switches are per direction: x is the axes along the columns, y the axes along the rows.
         scaleScope: { columns: layout.resolve?.x ? 'pane' : 'shared', rows: layout.resolve?.y ? 'pane' : 'shared' },
     };

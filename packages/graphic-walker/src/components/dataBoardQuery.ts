@@ -144,9 +144,9 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     const raw = query?.op === 'raw';
     const groupBy = query?.op === 'aggregate' ? query.groupBy : raw && (path || splitSeries) ? query.fields.filter(fid => !virtual.has(fid)) : [];
     if (raw && (path || splitSeries) && !groupBy.length) return { kind: 'missing' };
-    // The worksheet attaches members only to limited line strokes, including
-    // Auto panes that resolve to a line. Vertices retain their own predicates.
-    if (path && (!path.length || (worksheet ? !request.limit : !series) || (!raw && query?.op !== 'aggregate'))) return { kind: 'missing' };
+    // Worksheet strokes carry their plotted members when limits or aggregate
+    // filters can remove groups. Vertices retain their own predicates.
+    if (path && (!path.length || (worksheet ? !request.limit && !having : !series) || (!raw && query?.op !== 'aggregate'))) return { kind: 'missing' };
     const missing = groupBy.filter(fid => !selected.has(fid));
     if (!missing.length) return { kind: 'rows', computation: rowsFor() };
 

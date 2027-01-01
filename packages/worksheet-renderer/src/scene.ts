@@ -5,7 +5,7 @@ import { position, warp } from './warp';
 import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
-import { boxFields, cartesianStack, limitedLineRows } from './model';
+import { boxFields, cartesianStack, lineMembers } from './model';
 import { fitMemberText, fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodBounds, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Row, type Selection, type Value, type WorksheetModel } from './types';
@@ -608,7 +608,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
                     const line = lines.get(key) ?? {
                         selected: false, transparent: false, seriesSelected: isLine && selecting && state.selected!.has(lineId(key)), record, points: [],
-                        members: isLine && spec.limit ? [] : undefined,
+                        members: isLine && (spec.limit || spec.hasAggregateFilter) ? [] : undefined,
                     };
                     selected ||= line.seriesSelected;
                     vertex = { order, x, y, bx, by, missing, positive: mark.end >= mark.start, color, size: sizeLevel, alpha };
@@ -1089,7 +1089,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     id: lineId(key), paneId: pane.id, rowPath: pane.row.path, columnPath: pane.column.path,
                     predicates, values: Object.fromEntries(predicates.map(p => [p.field, p.value])),
                 };
-                if (members) limitedLineRows.set(seriesSelection, members);
+                if (members) lineMembers.set(seriesSelection, members);
             }
             items.push({ kind: 'path', layer: 'body', x: 0, y: 0, seriesSelection, path: strokes.map(line => `M${line.map(p => at(p[0], p[1])).join('L')}`).join(' '), stroke: color,
                 ...(isLine && Number.isFinite(sizeLevel) ? { strokeWidth: lineWidth(sizeLevel) } : ink.lineWidth ? { strokeWidth: ink.lineWidth } : {}),

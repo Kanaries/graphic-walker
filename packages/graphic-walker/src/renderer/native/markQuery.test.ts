@@ -367,6 +367,27 @@ describe.each([false, true])('worksheet line details (columnar = %s)', columnar 
         }
     });
 
+    test('a filtered line includes all contributors to its qualifying dates only', async () => {
+        const filters = [{ ...having, rule: { ...having.rule, value: [15, 20] as [number, number] } }];
+        const c = chart({ ...shelves, filters }, { geoms: ['line'] });
+        const [{ fields, request, plan, host }] = await selections(c, data, columnar, 'seriesSelection');
+        expect(fields).toEqual({ region: 'East' });
+        expect(request.limit).toBeUndefined();
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const groups = await plan.load();
+        expect(groups).toHaveLength(1);
+        expect(host).not.toHaveBeenCalled();
+        // January's two small sales qualify together. March and the West series do not belong to this stroke.
+        expect(await groups[0].computation({ workflow: [] })).toEqual([data[0], data[1], data[3]]);
+        expect(host).toHaveBeenCalledTimes(1);
+        expect(host.mock.calls[0][0].workflow).toContainEqual({
+            type: 'filter', filters: expect.arrayContaining([
+                { fid: 'region', rule: { type: 'one of', value: ['East'] } },
+                { fid: 'category', rule: { type: 'one of', value: [data[0].category, data[1].category] } },
+            ]),
+        });
+    });
+
     test('a limit cutting identical raw observations cannot open their unfiltered rows', async () => {
         const c = chart(shelves, { geoms: ['line'], defaultAggregated: false, limit: 2 });
         const [{ plan, host }] = await selections(c, [...data, data[0]], columnar, 'seriesSelection');

@@ -24,7 +24,7 @@ async function clickLine(page: Page, renderer: 'svg' | 'canvas', scenario: Scena
         chart.config.geoms = ['line'];
         e.rows = scenario === 'facet' ? [customer, amount] : [amount];
         e.columns = [{ ...order, joinPath: amount.joinPath }];
-        e.color = scenario === 'facet' ? [{ ...region, joinPath: amount.joinPath }] : [customer];
+        e.color = scenario === 'facet' || scenario === 'having' ? [{ ...region, joinPath: amount.joinPath }] : [customer];
         e.details = [];
         if (scenario === 'series' || scenario === 'facet') e.filters = [];
         if (scenario === 'limited aggregate' || scenario === 'limited raw' || scenario === 'duplicate raw') {
@@ -54,15 +54,18 @@ async function clickLine(page: Page, renderer: 'svg' | 'canvas', scenario: Scena
     await sheet.locator(renderer).click({ position });
     await page.getByText('View Data', { exact: true }).click();
     const dialog = page.getByRole('dialog');
-    if (scenario === 'limited aggregate') {
-        // Figs and Plums have the two largest sums. Limes is outside the limit.
-        await expect(dialog).toContainText('107 rows');
+    if (scenario === 'limited aggregate' || scenario === 'having') {
+        // Top two orders overall, or East orders with sum(Total) >= 30.
+        // East/Limes totals only 3. West/Limes qualifies but belongs to another series.
+        const count = scenario === 'having' ? 106 : 107;
+        await expect(dialog).toContainText(`${count} rows`);
         await expect(dialog.locator('tbody tr')).toHaveCount(100);
         await expect(dialog.locator('tbody tr').filter({ hasNotText: 'Figs' })).toHaveCount(0);
         await dialog.getByRole('button', { name: 'Next' }).click();
-        await expect(dialog.locator('tbody tr')).toHaveCount(7);
+        await expect(dialog.locator('tbody tr')).toHaveCount(count - 100);
         await expect(dialog.locator('tbody')).toContainText('Plums');
         await expect(dialog.locator('tbody')).not.toContainText('Limes');
+        if (scenario === 'having') await expect(dialog.locator('tbody')).not.toContainText('West');
         return;
     }
     if (scenario === 'limited raw') {
@@ -71,7 +74,7 @@ async function clickLine(page: Page, renderer: 'svg' | 'canvas', scenario: Scena
         await expect(dialog.locator('tbody tr').last().getByRole('cell').last()).toHaveText('2');
         return;
     }
-    if (scenario === 'having' || scenario === 'duplicate raw') {
+    if (scenario === 'duplicate raw') {
         await expect(dialog).toContainText('This selection does not identify a single group');
         await expect(dialog.locator('tbody tr')).toHaveCount(0);
         expect(await page.evaluate(n => window.datasets.queries.slice(n).some(q =>
@@ -99,7 +102,7 @@ for (const renderer of ['svg', 'canvas'] as const) {
     }
     test(`a line segment selects all orders of the joined customer (${renderer})`, async ({ page }) => clickLine(page, renderer, 'series'));
     test(`a line segment keeps both the facet and its color (${renderer})`, async ({ page }) => clickLine(page, renderer, 'facet'));
-    test(`a line spanning multiple aggregate groups cannot expose their unfiltered rows (${renderer})`, async ({ page }) => clickLine(page, renderer, 'having'));
+    test(`a filtered line includes only qualifying orders in its region (${renderer})`, async ({ page }) => clickLine(page, renderer, 'having'));
     test(`a line vertex still identifies one qualifying aggregate group (${renderer})`, async ({ page }) => clickLine(page, renderer, 'point'));
 }
 
