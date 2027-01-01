@@ -4,7 +4,7 @@ import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAx
 import { acceptsRange, logTicks, position } from './warp';
 import { memberLabel, positionValue, timeScale } from './time';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
-import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
+import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
@@ -384,7 +384,7 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
         const scale = channels[channel];
         if (!scale) continue;
         if (scale.members) {
-            list(channel, scale.field.label, scale.members.map((value, i) => ({ label: memberLabel(scale.field, value, format), level: channel === 'shape' ? i : (i + 1) / scale.members!.length })), channel === 'size' ? 22 : 18);
+            list(channel, scale.field.label, scale.members.map((value, i) => ({ label: memberLabel(scale.field, value, format), level: channel === 'shape' ? i : memberLevel(scale, i) })), channel === 'size' ? 22 : 18);
         } else if (scale.domain) {
             // The ends of the range and the middle are enough to read a size or an opacity against.
             const [low, high] = scale.domain;

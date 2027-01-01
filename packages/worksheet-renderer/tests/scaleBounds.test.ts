@@ -4,7 +4,8 @@ import { compileWorksheet, executePlan } from '../src/compiler';
 import { panned, withoutAxis, zoomed } from '../src/zoom';
 import { buildModel } from '../src/model';
 import { field, nest, type WorksheetSpec } from '../src/types';
-import { fields, model, reference } from './helpers';
+import { timeScale } from '../src/time';
+import { fields, model, fullScene, reference } from './helpers';
 
 const start = Date.UTC(2024, 0, 1);
 const day = 86_400_000;
@@ -54,5 +55,27 @@ test('unrepresentable date settings leave a usable chart at its data extent', as
         const m = await model({ ...spec, scales: { columns } }, rows);
         assert.deepEqual(m.panes[0].xDomain, rows.map(r => r.date));
         assert.equal(m.panes.flatMap(p => p.marks).length, 2);
+    }
+});
+
+test('explicit categorical size and opacity cover both ends, including the matching legend levels', async () => {
+    const data = [...rows, { region: 'C', date: start + day * 7, sales: 2 }];
+    for (const n of [1, 2, 3]) {
+        const m = await model({ ...spec, rows: field('sales'), size: 'region', opacity: 'region',
+            scales: { size: { range: [60, 361] }, opacity: { range: [.2, .8] } } }, data.slice(0, n));
+        const dots = fullScene(m).items.filter(p => p.kind === 'symbol' && p.selection).sort((a, b) => a.x - b.x);
+        const levels = n === 1 ? [.5] : n === 2 ? [0, 1] : [0, .5, 1];
+        assert.deepEqual(dots.map(p => p.size), levels.map(t => 60 + 301 * t));
+        assert.deepEqual(dots.map(p => p.opacity), levels.map(t => .2 + .6 * t));
+        assert.deepEqual(m.legends.map(l => l.entries.map(e => e.level)), [levels, levels]);
+    }
+});
+
+test('explicit calendar bounds yield ordered ticks across year zero and the first century', () => {
+    const jan = (year: number) => new Date(0).setUTCFullYear(year, 0, 1);
+    for (const [from, to] of [[-200, 200], [5, 10], [-2, 0]]) {
+        const { ticks } = timeScale(jan(from), jan(to), 700, 50);
+        assert.ok(ticks.length > 1);
+        assert.ok(ticks.every((t, i) => t >= jan(from) && t <= jan(to) && (!i || ticks[i - 1] < t)));
     }
 });

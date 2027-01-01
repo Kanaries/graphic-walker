@@ -91,8 +91,14 @@ export function timeScale(min: number, max: number, pixels: number, gap: number,
         const months = spacing.unit === 'year' ? spacing.count * 12 : spacing.count;
         const start = new Date(min);
         let index = Math.ceil((start.getUTCFullYear() * 12 + start.getUTCMonth()) / months) * months;
-        if (Date.UTC(Math.floor(index / 12), index % 12, 1) < min) index += months;
-        for (let t = Date.UTC(Math.floor(index / 12), index % 12, 1); t <= max; index += months, t = Date.UTC(Math.floor(index / 12), index % 12, 1)) ticks.push(t);
+        // Date.UTC maps years 0 to 99 into the 1900s. Months before the epoch
+        // also need a non-negative month within the floor-divided year.
+        const monthStart = (month: number) => {
+            const year = Math.floor(month / 12);
+            return new Date(0).setUTCFullYear(year, month - year * 12, 1);
+        };
+        if (monthStart(index) < min) index += months;
+        for (let t = monthStart(index); t <= max; index += months, t = monthStart(index)) ticks.push(t);
     } else {
         // Weeks start on Monday; the epoch was a Thursday.
         const shift = spacing.unit === 'week' ? 4 * day : 0;
