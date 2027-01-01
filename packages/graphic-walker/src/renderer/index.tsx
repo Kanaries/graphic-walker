@@ -169,6 +169,11 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                         if (!isNotEmpty(selectedMarkObject[f.fid])) return;
                         const offset = f.offset ?? new Date().getTimezoneOffset();
                         const set = new Set(viewData.map((x) => x[f.fid] as string | number));
+                        // Vega can leave a grouping field as its original date string,
+                        // for example Text on a bar. A numeric selection may already
+                        // include a display offset, even if it matches a different row.
+                        const selected = selectedMarkObject[f.fid];
+                        if (typeof selected === 'string' && set.has(selected)) return;
                         selectedMarkObject[f.fid] = Array.from(set).find((x) => {
                             if (!isNotEmpty(x)) return false;
                             const format = getTimeFormat(x);
@@ -181,7 +186,7 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                                 }
                             }
                             const time = new Date(x).getTime() + offsetTime;
-                            return time === selectedMarkObject[f.fid];
+                            return time === selected;
                         });
                     });
                 }

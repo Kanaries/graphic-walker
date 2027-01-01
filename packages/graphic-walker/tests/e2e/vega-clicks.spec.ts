@@ -90,3 +90,20 @@ for (const series of ['Region', 'Year facet', 'Year', 'Band']) test('clicking a 
     await expect(orders).toHaveCount(count);
     await expect(orders.filter({ hasText: east ? 'East' : 'West' })).toHaveCount(count);
 });
+
+test('date-only strings on Text still select the right bar group', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?dateOnly');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Recorded orders', renderer: 'vega-lite', geom: 'bar', useSvg: true, aggregate: true,
+        columns: ['Sales'], rows: ['Region'], text: ['Recorded'],
+    }]));
+    const bar = page.locator('.vega-embed svg .mark-rect.role-mark path[aria-label*="sum(Sales): 30"]');
+    await expect(bar).toHaveCount(1);
+    const box = (await bar.boundingBox())!;
+    await page.mouse.click(box.x + box.width * .85, box.y + box.height / 2);
+    await page.getByText('View Data', { exact: true }).click();
+    const rows = page.getByRole('dialog').locator('tbody tr');
+    await expect(rows).toHaveCount(2);
+    await expect.poll(() => page.evaluate(() => window.gw.selected())).toMatchObject({ Region: 'East', Recorded: '2024-01-05' });
+});
