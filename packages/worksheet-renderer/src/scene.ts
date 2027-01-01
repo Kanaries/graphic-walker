@@ -613,8 +613,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
                 text('body', x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown, { align: 'center', fill: colorField ? color : ink.text, fontSize, ...extra });
-            } else if (spec.mark === 'rect' || (noAxes && (spec.mark === 'bar' || spec.mark === 'area'))) {
-                // With no position or length, bars and areas occupy the cell as well.
+            } else if (noAxes && (spec.mark === 'rect' || spec.mark === 'bar' || spec.mark === 'area')) {
+                // Every record shares this centre. Paint the widest cells first
+                // so smaller records can still be selected and labelled.
+                const side = (step: number) => sized && sizeRange ? fitSize(step, sizeLevel)
+                    : (step - 1) * (sized ? .3 + .7 * sizeLevel : 1);
+                cellsToPaint.push({ x, y, width: side(columnLeaf.size), height: side(rowLeaf.size), color, label, labelWidth, extra });
+            } else if (spec.mark === 'rect') {
                 // A cell mark fills its member step; on a value axis it stays a small square.
                 // Sized cells keep their place in the grid and shrink towards their center.
                 const share = sized ? 0.3 + 0.7 * sizeLevel : 1;
@@ -630,7 +635,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
                 if (label) write(label, labelWidth, [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]);
             } else {
-                const area = !sized ? 44 : sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) : pointArea(sizeLevel), reach = Math.sqrt(area / Math.PI) + 3;
+                // With no axis a line becomes a dot. The line range specifies
+                // its diameter, while a point range measures area.
+                const area = !sized ? 44 : noAxes && spec.mark === 'line' && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) ** 2
+                    : sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) : pointArea(sizeLevel);
+                const reach = Math.sqrt(area / Math.PI) + 3;
                 // A point is hollow, with a transparent fill so the inside still takes the pointer. A circle is filled.
                 items.push(spec.mark === 'point' && !ink.pointFilled ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: ink.pointStrokeWidth ?? 1.5, ...extra }
                     : { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: color, ...extra });

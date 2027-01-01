@@ -670,10 +670,11 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const sizes = leafSizes(spec);
     // Give a standalone value enough room for the actual formatted label in
     // the full export as well as the scrolling viewport. Respect explicit widths.
-    if (list && spec.text && spec.band?.width === undefined) {
+    if (list && spec.text) {
         const f = spec.instances[spec.text];
         const font = spec.size ? Math.max(24, ...(spec.scales?.size?.range ?? [])) : metrics.fontSize;
-        for (const cell of cells.values()) for (const { record } of cell.items) {
+        if (spec.band?.height === undefined) sizes.row.band = Math.max(sizes.row.band, Math.ceil(font * 1.2) + 4);
+        if (spec.band?.width === undefined) for (const cell of cells.values()) for (const { record } of cell.items) {
             const value = record[resultKey(f)];
             if (value == null) continue;
             const label = f.display === 'continuous' && typeof value === 'number'
