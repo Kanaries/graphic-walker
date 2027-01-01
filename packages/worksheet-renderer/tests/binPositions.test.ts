@@ -123,3 +123,27 @@ test('zoom clips intervals and excludes empty space without changing the bin sel
     assert.equal(selected[0].x, partial.frame.left);
     assert.equal(selected[0].width, partial.columns.size);
 });
+
+test('Size shrinks both sides of a binned heat map cell without moving its center', async () => {
+    const spec: WorksheetSpec = { ...base, mark: 'rect', rows: field('other') };
+    const values = data.map((row, i) => ({ ...row, value: i * 5 }));
+    const full = marks(await model(spec, values));
+    const sized = marks(await model({ ...spec, size: 'value' }, values));
+    assert.equal(sized.length, 3);
+    for (const [i, item] of sized.entries()) {
+        const ratio = [.3, .65, 1][i];
+        assert.ok(near(item.width!, full[i].width! * ratio, 1e-6));
+        assert.ok(near(item.height!, full[i].height! * ratio, 1e-6));
+        assert.ok(near(item.x + item.width! / 2, full[i].x + full[i].width! / 2, 1e-6));
+        assert.ok(near(item.y + item.height! / 2, full[i].y + full[i].height! / 2, 1e-6));
+    }
+});
+
+test('binned text tables keep the full number format at both edges of the axis', async () => {
+    const values = data.map(row => ({ ...row, value: 12345 }));
+    const table: WorksheetSpec = { ...base, rows: field('category'), mark: 'text', text: 'sum',
+        instances: { ...base.instances, ...fields([], { sum: ['value', 'sum'] }) } };
+    const items = marks(await model(table, values)).sort((a, b) => a.x - b.x);
+    assert.deepEqual(items.map(p => p.text), ['12,345', '12,345', '12,345']);
+    assert.deepEqual(items.map(p => p.align), ['left', 'center', 'right']);
+});

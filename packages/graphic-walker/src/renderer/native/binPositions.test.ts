@@ -75,3 +75,22 @@ test('top bins are ranked by the aggregate before a continuous axis places them 
     expect(points.map(p => p.selection!.values.Bin)).toEqual([[20, 30], [50, 60]]);
     expect(model.panes[0].xDomain).toEqual([20, 60]);
 });
+
+test('a binned heat map still draws the Size channel it lists in the legend', async () => {
+    const spec = make('rect', [bin], [bin]);
+    spec.encodings.size = [cost];
+    const { model } = await drawn(spec, data);
+    const cells = marks(model).sort((a, b) => a.x - b.x);
+    expect(cells).toHaveLength(3);
+    for (const key of ['width', 'height'] as const) {
+        expect(cells[0][key]).toBeLessThan(cells[1][key]!);
+        expect(cells[1][key]).toBeLessThan(cells[2][key]!);
+    }
+});
+
+test('binned table cells display full numbers', async () => {
+    const spec = make('text', [bin], [region]);
+    spec.encodings.text = [cost];
+    const { model } = await drawn(spec, [0, 22, 60].map(Sales => ({ Sales, Cost: 12345, Region: 'A' })));
+    expect(marks(model).map(m => m.text)).toEqual(['12,345', '12,345', '12,345']);
+});

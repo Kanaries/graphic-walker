@@ -611,17 +611,21 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // In a cell the number is written in full; along a value axis it is abbreviated like a tick.
                 const f = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
                 const raw = f ? record[resultKey(f)] : undefined;
-                const cell = !xContinuous && !yContinuous;
+                // Bins change position on a numeric scale but still identify a text table's cells.
+                const cell = (!xContinuous || binX) && (!yContinuous || binY);
                 const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
-                text('body', x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown, { align: 'center', fill: colorField ? color : ink.text, fontSize, ...extra });
+                const content = cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown;
+                const half = binX ? textWidth(content, fontSize) / 2 : 0;
+                const align = x - half < box.x0 ? 'left' : x + half > box.x1 ? 'right' : 'center';
+                text('body', x, y + fontSize * 0.36, content, { align, fill: colorField ? color : ink.text, fontSize, ...extra });
             } else if (spec.mark === 'rect' || (noAxes && (spec.mark === 'bar' || spec.mark === 'area'))) {
                 // With no position or length, bars and areas occupy the cell as well.
                 // A cell mark fills its member step; on a value axis it stays a small square.
                 // Sized cells keep their place in the grid and shrink towards their center.
                 const share = sized ? 0.3 + 0.7 * sizeLevel : 1;
-                const width = xBin?.width ?? (xContinuous ? 10 : columnLeaf.size - 1) * share;
-                const height = yBin?.width ?? (yContinuous ? 10 : rowLeaf.size - 1) * share;
+                const width = (xBin?.width ?? (xContinuous ? 10 : columnLeaf.size - 1)) * share;
+                const height = (yBin?.width ?? (yContinuous ? 10 : rowLeaf.size - 1)) * share;
                 bar(x - width / 2, y - height / 2, width, height, color, extra);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
             } else if (joined) {
