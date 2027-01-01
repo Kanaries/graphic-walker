@@ -2,7 +2,11 @@
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 export type Point = [number, number];
 
-export const inside = (box: Box, x: number, y: number) => x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
+// Projection and clipping add a fractional pane's offset, span and inset
+// in different orders. Keep exact edge values despite subpixel roundoff.
+const tolerance = 1e-8;
+export const inside = (box: Box, x: number, y: number) =>
+    x >= box.x0 - tolerance && x <= box.x1 + tolerance && y >= box.y0 - tolerance && y <= box.y1 + tolerance;
 
 /** The part of a rectangle inside the box, or nothing when they do not overlap. */
 export function clipRect(box: Box, x: number, y: number, width: number, height: number): [number, number, number, number] | undefined {
