@@ -216,10 +216,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // An expression such as max(Region) can be stored as a dimension. On
     // Details, Shape or a tooltip it gives one value per group, not a key.
     const groupValue = (f: IViewField): IViewField => f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f;
-    const detail: string[] = [];
-    for (const [index, f] of encodings.details.entries()) {
-        const made = instance(`detail${index}`, groupValue(f), 'encoding');
-        if ('error' in made) return result(made);
+    function formatGroupValue(made: FieldInstance, f: IViewField) {
         const dateValue = !made.aggregate || ['expr', 'min', 'max', 'mean', 'median'].includes(made.aggregate);
         if (made.display === 'continuous' && f.semanticType === 'temporal' && dateValue) {
             // The editor formats aggregated date measures in local time. Raw values and
@@ -227,6 +224,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             made.scale = 'time';
             made.timeOffset = aggregated && isMeasure(f) ? 'local' : storedTimeOffset(f);
         }
+    }
+    const detail: string[] = [];
+    for (const [index, f] of encodings.details.entries()) {
+        const made = instance(`detail${index}`, groupValue(f), 'encoding');
+        if ('error' in made) return result(made);
+        formatGroupValue(made, f);
         detail.push(made.id);
     }
 
@@ -274,6 +277,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             notes.push(made.error);
             continue;
         }
+        if (retained || channel === 'shape') formatGroupValue(made, f);
         if (retained) {
             tooltip.push(made.id);
         } else {

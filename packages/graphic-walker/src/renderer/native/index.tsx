@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObje
 import { Worksheet, WorksheetValidationError, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Computation, type QueryPayload, type Theme, type WorksheetHandle } from '@kanaries/worksheet-renderer';
 import type { IChart } from '../../interfaces';
 import type { NativeRendererProps, NativeUnsupported } from '../nativeTypes';
-import { stringifyMember } from '../../utils';
+import { filterCacheKey } from '../../utils';
 import { toWorkflow } from '../../utils/workflow';
 import { chartToWorksheet, markFields } from './adapter';
 import { composeWorkflow, drawnAtGrain, splitWorkflow } from './having';
@@ -72,7 +72,7 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, local
     const [around, aroundKey] = useMemo(() => {
         const steps = toWorkflow(chart.encodings.filters, fields, adapted.viewDimensions, adapted.viewMeasures, aggregated, 'none', chart.config.folds, undefined, chart.config.timezoneDisplayOffset);
         const around = splitWorkflow(steps);
-        return [around, stringifyMember(around)] as const;
+        return [around, filterCacheKey(around)] as const;
     }, [chart, fields, adapted, aggregated]);
     // Compare workflows by key to avoid restarting queries on unrelated updates.
     // Send the original values so filters retain BigInt members through to the computation.

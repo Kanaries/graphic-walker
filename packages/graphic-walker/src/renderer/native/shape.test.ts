@@ -234,3 +234,93 @@ test.each(['rect', 'point', 'area', 'arc'])('a computed member on %s is evaluate
     }
     expect(JSON.stringify(c)).toEqual(before);
 });
+
+describe.each(['point', 'rect', 'area', 'arc'])('%s dates on symbols and tooltips', geom => {
+    const channel = geom === 'point' || geom === 'rect' ? 'shape' : 'size';
+    const coordinates = geom === 'arc' ? { color: [dim('Cat')], theta: [mea('Sales')] } : axes;
+    const date = { ...mea('Recorded', 'max'), semanticType: 'temporal' as const, offset: 0 };
+    const config = { geoms: [geom], timezoneDisplayOffset: 480 };
+
+    test.each(['epoch', 'ISO'])('formats %s dates in the legend and tooltip and keeps their original values in CSV', async kind => {
+        const stamp = (day: string) => kind === 'epoch' ? Date.parse(day) : day;
+        const recorded = ['2024-01-02', '2024-05-01', '2024-03-01'];
+        const orders = recorded.map((day, i) => ({ Cat: i < 2 ? 'A' : 'B', Sales: i + 1, Recorded: stamp(day) }));
+        const { marks, model, csv } = await scene(chart({ ...coordinates, [channel]: [date] }, config), orders);
+        const text = (day: string) => model.format.time(Date.parse(day) - new Date(day).getTimezoneOffset() * 60000);
+        expect(marks).toHaveLength(2);
+        for (const mark of marks) {
+            const day = recorded[mark.selection!.values.Cat === 'A' ? 1 : 2];
+            expect(mark.tooltip).toContain('max(Recorded): ' + text(day));
+            expect(csv[0]).toContain(String(stamp(day)));
+        }
+        if (geom === 'point') {
+            expect(model.legends.find(l => l.channel === 'shape')!.entries.map(e => e.label)).toEqual([text(recorded[2]), text(recorded[1])]);
+        }
+        const raw = await scene(chart({ ...coordinates, [channel]: [date] }, { ...config, defaultAggregated: false }), orders);
+        expect(raw.marks.map(m => m.tooltip)).toEqual(expect.arrayContaining([expect.stringContaining('Recorded: Jan 1, 2024, 16:00')]));
+    });
+
+    test('a count of dates remains numeric', async () => {
+        const c = chart({ ...coordinates, [channel]: [{ ...date, aggName: 'count' }] }, config);
+        const { marks, model } = await scene(c, data.map(row => ({ ...row, Recorded: Date.UTC(2024, 0, 1) })));
+        if (geom === 'point') expect(model.legends[0].entries.map(e => e.label)).toEqual(['2', '3']);
+        expect(marks.find(mark => mark.selection!.values.Cat === 'A')!.tooltip).toContain('count(Recorded): 3');
+    });
+});
+
+test.each(['point', 'circle', 'auto', 'trail', 'rect', 'area', 'arc'])('%s keeps integer epochs returned by a custom temporal aggregate', async geom => {
+    const channel = geom === 'area' || geom === 'arc' ? 'size' : 'shape';
+    const columns = geom === 'auto' ? [{ ...dim('Cat'), semanticType: 'temporal' as const }] : axes.columns;
+    const coordinates = geom === 'arc' ? { color: [dim('Cat')], theta: [mea('Sales')] } : { ...axes, columns };
+    const date = { ...mea('Recorded', 'max'), semanticType: 'temporal' as const, offset: 300 };
+    const c = chart({ ...coordinates, [channel]: [date] }, { geoms: [geom], timezoneDisplayOffset: 480 });
+    const input = [
+        { Cat: '2024-01-01', Sales: 3, Recorded: Date.UTC(2024, 0, 1) },
+        { Cat: '2024-01-01', Sales: 4, Recorded: Date.UTC(2024, 6, 1) },
+        { Cat: '2024-01-02', Sales: 5, Recorded: Date.UTC(1950, 0, 1) },
+    ];
+    const key = '__ws_' + channel;
+    const { model, plan, csv } = await drawn(c, input, async payload => {
+        const rows = await local(input, payload.workflow, payload.limit);
+        return rows.map(row => key in row ? { ...row, [key]: row.Cat === input[0].Cat ? BigInt(row[key]) : String(row[key]) } : row);
+    });
+    if (geom === 'auto') expect(plan.spec.mark).toBe('line');
+    expect(plan.tasks[0].groupBy).toEqual(['Cat']);
+    const items = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }).items.filter(p => p.selection);
+    expect(items).toHaveLength(2);
+    const label = (ms: number) => model.format.time(ms - new Date(ms).getTimezoneOffset() * 60000);
+    for (const item of items) {
+        const a = item.selection!.values.Cat === input[0].Cat;
+        const ms = input[a ? 1 : 2].Recorded;
+        expect(item.selection!.values[key]).toBe(a ? BigInt(ms) : String(ms));
+        expect(item.tooltip).toContain('max(Recorded): ' + label(ms));
+        expect(csv[0]).toContain(String(ms));
+    }
+    const shape = model.legends.find(b => b.channel === 'shape');
+    if (['point', 'circle', 'auto', 'trail'].includes(geom)) {
+        expect(shape!.entries.map(e => e.label)).toEqual([label(input[2].Recorded), label(input[1].Recorded)]);
+    } else expect(shape).toBeUndefined();
+});
+
+test('raw Shape uses the epoch offset for digit text and keeps typed keys separate from date and date-time text', async () => {
+    const date = { ...mea('Recorded'), semanticType: 'temporal' as const, offset: 300 };
+    const c = chart({ ...axes, shape: [date] }, { geoms: ['point'], defaultAggregated: false, timezoneDisplayOffset: 480 });
+    const ms = Date.UTC(2024, 0, 1);
+    const values = [BigInt(ms), String(ms), '2024-01-01', '2024-01-01T06:00:00'];
+    const input = values.map((Recorded, i) => ({ Cat: 'C' + i, Sales: i + 1, Recorded }));
+    const { marks, model, csv } = await scene(c, input);
+    const epoch = ms - 480 * 60000;
+    const wall = Date.parse('2024-01-01T06:00:00') - (480 - 300 + new Date().getTimezoneOffset()) * 60000;
+    const labels = [epoch, epoch, epoch + 300 * 60000, wall].map(t => model.format.time(t));
+    expect(model.channels.shape!.members).toHaveLength(4);
+    expect(marks).toHaveLength(4);
+    expect(new Set(marks.map(p => p.symbol)).size).toBe(4);
+    const legend = model.legends.find(b => b.channel === 'shape')!;
+    for (const p of marks) {
+        const i = Number(p.selection!.values.Cat.slice(1));
+        expect(p.selection!.values.Recorded).toBe(values[i]);
+        expect(p.tooltip).toContain('Recorded: ' + labels[i]);
+        expect(legend.entries[model.channels.shape!.members!.indexOf(p.selection!.values.Recorded)].label).toBe(labels[i]);
+    }
+    expect(csv[0]).toEqual(['Cat,Sales,Recorded', ...input.map(r => [r.Cat, r.Sales, r.Recorded].join(','))].join('\n'));
+});

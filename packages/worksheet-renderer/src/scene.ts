@@ -1,4 +1,4 @@
-import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
+import { continuousColor, fillOf, labelInk, lightTheme, type Theme } from './color';
 import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
 import { position, warp } from './warp';
@@ -216,8 +216,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     // Label boxes already written, so that a later label does not run into them.
     const written: [number, number, number, number][] = [];
-    // White on a dark fill, dark on a light one.
-    const inkOn = (fill: string) => { const [r, g, b] = rgb(fill); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55 ? '#ffffff' : '#1f2937'; };
+    const inkOn = (fill: string) => labelInk(fill, ink);
     const selecting = Boolean(state.selected?.size);
     // Labels of members squeezed below one line of text are thinned out, the members themselves stay.
     const stride = (size: number, room: number) => Math.max(1, Math.ceil(room / size));
@@ -1067,8 +1066,25 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             text('legend', x + 12, titleY + 17, fitText(block.title, inner, metrics.fontSize, 600), { fontWeight: 600, tooltip: block.title });
             block.facets.forEach((line, i) => text('legend', x + 12, titleY + 17 + (i + 1) * legendFacetHeight, fitText(line, inner), { fill: ink.muted, tooltip: line }));
             if (block.kind === 'ramp' && block.colorScale) {
-                const [low, high] = block.colorScale.domain, steps = 40;
-                for (let i = 0; i < steps; i++) rect('legend', x + 12 + i * inner / steps, y + header, inner / steps + .5, 10, continuousColor(block.colorScale, low + (high - low) * (i + .5) / steps, ink, cells));
+                const scale = block.colorScale;
+                const [low, high] = scale.domain;
+                // Time interpolators already place stops by elapsed time.
+                // Sample those colors without remapping the marks a second time.
+                const stops = scale.stops ?? (scale.field.scale === 'time' && low !== high
+                    ? model.plan.colorMapping?.legendFractions?.map(t => low + (high - low) * t)
+                    : undefined);
+                // On an asymmetric ramp the middle color may occupy less
+                // than a regular sample. Paint its exact value at its pixel,
+                // keeping the number of rectangles bounded by the strip.
+                const steps = stops?.length ? Math.min(256, Math.max(40, Math.floor(inner))) : 40;
+                const samples = Array.from({ length: steps }, (_, i) => low + (high - low) * (i + .5) / steps);
+                // As in paint order, the last stop in a shared sample wins.
+                for (const stop of stops ?? []) {
+                    const t = (stop - low) / (high - low);
+                    if (t >= 0 && t <= 1) samples[Math.min(steps - 1, Math.floor(t * steps))] = stop;
+                }
+                samples.forEach((value, i) => rect('legend', x + 12 + i * inner / steps, y + header,
+                    inner / steps + .5, 10, continuousColor(scale, value, ink, cells)));
                 const [first, last] = block.entries;
                 text('legend', x + 12, y + facetHeight + 52, fitText(first.label, inner, 10), { fontSize: 10, fill: ink.muted, tooltip: first.label });
                 if (last) text('legend', x + 12 + inner, y + block.height - 12, fitText(last.label, inner, 10), { fontSize: 10, fill: ink.muted, align: 'right', tooltip: last.label });

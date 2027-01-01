@@ -4,7 +4,7 @@ import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRe
 import type { IChart, IComputationFunction, IRenderStatus, IThemeKey } from '../interfaces';
 import type { IReactVegaHandler } from '../vis/react-vega';
 import type { GWGlobalConfig } from '../vis/theme';
-import { stringifyMember } from '../utils';
+import { filterCacheKey } from '../utils';
 import { download } from '../utils/save';
 import type { NativeRendererColors, NativeRendererHandle } from './nativeTypes';
 import { routeChart, type ChartRoute } from './route';
@@ -76,7 +76,7 @@ export function useChartRenderer(
     // A chart that failed while it was queried or drawn shows the error until someone tries again, or until
     // its fields, filters, mark type, aggregation or data source change. Size and color changes keep the error.
     const { encodings, config } = chart;
-    const shape = useMemo(() => stringifyMember([encodings, config]), [encodings, config]);
+    const shape = useMemo(() => filterCacheKey([encodings, config]), [encodings, config]);
     const [failed, setFailed] = useState<{ shape: string; reason: string }>();
     const onError = useCallback((reason: string) => setFailed({ shape, reason }), [shape]);
     const retry = useCallback(() => setFailed(undefined), []);

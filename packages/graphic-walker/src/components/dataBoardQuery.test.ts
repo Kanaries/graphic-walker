@@ -128,6 +128,73 @@ test('a raw folded selection and a row calculation still apply without active ag
     expect(compute).toHaveBeenCalledTimes(1);
 });
 
+describe('raw folded Vega selections', () => {
+    const key = dim(MEA_KEY_ID);
+    const value = mea(MEA_VAL_ID);
+    const chartFor = (name: string, cost = 'Cost') => chart({
+        dimensions: [key, category], columns: [key], rows: [value],
+        measures: [{ ...sales, name }, { ...mea('cost'), name: cost }, value],
+    }, { defaultAggregated: false, folds: ['sales', 'cost'], geoms: ['auto'], limit: 10 }, { renderer: 'vega-lite' });
+
+    test.each(['Sales', 'cost', 'Sales.USD]'])('the display name %s identifies its own field even if another ID matches', async name => {
+        const rows = [{ category: 'A', sales: 9, cost: 3 }, { category: 'A', sales: 3, cost: 9 }, { category: 'B', sales: 9, cost: 1 }];
+        const compute = host(rows);
+        const plan = detailPlan(chartFor(name), { category: 'A', [MEA_KEY_ID]: name, [MEA_VAL_ID]: 9 }, compute);
+        if (plan.kind !== 'rows') throw Error(plan.kind);
+        expect(await plan.computation(raw)).toEqual([rows[0]]);
+    });
+
+    test.each(['Sales', 'sales', 'missing'])('an ambiguous or stale display name %s cannot request unrelated rows', name => {
+        const compute = host(source);
+        const plan = detailPlan(chartFor('Sales', 'Sales'), { [MEA_KEY_ID]: name, [MEA_VAL_ID]: 9 }, compute);
+        expect(plan.kind).toBe('missing');
+        expect(compute).not.toHaveBeenCalled();
+    });
+
+    test('a null observation stays a row filter and incomplete or conflicting tuples refuse to query', async () => {
+        const rows = [{ sales: null }, { sales: 9 }];
+        const c = chartFor('Sales');
+        const compute = host(rows);
+        const selected = { [MEA_KEY_ID]: 'Sales', [MEA_VAL_ID]: null };
+        const plan = detailPlan(c, selected, compute);
+        if (plan.kind !== 'rows') throw Error(plan.kind);
+        expect(await plan.computation(raw)).toEqual([rows[0]]);
+        expect(detailPlan(c, { ...selected, [MEA_KEY_ID]: undefined }, compute).kind).toBe('missing');
+        expect(detailPlan(c, { ...selected, [MEA_VAL_ID]: undefined }, compute).kind).toBe('missing');
+        expect(detailPlan(c, { ...selected, sales: 9 }, compute).kind).toBe('missing');
+        expect(compute).toHaveBeenCalledTimes(1);
+    });
+
+    test('the filter uses the join projection, including an active row with a zero value', async () => {
+        const c = chartFor('Sales');
+        c.encodings.measures[0] = { ...c.encodings.measures[0], fid: 'orders.sales', originalFid: 'sales' };
+        c.config.folds = ['orders.sales', 'cost'];
+        const rows = [{ 'orders.sales': 0, sales: 5 }, { 'orders.sales': 5, sales: 0 }];
+        const plan = detailPlan(c, { [MEA_KEY_ID]: 'Sales', [MEA_VAL_ID]: 0 }, host(rows));
+        if (plan.kind !== 'rows') throw Error(plan.kind);
+        expect(await plan.computation(raw)).toEqual([rows[0]]);
+    });
+
+    test('a virtual fold with the same name cannot be mistaken for the physical field', () => {
+        const c = chartFor('Row count');
+        c.encodings.measures.push({ ...mea(COUNT_FIELD_ID), name: 'Row count' });
+        c.config.folds!.push(COUNT_FIELD_ID);
+        const compute = host(source);
+        const plan = detailPlan(c, { [MEA_KEY_ID]: 'Row count', [MEA_VAL_ID]: 1 }, compute);
+        expect(plan.kind).toBe('missing');
+        expect(compute).not.toHaveBeenCalled();
+    });
+
+    test('only fields used in the raw fold compete for a name', async () => {
+        const c = chartFor('Sales');
+        c.encodings.measures.push({ ...mea('other'), name: 'Sales' }, calc('average', 'Sales', 'avg(sales)', 'aggregate'));
+        c.config.folds!.push('average');
+        const plan = detailPlan(c, { [MEA_KEY_ID]: 'Sales', [MEA_VAL_ID]: 9 }, host(source));
+        if (plan.kind !== 'rows') throw Error(plan.kind);
+        expect(await plan.computation(raw)).toEqual([source[1]]);
+    });
+});
+
 test('a global box summarising Detail and Text includes only groups that qualified', async () => {
     const c = chart({ ...boxes.encodings, columns: [], details: [region], text: [channel] }, boxes.config);
     const plan = detailPlan(c, {}, host(orders));
@@ -255,6 +322,94 @@ describe('classic Vega paths', () => {
             if (extra) expect(groups).toHaveLength(0);
             else expect(await groups[0].computation(raw)).toEqual(path);
         }
+    });
+
+    function rawPath(path: IRow[], compute: ReturnType<typeof host>) {
+        const c = chart(series, { geoms: ['area'], limit: path.length, defaultAggregated: false }, classic);
+        const request: IDataQueryPayload = {
+            workflow: [{ type: 'view', query: [{ op: 'raw', fields: Object.keys(path[0]) }] }], limit: path.length,
+        };
+        const plan = detailPlan(c, {}, compute, { request, path });
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        return plan.load();
+    }
+
+    test('a grouped scan may return both unplotted cross-combinations before the plotted pairs', async () => {
+        const path = [{ category: 'A', sales: 1 }, { category: 'B', sales: 2 }];
+        const cross = [{ category: 'A', sales: 2 }, { category: 'B', sales: 1 }];
+        const compute = host([...cross, ...path]);
+        const groups = await rawPath(path, compute);
+        expect(groups).toHaveLength(2);
+        expect(compute).toHaveBeenCalledTimes(1);
+        expect(compute.mock.calls[0][0].limit).toBeLessThanOrEqual(5);
+        for (const [i, group] of groups.entries()) {
+            expect(await group.computation(raw)).toEqual([path[i]]);
+        }
+        const duplicate = host([...cross, ...path, path[1]]);
+        expect(await rawPath(path, duplicate)).toEqual([]);
+        expect(duplicate).toHaveBeenCalledTimes(1);
+    });
+
+    // A wide sparse path has many more possible combinations than actual observations.
+    const bits = (n: number) => Object.fromEntries(Array.from({ length: 64 }, (_, i) => [i ? 'field' + i : 'count', n >> (i % 12) & 1]));
+    const cross = Array.from({ length: 300 }, (_, i) => bits(100 + i));
+    test.each([false, true])('large products use bounded checks and respect multiplicities (extra duplicate: %s)', async extra => {
+        const path = [bits(0), bits(0), bits(4095)];
+        const compute = host([...cross, ...path, ...(extra ? [path[2]] : [])]);
+        const groups = await rawPath(path, compute);
+        const checks = compute.mock.calls.map(([payload]) => payload);
+        expect(checks.length).toBeLessThanOrEqual(5);
+        expect(checks.reduce((sum, q) => sum + q.limit!, 0)).toBeLessThanOrEqual(2 + 265);
+        for (const [i, check] of checks.entries()) {
+            expect(check.limit).toBeLessThanOrEqual(i ? 2 : 2 + 257);
+            expect(check.workflow.at(-1)).toMatchObject({ type: 'view', query: [{
+                op: 'aggregate', groupBy: Object.keys(path[0]), measures: [{ field: '*', agg: 'count', asFieldKey: 'count_' }],
+            }] });
+            if (i) {
+                const step = check.workflow[0];
+                if (step.type !== 'filter') throw Error(step.type);
+                expect(step.filters).toHaveLength(64);
+                expect(step.filters.every(f => f.rule.type === 'one of' && f.rule.value.length === 1)).toBe(true);
+            }
+        }
+        if (extra) expect(groups).toEqual([]);
+        else {
+            expect(groups).toHaveLength(2);
+            expect(await groups[0].computation(raw)).toEqual(path.slice(0, 2));
+            expect(await groups[1].computation(raw)).toEqual([path[2]]);
+        }
+    });
+
+    test('a capped count scan may verify four outstanding tuples but no duplicate response is accepted', async () => {
+        const path = [0, 1, 2, 4095].map(bits);
+        const data = [...cross, ...path];
+        const compute = host(data);
+        expect(await rawPath(path, compute)).toHaveLength(4);
+        expect(compute.mock.calls.map(([q]) => q.limit)).toEqual([path.length + 257, 2, 2, 2, 2]);
+
+        const first = { ...path[0], count_: 1 };
+        for (const reply of [[first, first], [{ ...path[1], count_: 1 }], []]) {
+            const invalid = host(data);
+            invalid.mockImplementationOnce(q => local(data, q.workflow, q.limit)).mockResolvedValueOnce(reply);
+            expect(await rawPath(path, invalid)).toEqual([]);
+            expect(invalid).toHaveBeenCalledTimes(2);
+        }
+    });
+
+    test('too many unresolved projections never cause a per-row query loop or a wider lookup', async () => {
+        const path = [0, 1, 2, 3, 4, 4095].map(bits);
+        const compute = host([...cross, ...path]);
+        expect(await rawPath(path, compute)).toEqual([]);
+        expect(compute).toHaveBeenCalledTimes(1);
+        expect(compute.mock.calls[0][0].limit).toBeLessThanOrEqual(path.length + 257);
+    });
+
+    test('a second count row for the same key cannot override the multiplicity check', async () => {
+        const path = [{ category: 'A', sales: 1 }, { category: 'B', sales: 2 }];
+        const compute = host(path);
+        compute.mockResolvedValueOnce([...path.map(row => ({ ...row, count: 1 })), { ...path[0], count: 2 }]);
+        expect(await rawPath(path, compute)).toEqual([]);
+        expect(compute).toHaveBeenCalledTimes(1);
     });
 
     test.each([category, sales])('a limited raw Auto mark with Row count on $fid keeps its non-virtual field', field => {

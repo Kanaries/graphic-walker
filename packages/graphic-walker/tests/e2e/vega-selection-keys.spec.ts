@@ -6,8 +6,8 @@ type Channel = 'shape' | 'text' | 'theta' | 'radius' | 'line' | 'area' | 'trail'
 
 type Scenario = 'plain' | 'aggregate filter' | 'aggregate color' | 'imputed' | 'limited raw' | 'limited aggregate' | 'unique raw' | 'shifted year';
 
-async function open(page: Page, channel: Channel, scenario: Scenario) {
-    await page.goto('/tests/e2e/datasets.html?boxes&vega');
+async function open(page: Page, channel: Channel, scenario: Scenario, pairs?: 'unique' | 'duplicate') {
+    await page.goto('/tests/e2e/datasets.html?boxes&vega' + (pairs ? '&pairs=' + pairs : ''));
     await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('<svg');
     await page.evaluate(({ channel, scenario }) => {
         const having = scenario === 'aggregate filter';
@@ -227,6 +227,36 @@ test('a limited raw path can show its two orders when its projected fields disti
     await expect(rows.last().getByRole('cell').last()).toHaveText('2');
 });
 
+for (const pairs of ['unique', 'duplicate'] as const) {
+    test(`a limited raw area verifies ${pairs} pairs even when the host counts cross-combinations first`, async ({ page }) => {
+        await open(page, 'area', 'unique raw', pairs);
+        const area = page.locator('.vega-embed svg .mark-area.role-mark path[aria-label*="Alicia"]');
+        await expect(area).toBeVisible();
+        const before = await page.evaluate(() => window.datasets.queries.length);
+        await area.click();
+        await page.getByText('View Data', { exact: true }).click();
+        if (pairs === 'duplicate') {
+            await expectIncompleteSeries(page, before);
+            return;
+        }
+        const dialog = page.getByRole('dialog');
+        const picker = dialog.getByRole('combobox', { name: 'Matching group' });
+        await expect(picker.locator('option')).toHaveCount(2);
+        const rows = dialog.locator('tbody tr');
+        for (const [index, item, region, total] of [[0, 'Figs', 'East', '16'], [1, 'Limes', 'West', '20']] as const) {
+            if (index) await picker.selectOption({ index });
+            await expect(rows).toHaveCount(1);
+            await expect(rows.first()).toContainText(item);
+            await expect(rows.first()).toContainText(region);
+            await expect(rows.first().getByRole('cell').last()).toHaveText(total);
+        }
+        const queries = await page.evaluate(n => window.datasets.queries.slice(n), before);
+        const checks = queries.filter(q => q.workflow.some(s => s.type === 'view' && s.query.some(v => v.op === 'aggregate' && v.groupBy.length)));
+        expect(checks).toHaveLength(1);
+        expect(checks[0].limit).toBeLessThanOrEqual(5);
+    });
+}
+
 for (const kind of ['tick', 'point'] as const) {
     test(`a limited raw Auto ${kind} with Row count still identifies its source row`, async ({ page }) => {
         await page.goto('/tests/e2e/datasets.html?boxes&vega');
@@ -256,40 +286,49 @@ for (const kind of ['tick', 'point'] as const) {
     });
 }
 
-test('a limited raw Auto tick uses only the clicked folded measure', async ({ page }) => {
-    await page.goto('/tests/e2e/datasets.html?boxes&vega');
-    await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('<svg');
-    await page.evaluate(() => {
-        const chart: IChart = JSON.parse(window.datasets.save());
-        const e = chart.encodings;
-        const owner = e.dimensions.find(f => f.fid === 'customer')!;
-        e.dimensions = e.dimensions.filter(f => f !== owner);
-        e.measures.push({ ...owner, analyticType: 'measure', semanticType: 'quantitative', aggName: 'sum', name: 'customer' });
-        e.measures.find(f => f.fid === 'total')!.name = 'total';
-        chart.config.geoms = ['auto'];
-        chart.config.defaultAggregated = false;
-        chart.config.limit = 10;
-        chart.config.folds = ['total', 'customer'].map(fid => JSON.stringify([fid, 'orders']));
-        e.columns = [e.dimensions.find(f => f.fid === 'gw_mea_key_fid')!];
-        e.rows = [e.measures.find(f => f.fid === 'gw_mea_val_fid')!];
-        e.details = [];
-        e.filters = [];
-        window.datasets.reopen(JSON.stringify(chart));
+for (const label of ['total', 'Total', 'customer', 'Owner']) {
+    test(`a limited raw Auto tick uses the folded measure labelled ${label}`, async ({ page }) => {
+        await page.goto('/tests/e2e/datasets.html?boxes&vega');
+        await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('<svg');
+        await page.evaluate(label => {
+            const chart: IChart = JSON.parse(window.datasets.save());
+            const e = chart.encodings;
+            const owner = e.dimensions.find(f => f.fid === 'customer')!;
+            e.dimensions = e.dimensions.filter(f => f !== owner);
+            e.measures.push({ ...owner, analyticType: 'measure', semanticType: 'quantitative', aggName: 'sum' });
+            e.measures.find(f => f.fid === 'total')!.name = label;
+            chart.config.geoms = ['auto'];
+            chart.config.defaultAggregated = false;
+            chart.config.limit = 10;
+            chart.config.folds = ['total', 'customer'].map(fid => JSON.stringify([fid, 'orders']));
+            e.columns = [e.dimensions.find(f => f.fid === 'gw_mea_key_fid')!];
+            e.rows = [e.measures.find(f => f.fid === 'gw_mea_val_fid')!];
+            e.details = [];
+            e.filters = [];
+            window.datasets.reopen(JSON.stringify(chart));
+        }, label);
+        const tick = page.locator(`.vega-embed svg .mark-rect.role-mark path[aria-label="Measure names: ${label}; Measure values: 1"]`).last();
+        await expect(tick).toBeVisible();
+        const box = (await tick.boundingBox())!;
+        const before = await page.evaluate(() => window.datasets.queries.length);
+        await page.mouse.click(Math.round(box.x + box.width / 2), Math.ceil(box.y));
+        await page.getByText('View Data', { exact: true }).click();
+        if (label === 'Owner') {
+            // Both active measures have this name, so a value alone cannot identify the source.
+            await expect(page.getByRole('dialog')).toContainText('does not identify a single group');
+            expect(await page.evaluate(() => window.datasets.queries.length)).toBe(before);
+            return;
+        }
+        const rows = page.getByRole('dialog').locator('tbody tr');
+        await expect(rows).toHaveCount(1);
+        await expect(rows.first()).toContainText('Figs');
+        const queries = await page.evaluate(before => window.datasets.queries.slice(before), before);
+        expect(queries.length).toBeGreaterThan(0);
+        for (const query of queries) {
+            expect(query.workflow[0]).toEqual({ type: 'filter', filters: [{ fid: 'total', rule: { type: 'one of', value: [1] } }] });
+        }
     });
-    const tick = page.locator('.vega-embed svg .mark-rect.role-mark path[aria-label="Measure names: total; Measure values: 1"]');
-    await expect(tick).toBeVisible();
-    const box = (await tick.boundingBox())!;
-    const before = await page.evaluate(() => window.datasets.queries.length);
-    await page.mouse.click(Math.round(box.x + box.width / 2), Math.ceil(box.y));
-    await page.getByText('View Data', { exact: true }).click();
-    const rows = page.getByRole('dialog').locator('tbody tr');
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText('Figs');
-    const queries = await page.evaluate(before => window.datasets.queries.slice(before), before);
-    for (const query of queries) {
-        expect(query.workflow[0]).toEqual({ type: 'filter', filters: [{ fid: 'total', rule: { type: 'one of', value: [1] } }] });
-    }
-});
+}
 
 test('Shift-deselecting a second area keeps the original imputed path', async ({ page }) => {
     await open(page, 'area', 'imputed');

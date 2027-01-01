@@ -16,8 +16,8 @@ import {
     type IExplanation,
     type IExplanationType,
 } from '../../lib/explain';
-import { formatCell } from '../../lib/explain/format';
-import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
+import { formatCell, formatSelectedMember } from '../../lib/explain/format';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { themeContext } from '@/store/theme';
 import { cn } from '@/utils';
@@ -302,17 +302,23 @@ const ExplainData: React.FC<{
         allFields, viewDimensions, viewMeasures, viewFilters, selectedMark, timezoneDisplayOffset, candidateLimit,
     }), [allFields, candidateLimit, selectedMark, timezoneDisplayOffset, viewDimensions, viewFilters, viewMeasures]);
 
+    const hasSelection = Object.keys(ctx.selectedMark).length > 0;
+    const emptyLabel = t('data_table.empty_value');
     const selectedMarkSummary = useMemo(() => {
         return viewDimensions
-            .map((dimension) => ctx.selectedMark[dimension.fid])
-            .filter((value) => value !== undefined)
-            .map(formatCell)
+            .filter(({ fid }) => ctx.selectedMark[fid] !== undefined)
+            .map(({ fid, expression }) => {
+                const value = ctx.selectedMark[fid];
+                // Imported shelves can leave the bin expression on the dataset field.
+                const bin = Array.isArray(value) && (expression ?? allFields.find(field => field.fid === fid)?.expression)?.op === 'bin';
+                return formatSelectedMember(value, emptyLabel, bin);
+            })
             .join(' · ');
-    }, [ctx.selectedMark, viewDimensions]);
+    }, [allFields, ctx.selectedMark, emptyLabel, viewDimensions]);
 
     useEffect(() => {
         let cancelled = false;
-        if (!showInsightBoard || Object.keys(ctx.selectedMark).length === 0) {
+        if (!showInsightBoard || !hasSelection) {
             setResults([]);
             setLoading(false);
             return () => {
@@ -339,7 +345,7 @@ const ExplainData: React.FC<{
         return () => {
             cancelled = true;
         };
-    }, [computationFunction, ctx, showInsightBoard]);
+    }, [computationFunction, ctx, hasSelection, showInsightBoard]);
 
     const resultsByType = useMemo(() => {
         return new Map(results.map((result) => [result.explainer, result]));
@@ -385,23 +391,22 @@ const ExplainData: React.FC<{
     const trunc = candidateTruncation(ctx);
     const showTruncation = !loading && results.length > 0 && trunc.truncated;
 
-    return (
-        <Dialog
-            open={showInsightBoard}
-            onOpenChange={() => {
-                vizStore.setShowInsightBoard(false);
-                setResults([]);
-                setLoading(false);
-                setCandidateLimit(DEFAULT_CANDIDATE_LIMIT);
-                setActiveType('all');
-                setSelectedId(undefined);
-            }}
-        >
+    // A single path without a grouping dimension has no individual observation to explain.
+    const content = !hasSelection
+        ? (
+            <DialogContent className="lg:w-[520px]">
+                <DialogTitle>{t('explain.title')}</DialogTitle>
+                <DialogDescription className="mt-3 leading-6">{t('explain.noGroup')}</DialogDescription>
+            </DialogContent>
+        )
+        : (
             <DialogContent className="lg:w-[1080px]" containerClassName="p-0">
                 <div className="flex max-h-[min(760px,88vh)] flex-col">
                     <div className="border-b px-6 py-4">
                         <DialogTitle>{t('explain.title')}</DialogTitle>
-                        {selectedMarkSummary && <div className="mt-1 text-sm text-muted-foreground">{selectedMarkSummary}</div>}
+                        {selectedMarkSummary && (
+                            <div className="mt-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-sm text-muted-foreground">{selectedMarkSummary}</div>
+                        )}
                         {results.length > 0 && (
                             <OverviewChips counts={insightCounts} total={totalInsights} activeType={activeType} onSelect={setActiveType} />
                         )}
@@ -444,6 +449,21 @@ const ExplainData: React.FC<{
                     )}
                 </div>
             </DialogContent>
+        );
+
+    return (
+        <Dialog
+            open={showInsightBoard}
+            onOpenChange={() => {
+                vizStore.setShowInsightBoard(false);
+                setResults([]);
+                setLoading(false);
+                setCandidateLimit(DEFAULT_CANDIDATE_LIMIT);
+                setActiveType('all');
+                setSelectedId(undefined);
+            }}
+        >
+            {content}
         </Dialog>
     );
 });
