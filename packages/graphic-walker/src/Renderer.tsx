@@ -107,9 +107,11 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
     // Let the sheet observe the space below the filters. A grid row can
     // stretch an unsized chart without shrinking a host-specified height.
     // When filters take the available space, scroll to the remaining chart.
-    const { layout, config } = vizStore;
-    const fullSheet = (props.overrideSize ?? layout.size).mode === 'full'
-        && (layout.renderer ?? 'native') === 'native' && config.geoms[0] !== 'table' && config.coordSystem !== 'geographic';
+    // A host can supply an empty chart list while loading. Keep any
+    // current-chart access outside the viewer's error boundary optional.
+    const chart = vizStore.visList[vizStore.visIndex]?.now;
+    const fullSheet = chart && (props.overrideSize ?? chart.layout.size).mode === 'full'
+        && (chart.layout.renderer ?? 'native') === 'native' && chart.config.geoms[0] !== 'table' && chart.config.coordSystem !== 'geographic';
 
     return (
         <ErrorContext value={{ reportError }}>
