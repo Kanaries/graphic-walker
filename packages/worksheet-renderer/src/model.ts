@@ -600,7 +600,7 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
             };
             if (channel === 'color') {
                 if (field.display === 'discrete') {
-                    const entries = (values: Value[]) => values.map((value, level) => ({ label: memberLabel(field, value, format), level }));
+                    const entries = (values: Value[]) => values.map((value, level) => ({ label: memberLabel(field, value, format), level, ...(isStructured(value) && { structured: true }) }));
                     // Fixed domains apply even to absent members. Share their labels
                     // across facets, including when the whole image exceeds export limits.
                     list(pane?.members?.color ? entries(pane.members.color) : sharedColors ??= entries(colors));
@@ -621,6 +621,7 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
                     label: channel === 'shape' && field.display === 'continuous' && field.scale !== 'time' && typeof value === 'number'
                         ? format.tooltipNumber(value) : memberLabel(field, value, format),
                     level: channel === 'shape' ? i : memberLevel(scale, i),
+                    ...(isStructured(value) && { structured: true }),
                 })), channel === 'size' ? scale : undefined);
             } else if (scale?.domain && channel !== 'shape' && (!pane || pane.domains?.[channel])) {
                 const [low, high] = scale.domain;

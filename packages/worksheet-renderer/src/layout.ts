@@ -1,4 +1,4 @@
-import { isStructured, pathKey, valueKey } from './keys';
+import { pathKey, valueKey } from './keys';
 import type { WorksheetModel, AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, HeaderSpan, PathPart, Value, WorksheetSpec } from './types';
 
 /** The only place layout sizes are defined. CSS px. */
@@ -117,8 +117,8 @@ export function fitText(text: string, width: number, fontSize = metrics.fontSize
 
 /** Deep IDs often differ at the end. Keep both ends of a structured label,
  * while the tooltip and selection retain the entire member. */
-export function fitMemberText(label: string, width: number, value: Value, fontSize = metrics.fontSize): string {
-    if (!isStructured(value)) return fitText(label, width, fontSize);
+export function fitMemberText(label: string, width: number, structured: boolean, fontSize = metrics.fontSize): string {
+    if (!structured) return fitText(label, width, fontSize);
     if (textWidth(label, fontSize) <= width) return label;
     const chars = Array.from(label);
     let start = chars.length, used = 0;

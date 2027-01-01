@@ -141,3 +141,21 @@ test('unsupported classes and cycles cannot silently group as empty records', ()
     assert.throws(() => valueKey(cycle), /cyclic|circular/i);
     assert.throws(() => valueKey(new Map() as unknown as Value), /plain object/i);
 });
+
+test('independent facet legends use the local member when shortening structured values', async () => {
+    const rows = [
+        { id: 'East', group: '', value: 1 },
+        { id: 'East', group: '!', value: 2 },
+        ...[high, high - 1n].map(id => ({ group: { group: { members: [id] } }, id: 'West', value: 2 })),
+    ];
+    for (const channel of ['color', 'shape', 'size', 'opacity'] as const) {
+        const sheet = await model({
+            ...base, mark: 'point', rows: nest(field('id'), field('sales')), columns: { kind: 'empty' },
+            [channel]: 'group', scales: { [channel]: { independent: true } },
+        }, rows);
+        assert.equal(sheet.legends.length, 2, channel);
+        const entries = fullScene(sheet).items.filter(p => p.layer === 'legend' && p.tooltip?.startsWith('{'));
+        assert.equal(entries.length, 2, channel);
+        assert.equal(new Set(entries.map(p => p.text)).size, 2, channel);
+    }
+});

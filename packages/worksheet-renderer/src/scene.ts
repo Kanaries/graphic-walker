@@ -2,7 +2,7 @@ import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
 import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
 import { position, warp } from './warp';
-import { isBin, valueKey } from './keys';
+import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
@@ -925,7 +925,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             // A parent whose start has scrolled away keeps its label in the visible part.
             if (member && span.start % stride(first.size, 13)) continue;
             const baseline = member ? (y0 + y1) / 2 + 4 : Math.max(y0, top) + 16;
-            if (baseline > top + 6 && baseline <= (member ? axisY : Math.min(y1, axisY) - 3)) text('rowHeader', headerX + pad, baseline, fitMemberText(label, width - pad * 2, span.part.value), { tooltip });
+            if (baseline > top + 6 && baseline <= (member ? axisY : Math.min(y1, axisY) - 3)) text('rowHeader', headerX + pad, baseline, fitMemberText(label, width - pad * 2, isStructured(span.part.value)), { tooltip });
         }
         headerX += width;
     });
@@ -973,9 +973,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (member && span.start % stride(first.size, rotated ? 12 : 1)) continue;
             if (rotated) {
                 const center = (x0 + x1) / 2;
-                if (center >= left && center <= bodyRight) text('columnHeader', center + 4, headerY + height - 5, fitMemberText(label, height - 8, span.part.value), { angle: 270, tooltip });
+                if (center >= left && center <= bodyRight) text('columnHeader', center + 4, headerY + height - 5, fitMemberText(label, height - 8, isStructured(span.part.value)), { angle: 270, tooltip });
             } else if (v1 - v0 > 14) {
-                text('columnHeader', (v0 + v1) / 2, headerY + 16, fitMemberText(label, v1 - v0 - 8, span.part.value), { align: 'center', tooltip });
+                text('columnHeader', (v0 + v1) / 2, headerY + 16, fitMemberText(label, v1 - v0 - 8, isStructured(span.part.value)), { align: 'center', tooltip });
             }
         }
         headerY += height;
@@ -992,8 +992,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const label = memberLabel(spec.instances[span.part.instanceId], span.part.value);
             const tooltip = `${spec.instances[span.part.instanceId].label}: ${label}`;
             // Vertical names hang from the axis line and read upwards.
-            if (rotated) text('xAxis', center + 4, axisY + 6, fitMemberText(label, height - 8, span.part.value), { angle: 270, align: 'right', tooltip });
-            else text('xAxis', center, axisY + 16, fitMemberText(label, leaf.size - 4, span.part.value), { align: 'center', tooltip });
+            if (rotated) text('xAxis', center + 4, axisY + 6, fitMemberText(label, height - 8, isStructured(span.part.value)), { angle: 270, align: 'right', tooltip });
+            else text('xAxis', center, axisY + 16, fitMemberText(label, leaf.size - 4, isStructured(span.part.value)), { align: 'center', tooltip });
         }
     }
     if (frame.bottom) {
@@ -1076,7 +1076,6 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             const palette = block.palette ?? ink.category;
             const gutter = block.channel === 'size' ? 24 : 16;
-            const members = block.channel === 'color' ? model.colors : model.channels[block.channel]?.members;
             const start = Math.max(0, sticky ? Math.ceil((titleY - y) / block.step) : Math.floor((-y - header) / block.step));
             for (let i = start; i < block.entries.length; i++) {
                 const middle = y + header + i * block.step + block.step / 2 - 4;
@@ -1095,7 +1094,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 } else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
                 else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' && !ink.pointFilled ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
                 const fontSize = textWidth(entry.label) > inner - gutter ? 10 : metrics.fontSize;
-                text('legend', x + 12 + gutter, middle + 4, fitMemberText(entry.label, inner - gutter, members?.[i], fontSize), { tooltip: entry.label, fontSize });
+                text('legend', x + 12 + gutter, middle + 4, fitMemberText(entry.label, inner - gutter, !!entry.structured, fontSize), { tooltip: entry.label, fontSize });
             }
         }
     }
