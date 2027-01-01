@@ -1,6 +1,6 @@
 import { GLOBAL_CONFIG } from '../config';
 import { IChannelScales, IRow, IStackMode, IViewField, VegaGlobalConfig } from '../interfaces';
-import { selectionProjection } from '../vis/spec/selection';
+import { selectionProjection, projectSelection } from '../vis/spec/selection';
 import { NULL_FIELD } from '../vis/spec/field';
 import { getSingleView, resolveScales } from '../vis/spec/view';
 
@@ -29,6 +29,7 @@ export function toVegaSpec({
     mediaTheme,
     vegaConfig,
     displayOffset,
+    includeSelection = true,
 }: {
     rows: readonly IViewField[];
     columns: readonly IViewField[];
@@ -52,6 +53,7 @@ export function toVegaSpec({
     mediaTheme: 'dark' | 'light';
     vegaConfig: VegaGlobalConfig;
     displayOffset?: number;
+    includeSelection?: boolean;
 }) {
     const guard = defaultAggregated ? (x?: IViewField) => x ?? NULL_FIELD : (x?: IViewField) => (x ? (x.aggName === 'expr' ? NULL_FIELD : x) : NULL_FIELD);
     const rows = rowsRaw.map(guard).filter((x) => x !== NULL_FIELD);
@@ -73,11 +75,12 @@ export function toVegaSpec({
     const geomFieldIds = [...rows, ...columns, color, opacity, size, ...details]
         .filter((f): f is IViewField => !!f && f.aggName !== 'expr')
         .map(f => f.fid);
-    const projection = selectionProjection(geomType === 'boxplot' ? [] : geomFieldIds, dataSource);
+    const selectable = includeSelection && geomType !== 'boxplot';
+    const projection = selectionProjection(selectable ? geomFieldIds : [], dataSource);
     function withSelection(view: any) {
         // Read dates after the offset transform, just like the plotted values.
         if (projection.transforms.length) {
-            view.transform = [...(view.transform ?? []), ...projection.transforms];
+            projectSelection(view, projection);
             view.usermeta = { ...view.usermeta, gwSelection: projection.aliases };
         }
         return view;
@@ -85,7 +88,7 @@ export function toVegaSpec({
     const spec: any = {
         data: { values: dataSource },
         params:
-            geomType === 'boxplot'
+            !selectable
                 ? undefined
                 : [
                       {

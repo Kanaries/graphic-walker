@@ -20,7 +20,7 @@ import SpecRenderer from './specRenderer';
 import { runInAction } from 'mobx';
 import { useVizStore } from '../store';
 import { IReactVegaHandler } from '../vis/react-vega';
-import { selectedMark } from '../vis/spec/selection';
+import { lineSeries, selectedMark } from '../vis/spec/selection';
 import { unstable_batchedUpdates } from 'react-dom';
 import { useRenderer } from './hooks';
 import { download } from '../utils/save';
@@ -186,19 +186,13 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                     });
                 }
                 if (e.item.mark.marktype === 'line') {
-                    // The inner path group identifies a series. Row and column
-                    // facets live on its ancestors, and must constrain the same click.
-                    const keys = new Set<string>();
-                    for (let group = e.item.mark.group; group; group = group.mark?.group) {
-                        for (const key of Object.keys(group.datum ?? {})) keys.add(key);
-                    }
-                    vizStore.updateSelectedMarkObject(Object.fromEntries(Object.entries<string | number>(selectedMarkObject).filter(([k]) => keys.has(k))));
+                    vizStore.updateSelectedMarkObject(lineSeries(selectedMarkObject, encodings, viewConfig.defaultAggregated));
                 } else {
                     vizStore.updateSelectedMarkObject(selectedMarkObject);
                 }
             }
         },
-        [vizStore, viewData, encodings, visualConfig]
+        [vizStore, viewData, encodings, visualConfig, viewConfig.defaultAggregated]
     );
 
     const handleChartResize = useCallback(

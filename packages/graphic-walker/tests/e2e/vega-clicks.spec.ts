@@ -52,25 +52,41 @@ test('selection matches literal headers even when a path parser would drop punct
     await expect.poll(() => page.evaluate(() => window.gw.selected())).toMatchObject({ 'No.': 'East', 'a..b': 'A' });
 });
 
-test('clicking a coloured line keeps its facet and all positions in that series', async ({ page }) => {
-    await page.goto('/tests/e2e/native-renderer.html');
+for (const series of ['Region', 'Year facet', 'Year', 'Band']) test('clicking a line selects just its series with ' + series, async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?series');
     await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
-    await page.evaluate(() => window.gw.load([{
+    const facet = series === 'Region' || series === 'Year facet';
+    const key = series === 'Year facet' ? 'Year' : series;
+    await page.evaluate(({ facet, key }) => window.gw.load([{
         name: 'Sales', renderer: 'vega-lite', geom: 'line', useSvg: true, aggregate: true,
-        rows: ['Region', 'Sales'], columns: ['Subcategory'], color: ['Category'],
-    }]));
+        rows: facet ? [key, 'Sales'] : ['Sales'], columns: [facet ? 'Subcategory' : 'Category'], color: [facet ? 'Category' : key],
+    }]), { facet, key });
     const paths = page.locator('.vega-embed svg .mark-line.role-mark path');
     await expect(paths.first()).toBeAttached();
     await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
     const point = await paths.evaluateAll(nodes => {
         const path = (nodes as SVGPathElement[]).find(node => node.getTotalLength() > 1)!;
-        const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!);
-        return { x: p.x, y: p.y };
+        const root = path.getRootNode() as ShadowRoot;
+        // Some engines round subpixel clicks outside a thin diagonal stroke.
+        // Choose a real hit point on the line, away from either vertex.
+        for (let step = 20; step <= 80; step++) {
+            const p = path.getPointAtLength(path.getTotalLength() * step / 100).matrixTransform(path.getScreenCTM()!);
+            const x = Math.round(p.x), y = Math.round(p.y);
+            if (root.elementFromPoint(x, y) === path) return { x, y };
+        }
+        throw new Error('No point on the visible line accepted a click');
     });
     await page.mouse.click(point.x, point.y);
-    await page.getByText('View Data', { exact: true }).click();
+    const inspect = page.getByText('View Data', { exact: true });
+    await expect(inspect).toBeVisible();
+    await inspect.click();
     const orders = page.getByRole('dialog').locator('tbody tr');
-    await expect(orders).toHaveCount(3);
-    await expect(orders.filter({ hasText: 'East' })).toHaveCount(3);
-    await expect.poll(() => page.evaluate(() => window.gw.selected())).toEqual({ Region: 'East', Category: 'A' });
+    const selected = await page.evaluate(() => window.gw.selected());
+    expect(Object.keys(selected).sort()).toEqual((facet ? [key, 'Category'] : [key]).sort());
+    if (key === 'Band') expect(selected[key]).toHaveLength(2);
+    if (facet) expect(selected.Category).toBe('A');
+    const east = key !== 'Band' || (selected.Band as number[])[0] > -100;
+    const count = facet || !east ? 3 : 4;
+    await expect(orders).toHaveCount(count);
+    await expect(orders.filter({ hasText: east ? 'East' : 'West' })).toHaveCount(count);
 });

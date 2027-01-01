@@ -278,3 +278,16 @@ test('the bin step is read from the first row that is in a bin', () => {
     expect(spec.encoding.x.bin.step).toBe(10);
     expect(spec.mark).not.toHaveProperty('invalid');
 });
+
+test.each(['Date]', "'24 date", 'Order[', 'orders.No.', 'orders.day'])(
+    'a shifted date field %s is safe as both a channel and a selection field', async fid => {
+        const timestamp = Date.UTC(2024, 0, 5, 1);
+        const { spec, items, view } = await draw([{ [fid]: timestamp, v_sum: 7 }], {
+            rows: [value], columns: [dimension(fid, 'temporal')], displayOffset: 480, geomType: 'point',
+        });
+        expect(items).toHaveLength(1);
+        const alias = spec.params[0].select.fields.find((key: string) => spec.usermeta.gwSelection[key] === fid);
+        expect(items[0].datum[alias]).toBe(timestamp - 8 * 3600000);
+        view.finalize();
+    }
+);
