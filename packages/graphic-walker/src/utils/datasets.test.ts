@@ -97,3 +97,17 @@ test('disconnected sources fail before any computation or save', async () => {
     expect(fn).not.toHaveBeenCalled();
     expect(() => chartToQuery(chart)).toThrow('No join path');
 });
+
+test('only intentional native pie facets can add a joined dataset', () => {
+    const c = example();
+    c.config.geoms = ['arc'];
+    c.encodings.theta = [sales];
+    c.encodings.rows = [customer];
+    c.encodings.columns = [{ ...sales, dataset: 'unused' }];
+    expect(chartToQuery(c).datasets).toEqual(['orders']);
+    c.layout.pieFacets = true;
+    expect(chartToQuery(c).datasets).toEqual(['customers', 'orders']);
+    expect(chartToQuery(c).workflow[0]).toMatchObject({ type: 'join' });
+    c.layout.renderer = 'vega-lite';
+    expect(chartToQuery(c).datasets).toEqual(['orders']);
+});

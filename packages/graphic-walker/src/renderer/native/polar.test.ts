@@ -90,6 +90,7 @@ test('repeated measures are described and exported once, retaining distinct aggr
 
 test('independent polar scales apply to each member cell, including cells with one member', async () => {
     const c = pie(sales, cost, false, { resolve: { radius: true, theta: true } });
+    c.layout.pieFacets = true;
     c.encodings.columns = [region];
     expect(chartToWorksheet(c).spec!.scales).toEqual({ theta: { independent: true }, radius: { independent: true } });
     const { model } = await drawn(c, data);
@@ -102,6 +103,7 @@ test('a quantitative radius dimension and categorical text cannot request a sum 
     const c = pie(cat, x);
     c.encodings.measures = [];
     c.encodings.dimensions.push(x);
+    c.layout.pieFacets = true;
     c.encodings.rows = [{ ...region, sort: 'ascending' }];
     c.encodings.text = [cat];
     const { plan, sent } = await drawn(c, data);
@@ -109,6 +111,7 @@ test('a quantitative radius dimension and categorical text cannot request a sum 
     expect(plan.tasks[0].measures).toEqual([]);
     expect(sent).toHaveLength(1);
     const byRadius = pie(cat, cost);
+    byRadius.layout.pieFacets = true;
     byRadius.encodings.rows = c.encodings.rows;
     expect((await drawn(byRadius, data)).plan.rankings.map(r => r.by.field)).toEqual(['Cost']);
 });

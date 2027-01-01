@@ -132,6 +132,7 @@ test('a date copied to both color and angle keeps calendar labels', async () => 
 
 test('sorting a categorical facet never requests a sum of a text category', async () => {
     const c = pie(cat, cat, false);
+    c.layout.pieFacets = true;
     c.encodings.rows = [{ ...region, sort: 'ascending' }];
     c.encodings.text = [cat];
     const { sent, model } = await drawn(c, data);

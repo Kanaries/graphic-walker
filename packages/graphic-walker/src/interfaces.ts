@@ -463,6 +463,8 @@ export interface IVisualLayout {
      * @default "native"
      */
     renderer?: 'vega-lite' | 'observable-plot' | 'native';
+    /** Use dimensions on Rows and Columns to split native pies. Older charts retain those shelves when switching marks. */
+    pieFacets?: boolean;
 }
 
 export interface IVisualConfigNew {

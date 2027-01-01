@@ -1,5 +1,6 @@
 {
     "config": {
+        "pie_facets": "行と列で円グラフを分割",
         "scheme": "スキーム",
         "primary_color": "プライマリカラー",
         "color_palette": "カラーパレット",

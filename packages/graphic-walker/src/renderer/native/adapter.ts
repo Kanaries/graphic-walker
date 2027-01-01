@@ -76,11 +76,18 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const { config, layout } = chart;
     const aggregated = config.defaultAggregated;
     const geom = config.geoms[0] ?? 'auto';
-    const visible = viewEncodingKeys(geom);
+    const visible = viewEncodingKeys(geom, layout);
     const shown = new Set<string>(visible);
     // Switching marks keeps Details in history. Exclude hidden fields before validation
     // as well as grouping, so an inactive expression or fold cannot block the new mark.
-    const active = shown.has('details') ? chart.encodings : { ...chart.encodings, details: [] };
+    // Legacy pies hide both axes. A chart can retain those fields from a previous
+    // mark, including sort and virtual fields. Only an explicit facet choice uses them.
+    const active = { ...chart.encodings };
+    if (!shown.has('details')) active.details = [];
+    if (geom === 'arc' && !shown.has('rows')) {
+        active.rows = [];
+        active.columns = [];
+    }
     const notes: string[] = [];
     // A measure made from other aggregates, such as sum(Sales) / sum(Cost), has no value per source row.
     // Without aggregation the editor greys its pill out and no renderer draws it; it is left out here too.
@@ -308,7 +315,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // Use the stored shelves to pick the direction, including a disabled expression
     // that still tells the editor which shelf contains measures. Restrict the keys
     // themselves to active measures. A limit must not change the member ranking.
-    const direction = getSort(chart.encodings);
+    const direction = getSort(active);
     if (direction !== 'none') {
         const keys = visible.flatMap((shelf) => {
             if (shelf === 'columns' || shelf === 'rows') return (shelf === 'columns' ? columns : rows).values.map((f) => f.id);

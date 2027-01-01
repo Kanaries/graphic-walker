@@ -96,7 +96,7 @@ test.each([true, false])('an unpositioned quantitative dimension retains its gro
 });
 
 test.each([true, false])('a sorted facet never requests the sum of a quantitative angle dimension, aggregated = %s', async defaultAggregated => {
-    const c = chart({ rows: [sortedRegion], theta: [costDimension] }, { geoms: ['arc'], defaultAggregated });
+    const c = chart({ rows: [sortedRegion], theta: [costDimension] }, { geoms: ['arc'], defaultAggregated }, { pieFacets: true });
     const { plan, sent, marks } = await drawn(c, data);
     expect(plan.rankings).toEqual([]);
     expect(sent).toHaveLength(1);
@@ -105,7 +105,7 @@ test.each([true, false])('a sorted facet never requests the sum of a quantitativ
 });
 
 test('a sorted facet uses the actual measure when the angle is a quantitative dimension', async () => {
-    const c = chart({ rows: [sortedRegion], theta: [costDimension], color: [mea('Sales')] }, { geoms: ['arc'] });
+    const c = chart({ rows: [sortedRegion], theta: [costDimension], color: [mea('Sales')] }, { geoms: ['arc'] }, { pieFacets: true });
     const { plan, model } = await drawn(c, data);
     expect(plan.rankings.map(r => [r.by.field, r.by.aggregate])).toEqual([['Sales', 'sum']]);
     expect(model.rows.leaves.map(leaf => leaf.path[0].value)).toEqual(['East', 'West']);
