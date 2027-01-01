@@ -1,9 +1,10 @@
+import { positionedAngle } from './angle';
 import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
 import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, shapes, thicknessShare } from './channels';
 import { position } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
-import { branchFields, isRawNumericBar, valueAxis } from './compiler';
+import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { normalizedAxis, stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, positionValue } from './time';
@@ -107,9 +108,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
-    // Width of a bar placed at a continuous position: a share of the smallest gap between positions, so
-    // neighbours never touch and every pane on the same scale gets the same width.
+    // A second aggregate positions a narrow bar. Other continuous fields reserve a share of
+    // the smallest gap between positions so every pane on the same scale gets the same width.
     const barAt = (leaf: AxisLeaf) => {
+        if (leaf.branch.position?.aggregate) return metrics.aggregateBarWidth;
         const { step, domain } = leaf.scale!;
         if (!step) return 12;
         return Math.min(28, Math.max(1, step / Math.abs(domain[1] - domain[0]) * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd) * metrics.barFill));
@@ -123,6 +125,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // On other marks the text field is a label next to the mark. A box stands for many records and gets none.
     const labelField = spec.mark !== 'text' && spec.mark !== 'boxplot' && spec.text ? spec.instances[spec.text] : undefined;
     const angleField = spec.mark === 'arc' && spec.angle ? spec.instances[spec.angle] : undefined;
+    const angleIsPosition = positionedAngle(angleField);
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
     const sizeRange = sizeScale?.range, opacityRange = opacityScale?.range;
@@ -215,7 +218,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
         const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
-        const clip: Box | undefined = cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
+        const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
+        const clip: Box | undefined = aggregateBar || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
         // A pane that ranges over its own values on a channel reads its marks against that range.
         const own = pane.domains;
         const paneFill = own?.color && model.colorScale ? fillOf(colorField, model.colors, { ...model.colorScale, domain: own.color }, ink, cells) : fill;
@@ -259,11 +263,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (raw == null) return '';
             return read(labelField!, raw);
         };
+        const sectorLabels: { key: string; span: number; label: string; width: number; spot: Spot }[] = [];
+        // With aggregate positions, Color alone does not imply several bars share a stack.
+        const counts = new Map<number, number>();
+        if (aggregateBar && labelField) for (const mark of pane.marks) {
+            if (!Number.isFinite(mark.end)) continue;
+            const at = positionValue(xField!, mark.record);
+            counts.set(at, (counts.get(at) ?? 0) + 1);
+        }
         const cellsToPaint: { x: number; y: number; width: number; height: number; color: string;
             label: string; labelWidth: number; extra: Partial<Primitive> }[] = [];
         for (const mark of pane.marks) {
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
+            if (spec.mark === 'arc' && !Number.isFinite(mark.start)) continue;
             const { record } = mark;
             const rowLeaf = pane.yAxis ?? rows.leaves[mark.row], columnLeaf = pane.xAxis ?? columns.leaves[mark.column];
             const xValue = endpoint === 'x' ? mark.end : xContinuous ? positionValue(xField!, record) : 0;
@@ -319,15 +332,23 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const fade = alpha * (selecting && !selected ? dimmed : 1);
             if (fade < 1) extra.opacity = fade;
             if (spec.mark === 'arc') {
-                if (!Number.isFinite(mark.start)) continue;
                 const radius = Math.max(4, Math.min(columnLeaf.size, rowLeaf.size) / 2 - 10);
-                const shareLabel = mark.magnitudeTotal === undefined ? words.share
-                    : `${words.magnitudeShare ?? words.share} (${format.number(mark.magnitudeTotal)})`;
-                const share = `${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.end - mark.start)}`;
-                items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra, tooltip: `${extra.tooltip}\n${share}` });
+                // A positioned sector can be shared by several records. Its width is not a data share.
+                if (!angleIsPosition) {
+                    const shareLabel = mark.magnitudeTotal === undefined ? words.share
+                        : `${words.magnitudeShare ?? words.share} (${format.number(mark.magnitudeTotal)})`;
+                    extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.end - mark.start)}`;
+                }
+                items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
                 // Inside the slice, where it is wide enough to hold the text.
                 const middle = (mark.start + mark.end) * Math.PI;
-                if (label && mark.end - mark.start >= 0.05) write(label, labelWidth, [{ x: x + Math.sin(middle) * radius * 0.62, y: y - Math.cos(middle) * radius * 0.62 + 4, align: 'center', fill: inkOn(color) }]);
+                if (labelField && mark.end > mark.start) {
+                    const spot: Spot = { x: x + Math.sin(middle) * radius * 0.62, y: y - Math.cos(middle) * radius * 0.62 + 4, align: 'center', fill: inkOn(color) };
+                    // Coincident sectors are drawn in query order. Only the last can
+                    // supply its label, even if that label is missing or too wide.
+                    if (angleIsPosition) sectorLabels.push({ key: `${x}|${y}|${mark.start % 1}`, span: mark.end - mark.start, label, width: labelWidth, spot });
+                    else if (label && mark.end - mark.start >= 0.05) write(label, labelWidth, [spot]);
+                }
             } else if (spec.mark === 'boxplot') {
                 // The box sits in the member step across the value axis. Several colors share the step side by side.
                 const flat = lengthAxis === 'x';
@@ -396,7 +417,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const round = ink.barRadius ?? 0;
                 // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a
                 // neighbour's. A bar on its own is labelled past its end, or just inside the end when there is no room.
-                const piled = mark.stackTotal !== undefined || (Boolean(stackMode(model.plan)) && seriesFields.length > 0);
+                const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
+                    : mark.stackTotal !== undefined || (Boolean(stackMode(model.plan, xField, yField)) && seriesFields.length > 0);
                 const forward = mark.end >= mark.start;
                 // Zero on a log axis is drawn at the edge nearest zero. Test the true end
                 // before giving an in-range bar a minimum half pixel of length inward.
@@ -413,7 +435,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 } else {
                     const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end), thickness = thick(xContinuous ? barAt(columnLeaf) : Math.max(1, columnLeaf.size * metrics.barFill), columnLeaf.size);
                     const height = Math.max(.5, Math.abs(b - a));
-                    bar(x - thickness / 2, logBase && forward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
+                    // At an automatic zero baseline the half-pixel hit target
+                    // must extend into the plotting range to survive clipping.
+                    const inward = aggregateBar && a === b && mark.start === domain[0];
+                    bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
                     if (label) write(label, labelWidth, piled ? [fits && { x, y: (a + b) / 2 + 4, align: 'center', fill: inkOn(color) }]
                         : [{ x, y: forward ? end - 4 : end + 12, align: 'center' }, fits && { x, y: forward ? end + 12 : end - 4, align: 'center', fill: inkOn(color) }]);
@@ -447,6 +472,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 items.push(spec.mark === 'point' && !ink.pointFilled ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: ink.pointStrokeWidth ?? 1.5, ...extra }
                     : { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: color, ...extra });
                 if (label) write(label, labelWidth, [{ x: x + reach, y: y + 4, align: 'left' }, { x, y: y - reach - 1, align: 'center' }, { x: x - reach, y: y + 4, align: 'right' }]);
+            }
+        }
+        if (sectorLabels.length) {
+            // Work from the visible layer down. A sliver with the same start
+            // may leave the centre of an earlier date sector uncovered.
+            const covered = new Map<string, number>();
+            for (const { key, span, label, width, spot } of sectorLabels.reverse()) {
+                const extent = covered.get(key) ?? 0;
+                if (label && span >= 0.05 && span / 2 > extent) write(label, width, [spot]);
+                covered.set(key, Math.max(extent, span));
             }
         }
         if (cellsToPaint.length) {
