@@ -85,3 +85,14 @@ test.each(['color', 'size', 'opacity'] as const)('sparse numeric and time dimens
         }
     }
 });
+
+test.each(['color', 'size', 'opacity'] as const)('sparse boxes and their outliers keep the inferred %s legend slots', async channel => {
+    const data = ['group-2', 'group-10', 'group-11'].flatMap(Region =>
+        (Region === 'group-10' ? ['A'] : ['A', 'B']).flatMap(Cat => [1, 2, 3, 4, 50].map(Sales => ({ Cat, Region, Sales }))));
+    const { model } = await drawn(chart({ columns, rows, [channel]: [dim('Region')] }, raw), data);
+    const order = model.legends[0].entries.map(e => e.label);
+    expect(order).toEqual(['group-10', 'group-11', 'group-2']);
+    const marks = model.panes.flatMap(pane => pane.marks);
+    expect(marks.filter(m => m.outlier)).toHaveLength(5);
+    for (const m of marks) expect(m.slot).toEqual([order.indexOf(m.record.Region), 3]);
+});
