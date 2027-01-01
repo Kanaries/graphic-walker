@@ -108,7 +108,7 @@ describe('chartToWorksheet', () => {
         const header = chartToWorksheet(chart({ rows: [year, mea('Sales')], columns: [dim('Region')] }, { timezoneDisplayOffset: 480 })).spec!;
         expect(header.instances[ids(header.rows)[0]]).toMatchObject({ display: 'discrete', scale: 'time', timeUnit: 'year', timeOffset: -480 * 60000 });
         const axis = chartToWorksheet(chart({ rows: [mea('Sales')], columns: [year] }, { timezoneDisplayOffset: 0 })).spec!;
-        expect(axis.instances[ids(axis.columns)[0]]).toMatchObject({ display: 'continuous', scale: 'time', timeOffset: -0 });
+        expect(axis.instances[ids(axis.columns)[0]]).toMatchObject({ display: 'continuous', scale: 'time', timeUnit: 'year', timeOffset: -0 });
         expect(axis.mark).toBe('line');
     });
     test('a sorted dimension is ordered by the measure across from it, and the limit follows that order', () => {

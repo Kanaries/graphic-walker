@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
-import { Worksheet, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Computation, type Theme, type WorksheetHandle } from '@kanaries/worksheet-renderer';
+import { Worksheet, WorksheetValidationError, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Computation, type Theme, type WorksheetHandle } from '@kanaries/worksheet-renderer';
 import type { IChart } from '../../interfaces';
 import type { NativeRendererProps, NativeUnsupported } from '../nativeTypes';
 import { toWorkflow } from '../../utils/workflow';
@@ -151,8 +151,8 @@ function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onE
 // Says why a chart cannot be drawn here, before anything is mounted or queried: it does not map to a
 // worksheet, or the worksheet does not compile. The editor shows the reason in the chart area.
 function check(chart: IChart): NativeUnsupported | undefined {
-    const { spec, error, empty, viewDimensions, viewMeasures } = chartToWorksheet(chart);
-    if (!spec) return { reason: error ?? 'The chart does not map to a worksheet.', empty };
+    const { spec, error, message, empty, viewDimensions, viewMeasures } = chartToWorksheet(chart);
+    if (!spec) return { reason: error ?? 'The chart does not map to a worksheet.', message, empty };
     try {
         const plan = compileWorksheet(spec);
         // A filter on an aggregated value holds at the grain of the editor's one query. A sheet that draws
@@ -161,9 +161,11 @@ function check(chart: IChart): NativeUnsupported | undefined {
         const { having } = splitWorkflow(toWorkflow(chart.encodings.filters, fields, viewDimensions, viewMeasures, chart.config.defaultAggregated, 'none', chart.config.folds));
         if (having && !drawnAtGrain(plan, having.groupBy)) {
             const names = chart.encodings.filters.filter((f) => f.enableAgg && f.aggName && f.rule).map((f) => f.name);
-            return { reason: `The filter on an aggregated value (${names.join(', ')}) applies to groups of rows, and this chart is not drawn from those groups.` };
+            return { reason: `The filter on an aggregated value (${names.join(', ')}) applies to groups of rows, and this chart is not drawn from those groups.`,
+                message: { key: 'aggregate_filter', values: { fields: names.join(', ') } } };
         }
     } catch (error) {
+        if (error instanceof WorksheetValidationError) return { reason: error.message, message: { key: error.code } };
         return { reason: error instanceof Error ? error.message : String(error) };
     }
 }

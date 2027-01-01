@@ -1,5 +1,5 @@
 export * from './types';
-export { compileAxis, compileWorksheet, executePlan } from './compiler';
+export { compileAxis, compileWorksheet, executePlan, WorksheetValidationError } from './compiler';
 export { metrics, setTextMeasure, tickScale } from './layout';
 export { buildModel } from './model';
 export type { Zoom } from './model';
