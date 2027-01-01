@@ -101,6 +101,8 @@ export interface WorksheetSpec {
      * grain while color, size and opacity separate boxes.
      */
     detail?: string[];
+    /** Fields retained in the query, tooltip, selection and export that do not split paths or encode mark appearance. */
+    tooltip?: string[];
     /**
      * A number sizes a slice. A category gives one sector per distinct member,
      * a date sets the angle from the origin, and a bin sets both bounds.
@@ -122,7 +124,7 @@ export interface WorksheetSpec {
     size?: string;
     /** Makes marks more or less opaque by a field. A dimension gives each member its own step. */
     opacity?: string;
-    /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
+    /** One symbol per distinct result value, including numeric measures. Applies to points, circles, line and trail vertices. */
     shape?: string;
     /** `rows` and `columns` set bounds for each continuous axis on the shelf. Time bounds are display timestamps in ms. A time axis ignores the scale type. */
     scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions };

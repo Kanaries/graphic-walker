@@ -82,12 +82,12 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (!f) throw new Error(`Unknown field instance on ${role}: ${id}`);
         return f;
     };
-    const details = (spec.detail ?? []).map(id => {
-        const f = instance(id, 'Detail');
-        if (f.aggregate && f.display !== 'continuous') throw new Error('Detail takes a dimension or a continuous field, not a discrete aggregate.');
+    const encodingFields = (ids: string[] | undefined, role: string) => (ids ?? []).map(id => {
+        const f = instance(id, role);
+        if (f.aggregate && f.display !== 'continuous') throw new Error(`${role} takes a dimension or a continuous field, not a discrete aggregate.`);
         return f;
     });
-    const encodings = [...details];
+    const encodings = encodingFields(spec.detail, 'Detail');
     if (spec.color) {
         const f = instance(spec.color, 'Color');
         if (f.aggregate && f.display !== 'continuous') throw new Error('Color takes a dimension or a continuous field, not a discrete aggregate.');
@@ -102,7 +102,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     if (spec.shape) {
         const f = instance(spec.shape, 'Shape');
-        if (f.aggregate || f.display !== 'discrete') throw new WorksheetValidationError('shape_dimension', 'Shape takes a dimension.');
+        if (f.aggregate && f.display !== 'continuous') throw new WorksheetValidationError('shape_dimension', 'Use a continuous aggregate or a dimension on Shape.');
         encodings.push(f);
     }
     if (spec.angle && spec.mark === 'arc') {
@@ -110,6 +110,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new WorksheetValidationError('angle_numeric', 'Only a numeric angle can be aggregated.');
         encodings.push(f);
     }
+    // Keep projected values after the drawn measures in the query and CSV.
+    encodings.push(...encodingFields(spec.tooltip, 'Tooltip'));
     const tasks = new Map<string, QueryTask>();
     const bindings: Binding[] = [];
     // Separate projections can arrive in different orders and source rows need not have

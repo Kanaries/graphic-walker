@@ -150,7 +150,7 @@
             "area_axis": "For this area chart, put a measure on one axis and a dimension or date on the other.",
             "arc_axis": "Arc marks take dimensions on rows and columns. The measure goes on angle.",
             "box_raw_channels": "Use unaggregated fields on Color, Size and Opacity for a box plot of individual records.",
-            "shape_dimension": "Shape takes a dimension.",
+            "shape_dimension": "Use a continuous aggregate or a dimension on Shape.",
             "angle_numeric": "Only a numeric angle can be aggregated.",
             "size_date": "Size takes a dimension or a measure, not a date axis.",
             "opacity_date": "Opacity takes a dimension or a measure, not a date axis.",

@@ -226,16 +226,23 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         text = made.id;
     }
     const channels: { size?: string; opacity?: string; shape?: string } = {};
+    // Vega drops unsupported visual channels after the view query has already
+    // grouped and ranked by them. Keep those values without starting new series.
+    const tooltip: string[] = [];
     const unsized = mark === 'area' || mark === 'arc';
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
-        if (channel === 'size' && unsized) notes.push(`Size is not drawn on ${mark} marks.`);
-        else if (channel === 'shape' && mark !== 'point' && mark !== 'circle') notes.push(`Shape is not drawn on ${mark} marks.`);
-        else if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape is ignored: only a dimension picks symbols.`);
-        else {
-            const made = instance(channel, f, 'encoding');
-            if ('error' in made) return result(made);
+        const made = instance(channel, f, 'encoding');
+        if ('error' in made) return result(made);
+        if (channel === 'size' && unsized) {
+            notes.push(`Size is not drawn on ${mark} marks.`);
+            tooltip.push(made.id);
+        } else if (channel === 'shape' && mark !== 'point' && mark !== 'trail' && mark !== 'line') {
+            notes.push(`Shape is not drawn on ${mark} marks.`);
+            tooltip.push(made.id);
+        } else {
+            if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape uses a symbol per distinct value. Use Size to show magnitude.`);
             channels[channel] = made.id;
         }
     }
@@ -366,6 +373,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
         mark, color, detail, text, angle, ...channels,
+        ...(tooltip.length ? { tooltip } : {}),
         ...(fold ? { fold } : {}),
         // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.
         stack: geom === 'trail' || layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,

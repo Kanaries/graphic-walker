@@ -56,7 +56,20 @@ test('shape gives each member of a dimension its own symbol on points and circle
     const m = await model({ ...scatter, mark: 'point', shape: 'segment' }, rows);
     assert.deepEqual(marks(m).map(p => p.symbol), ['circle', 'square', 'triangle-up']);
     assert.ok(marks(m).every(p => p.fill === 'transparent' && p.stroke));
-    assert.throws(() => compileWorksheet({ ...scatter, shape: 'sum' }), /Shape takes a dimension/);
+    const circles = marks(await model({ ...scatter, shape: 'segment' }, rows));
+    assert.deepEqual(circles.map(p => p.symbol), ['circle', 'square', 'triangle-up']);
+    assert.ok(circles.every(p => p.fill !== 'transparent'));
+});
+test('shape maps the distinct aggregate results, keeping the query and the legend in sync', async () => {
+    const data = [...rows, { ...rows[0], qty: 100 }];
+    const spec = { ...scatter, shape: 'qty' };
+    const m = await model(spec, data);
+    assert.deepEqual(m.plan.tasks[0].groupBy, ['product']);
+    assert.deepEqual(m.channels.shape!.members, [50, 100]);
+    assert.deepEqual(marks(m).map(p => p.symbol), ['square', 'circle', 'square']);
+    assert.deepEqual(m.legends[0].entries.map(e => e.label), ['50', '100']);
+    const bad = { ...instances.qty, display: 'discrete' as const };
+    assert.throws(() => compileWorksheet({ ...spec, instances: { ...instances, qty: bad } }), /continuous aggregate/);
 });
 test('each channel gets its own block in the legend strip', async () => {
     const m = await model({ ...scatter, color: 'region', size: 'qty', opacity: 'segment', shape: 'segment' }, rows);

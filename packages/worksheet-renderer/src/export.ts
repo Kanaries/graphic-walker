@@ -17,6 +17,7 @@ export interface ResultTable {
  */
 export function resultTables(plan: Plan, results: Map<string, Row[]>): ResultTable[] {
     const instances = Object.values(plan.spec.instances);
+    const extra = new Set([...(plan.spec.detail ?? []), ...(plan.spec.tooltip ?? []), plan.spec.shape]);
     const shelf = [...plan.rows, ...plan.columns].flatMap(branchFields).filter(f => !f.aggregate).map(f => f.field);
     return [...new Set(plan.bindings.map(binding => binding.taskId))].map(id => {
         const task = plan.tasks.find(t => t.id === id)!;
@@ -26,10 +27,10 @@ export function resultTables(plan: Plan, results: Map<string, Row[]>): ResultTab
         return {
             columns: [
                 ...dimensions.map(field => ({ key: field, label: instances.find(f => f.field === field && !f.aggregate)?.label ?? field })),
-                // A measure repeated on Details may have its own query alias. Export it once,
+                // A measure repeated on Details, Tooltip or Shape can have its own query alias. Export it once,
                 // retaining distinct aggregations and user-provided display names.
-                ...task.measures.filter((f, i, all) => !plan.spec.detail?.includes(f.id) || !all.some((other, j) =>
-                    (j < i || !plan.spec.detail?.includes(other.id)) &&
+                ...task.measures.filter((f, i, all) => !extra.has(f.id) || !all.some((other, j) =>
+                    (j < i || !extra.has(other.id)) &&
                     other.field === f.field && other.aggregate === f.aggregate && other.label === f.label
                 )).map(f => ({ key: resultKey(f), label: f.label })),
             ],

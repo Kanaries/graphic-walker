@@ -159,7 +159,10 @@ describe('chartToWorksheet', () => {
         const box = chartToWorksheet(chart({ ...shelves, size: [dim('Segment')], text: [dim('Segment')] }, { geoms: ['boxplot'], defaultAggregated: false }));
         expect([box.spec!.size, box.spec!.opacity, box.spec!.text].map((id) => box.spec!.instances[id!].field)).toEqual(['Segment', 'Segment', 'Segment']);
         expect(box.notes).toEqual([]);
-        expect(chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] })).notes).toEqual(['Profit on Shape is ignored: only a dimension picks symbols.']);
+        const circle = chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] }));
+        expect(circle.notes).toEqual(['Shape is not drawn on circle marks.']);
+        expect(circle.spec!.shape).toBeUndefined();
+        expect(circle.spec!.tooltip).toEqual(['shape']);
         expect(chartToWorksheet(chart({ color: [dim('Segment')], theta: [mea('Sales')], radius: [mea('Profit')] }, { geoms: ['arc'] })).notes).toEqual(['Not drawn yet: radius.']);
     });
     test('a stored date is shifted to the display time zone by the kind of value it holds', () => {

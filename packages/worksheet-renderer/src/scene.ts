@@ -142,11 +142,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
     };
     const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, angleField?.id, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
+    const tooltipFields = (spec.tooltip ?? []).map(id => spec.instances[id]);
     // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
     const isTrail = spec.mark === 'trail';
-    // A trail's size varies along the same series, even when it is a category.
-    const seriesFields = encodingFields.filter(f => (f.display === 'discrete' || (isTrail && f === colorField && !f.aggregate)) && f !== textField &&
-        (!isTrail || f.id !== spec.size || f.id === spec.color || f.id === spec.opacity || spec.detail?.includes(f.id)));
+    // A vertex symbol can change along a line or trail. Trail width can vary too.
+    const seriesChannels = new Set([spec.color, spec.opacity, ...(spec.detail ?? []), spec.text,
+        isTrail ? undefined : spec.size, isTrail || spec.mark === 'line' ? undefined : spec.shape]);
+    const seriesFields = encodingFields.filter(f => seriesChannels.has(f.id) && f !== textField &&
+        (f.display === 'discrete' || (isTrail && f === colorField && !f.aggregate)));
     const trailWidth = (t: number, scale = sizeScale) => {
         if (!Number.isFinite(t)) return 2;
         const count = scale?.members?.length;
@@ -211,7 +214,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     function drawMarks(pane: Pane) {
         const xField = pane.column.branch.position, yField = pane.row.branch.position;
         const xContinuous = xField?.display === 'continuous', yContinuous = yField?.display === 'continuous';
-        const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields];
+        const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields, ...tooltipFields];
         const dimensions = [...new Map(used.filter(f => !f.aggregate).map(f => [f.field, f])).values()];
         // A field that is on a shelf twice, such as a measure that is both the axis and the label, is described once.
         const distinct = (fields: FieldInstance[]) => fields.filter((f, i) => fields.findIndex(g => g.field === f.field && g.aggregate === f.aggregate) === i);
@@ -317,7 +320,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const sized = Number.isFinite(sizeLevel);
             const opacityLevel = paneOpacity ? level(paneOpacity, record) : NaN;
             const alpha = !Number.isFinite(opacityLevel) ? 1 : opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, opacityLevel))) : opacityAt(opacityLevel);
-            const shapeIndex = shapeScale ? memberIndex(shapeScale, record[shapeScale.field.field] as Value) : -1;
+            const shapeIndex = shapeScale ? memberIndex(shapeScale, record[resultKey(shapeScale.field)] as Value) : -1;
             const symbol = shapeIndex < 0 ? undefined : shapes[shapeIndex % shapes.length];
             const label = labelField && !mark.outlier ? labelOf(record) : '';
             const labelWidth = label ? textWidth(label, 10) : 0;
@@ -487,14 +490,21 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const width = (xContinuous ? 10 : columnLeaf.size - 1) * share, height = (yContinuous ? 10 : rowLeaf.size - 1) * share;
                 bar(x - width / 2, y - height / 2, width, height, color, extra);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
-            } else if (isArea || isTrail) {
-                // Keep each vertex selectable independently of the series outline.
-                const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
-                items.push({ kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined });
-                if (label) write(label, labelWidth, [{ x, y: y - 6, align: 'center' }]);
-            } else if (isLine) {
-                items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
-                if (label) write(label, labelWidth, [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]);
+            } else if (joined) {
+                // Vega draws shape on a symbol layer that shares the trail's size scale.
+                // A transparent stroke keeps narrow vertices easy to pick.
+                if (symbol && !isArea) {
+                    const size = sized ? trailWidth(sizeLevel, paneSize) : 30;
+                    items.push({ kind: 'symbol', layer: 'body', x, y, symbol, size, fill: color,
+                        stroke: 'transparent', strokeWidth: Math.max(0, 8 - Math.sqrt(size)), ...extra });
+                } else if (isLine) items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
+                else {
+                    const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
+                    items.push({ kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined });
+                }
+                if (label) write(label, labelWidth, isLine
+                    ? [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]
+                    : [{ x, y: y - 6, align: 'center' }]);
             } else {
                 const area = !sized ? 44 : sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) : pointArea(sizeLevel), reach = Math.sqrt(area / Math.PI) + 3;
                 // A point is hollow, with a transparent fill so the inside still takes the pointer. A circle is filled.

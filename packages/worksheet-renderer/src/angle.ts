@@ -1,16 +1,9 @@
-import { compareValue, isBin, valueKey } from './keys';
+import { compareOrdinal, isBin, valueKey } from './keys';
 import { fieldTime, periodEnd } from './time';
 import type { FieldInstance, PaneMark, Row, Value } from './types';
 
 export type AnglePosition = (record: Row) => Pick<PaneMark, 'start' | 'end'>;
 export const positionedAngle = (field?: FieldInstance) => field?.display === 'discrete' || field?.scale === 'time' || field?.scale === 'bin';
-
-// Nominal angles follow lexical order (including numeric-looking strings).
-export function compareAngle(a: Value, b: Value) {
-    if (a == null || b == null) return Number(a != null) - Number(b != null);
-    if (typeof a === 'string' && typeof b === 'string') return a < b ? -1 : a > b ? 1 : 0;
-    return compareValue(a, b);
-}
 
 /** Build the angle scale alongside the other channels. Records with the same
  * category or date overlap, so they must retain the query's drawing order. */
@@ -36,7 +29,7 @@ export function angleDomain(field: FieldInstance) {
         },
         resolve(): AnglePosition {
             if (members) {
-                const slots = new Map([...members.values()].sort(compareAngle).map((value, i) => [valueKey(value), i]));
+                const slots = new Map([...members.values()].sort(compareOrdinal).map((value, i) => [valueKey(value), i]));
                 return record => {
                     const i = slots.get(valueKey(record[field.field]))!;
                     return { start: i / slots.size, end: (i + 1) / slots.size };

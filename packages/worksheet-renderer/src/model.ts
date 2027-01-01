@@ -1,5 +1,5 @@
-import { angleDomain, compareAngle, positionedAngle, type AnglePosition } from './angle';
-import { compareValue, pathKey, typed, valueKey } from './keys';
+import { angleDomain, positionedAngle, type AnglePosition } from './angle';
+import { compareOrdinal, compareValue, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
@@ -83,8 +83,10 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Bars placed along a continuous field stack per position, not per pane.
     const other = axis === 'x' ? y : x;
     const along = other?.display === 'continuous' ? other : undefined;
+    // Shape changes the vertex symbols on a connected path without changing its series.
+    const shape = plan.spec.mark === 'trail' || plan.spec.mark === 'line' ? undefined : plan.spec.shape;
     const series = plan.spec.mark === 'boxplot' ? slots?.fields ?? boxChannels(plan.spec)
-        : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.mark === 'trail' ? undefined : plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
+        : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.mark === 'trail' ? undefined : plan.spec.size, plan.spec.opacity, shape, plan.spec.text]
             .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
     const mode = endpoint ? 'normalize' : stackMode(plan, x, y);
     const aggregateBar = isAggregateNumericBar(plan.spec.mark, x, y);
@@ -94,7 +96,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // visual channels can order endpoints without splitting the line itself.
     // Unencoded Details are a grouping key only. At equal visual keys, keep
     // the query order rather than sorting those records by their names.
-    const order = endpoint || stackedBar ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
+    const order = endpoint || stackedBar ? [plan.spec.color, plan.spec.opacity, plan.spec.size, shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
         .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id])
         .filter(f => !stackedBar || !f.aggregate).map(resultKey) : [];
     // Details can distinguish two lines with otherwise identical encodings.
@@ -451,7 +453,11 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
         const scale = channels[channel];
         if (!scale) continue;
         if (scale.members) {
-            list(channel, scale.field.label, scale.members.map((value, i) => ({ label: memberLabel(scale.field, value, format), level: channel === 'shape' ? i : memberLevel(scale, i) })), channel === 'size' ? 22 : 18);
+            list(channel, scale.field.label, scale.members.map((value, i) => ({
+                label: channel === 'shape' && scale.field.display === 'continuous' && scale.field.scale !== 'time' && typeof value === 'number'
+                    ? format.tooltipNumber(value) : memberLabel(scale.field, value, format),
+                level: channel === 'shape' ? i : memberLevel(scale, i),
+            })), channel === 'size' ? 22 : 18);
         } else if (scale.domain) {
             // The ends of the range and the middle are enough to read a size or an opacity against.
             const [low, high] = scale.domain;
@@ -615,7 +621,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const channels: WorksheetModel['channels'] = {};
     const spans = (['size', 'opacity', 'shape'] as const).flatMap(channel => {
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
-        return field ? [{ channel, field, members: new Map<string, Value>(), domain: [Infinity, -Infinity] as [number, number] }] : [];
+        return field ? [{ channel, field, discrete: channel === 'shape' || field.display === 'discrete', members: new Map<string, Value>(), domain: [Infinity, -Infinity] as [number, number] }] : [];
     });
     // Keep categorical groups aligned in legend order across sparse panes. When a
     // channel already heads the members it must not reserve extra width in each step.
@@ -627,10 +633,11 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         if (shared) shared.set(boxKey(groups, record), record);
         angles?.add(record);
         for (const span of spans) {
-            if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
-            else {
-                const raw = record[resultKey(span.field)];
-                if (typeof raw === 'number' && Number.isFinite(raw)) { span.domain[0] = Math.min(span.domain[0], raw); span.domain[1] = Math.max(span.domain[1], raw); }
+            const raw = record[resultKey(span.field)];
+            if (span.discrete) span.members.set(valueKey(raw), raw);
+            else if (typeof raw === 'number' && Number.isFinite(raw)) {
+                span.domain[0] = Math.min(span.domain[0], raw);
+                span.domain[1] = Math.max(span.domain[1], raw);
             }
         }
         if (color?.display === 'discrete') colors.set(valueKey(record[color.field]), record[color.field]);
@@ -641,12 +648,12 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     }
     const angleAt = angles?.resolve();
     const angleOrder = angleAt && angle && angle.field === color?.field
-        ? angle.scale === 'time' ? (a: Value, b: Value) => fieldTime(angle, a) - fieldTime(angle, b) || compareAngle(a, b) : compareAngle
+        ? angle.scale === 'time' ? (a: Value, b: Value) => fieldTime(angle, a) - fieldTime(angle, b) || compareOrdinal(a, b) : compareOrdinal
         : compareValue;
     const palette = source?.colors ?? [...colors.values()].sort(angleOrder);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
-        const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
+        const scale: ChannelScale = span.discrete ? { field: span.field, members: [...span.members.values()].sort(span.channel === 'shape' ? compareOrdinal : compareValue) }
             : { field: span.field, ...continuousRange(span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
