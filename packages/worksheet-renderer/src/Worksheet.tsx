@@ -5,7 +5,6 @@ import { compileWorksheet, executePlan } from './compiler';
 import { valueKey } from './keys';
 import { defaultFont, setTextMeasure } from './layout';
 import type { Formats } from './formats';
-import { memberLabel } from './time';
 import { buildModel, type Zoom } from './model';
 import { withoutAxis, axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
@@ -368,7 +367,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             element.removeEventListener('dblclick', reset);
         };
     }, [zoomable]);
-    const colorField = model?.plan.spec.color ? model.plan.spec.instances[model.plan.spec.color] : undefined;
+    const colorLegend = model?.legends.find(block => block.channel === 'color');
     const report = useRef(onError);
     report.current = onError;
     useEffect(() => { report.current?.(error || ''); }, [error]);
@@ -380,11 +379,11 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             {loading ? 'Querying…' : model ? `${model.panes.length} panes · ${scene.visiblePanes} visible · ${model.rows.leaves.length} × ${model.columns.leaves.length} positions · ${model.plan.tasks.length} query tasks · ${model.panes.reduce((n, p) => n + p.records.length, 0)} marks` : 'Worksheet'}
         </div>
         {/* In a window too narrow for the legend strip the colors are named here instead. */}
-        {model && colorField && scene.legend === 'omitted' ? <div data-testid="worksheet-legend" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', paddingBottom: 6, fontSize: 11 }}>
-            <strong>{colorField.label}</strong>
+        {model && colorLegend && scene.legend === 'omitted' ? <div data-testid="worksheet-legend" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', paddingBottom: 6, fontSize: 11 }}>
+            <strong>{colorLegend.title}</strong>
             {model.colorScale
-                ? <><span>{model.format.ticks(model.colorScale.domain)[0]}</span><span style={{ width: 72, height: 8, borderRadius: 2, background: `linear-gradient(to right, ${[0, .25, .5, .75, 1].map(t => continuousColor(model.colorScale!, model.colorScale!.domain[0] + (model.colorScale!.domain[1] - model.colorScale!.domain[0]) * t, theme, model.plan.spec.mark === 'rect')).join(', ')})` }} /><span>{model.format.ticks(model.colorScale.domain)[1]}</span></>
-                : <>{model.colors.slice(0, 12).map((c, i) => <span key={valueKey(c)}><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: theme.category[i % theme.category.length], marginRight: 4 }} />{memberLabel(colorField, c, model.format)}</span>)}{model.colors.length > 12 ? <span>{model.format.words.more(model.colors.length - 12)}</span> : null}</>}
+                ? <><span>{colorLegend.entries[0].label}</span><span style={{ width: 72, height: 8, borderRadius: 2, background: `linear-gradient(to right, ${[0, .25, .5, .75, 1].map(t => continuousColor(model.colorScale!, model.colorScale!.domain[0] + (model.colorScale!.domain[1] - model.colorScale!.domain[0]) * t, theme, model.plan.spec.mark === 'rect')).join(', ')})` }} />{colorLegend.entries[1] && <span>{colorLegend.entries[1].label}</span>}</>
+                : <>{model.colors.slice(0, 12).map((c, i) => <span key={valueKey(c)}><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: theme.category[i % theme.category.length], marginRight: 4 }} />{colorLegend.entries[i].label}</span>)}{model.colors.length > 12 ? <span>{model.format.words.more(model.colors.length - 12)}</span> : null}</>}
         </div> : null}
         {error ? <p role="alert" style={{ color: '#d92d20' }}>{error}</p> : null}
         {!loading && model && !model.panes.length ? <p>{model.format.words.empty}</p> : null}
