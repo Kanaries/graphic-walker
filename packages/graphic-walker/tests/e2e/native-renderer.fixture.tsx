@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client';
 // Use the published entry point, without manually importing or registering a renderer.
 import { GraphicRenderer, GraphicWalker, PureRenderer, getComputation, type VizSpecStore } from '@kanaries/graphic-walker';
 import type { IReactVegaHandler } from '../../src/vis/react-vega';
-import { emptyEncodings, emptyVisualConfig, emptyVisualLayout } from '../../src/utils/save';
-import type { IChart, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
+import { emptyEncodings, emptyVisualConfig, emptyVisualLayout, initVisualConfig } from '../../src/utils/save';
+import type { IChart, IVisSpec, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
 
 /** Production-package editor with a controlled data source. */
 export interface ChartRequest {
@@ -82,6 +82,19 @@ function chartOf(request: ChartRequest, index: number): IChart {
 
 const params = new URLSearchParams(window.location.search);
 const pure = params.has('pure');
+// A local response lets the real chat and history run without an external request.
+const chat = params.get('chat');
+function chatResponse(): IChart | IVisSpec {
+    const response = chartOf({
+        name: 'Sales by region', rows: ['Region'], columns: ['Sales'], geom: 'bar',
+        renderer: chat === 'native' || chat === 'vega-lite' || chat === 'observable-plot' ? chat : undefined,
+    }, 0);
+    const encodings = { ...response.encodings, latitude: [], longitude: [] };
+    if (chat === 'legacy') {
+        return { visId: response.visId, name: response.name, encodings, config: { ...initVisualConfig(), ...response.config } };
+    }
+    return { ...response, encodings };
+}
 const local = getComputation(data);
 const queries: IDataQueryPayload[] = [];
 let failing = false;
@@ -160,6 +173,7 @@ function mount(defaultRenderer?: IChart['layout']['renderer']) {
                 storeRef={storeRef}
                 fields={params.has('empty') ? [] : [...dimensions, ...measures]}
                 computation={computation}
+                enhanceAPI={chat ? { features: { vlChat: chatResponse } } : undefined}
                 defaultRenderer={defaultRenderer}
                 chart={imported}
                 spec={params.has('spec') ? { position: ['Category', 'Sales'], geomType: ['bar'], aggregate: true } : undefined}

@@ -1,5 +1,5 @@
 import { Resizable } from 're-resizable';
-import React, { forwardRef, useMemo, useContext, useState, useEffect } from 'react';
+import React, { forwardRef, useMemo, useContext, useState } from 'react';
 
 import { PivotTableCore } from '../components/pivotTable';
 import LeafletRenderer, { LEAFLET_DEFAULT_HEIGHT, LEAFLET_DEFAULT_WIDTH } from '../components/leafletRenderer';
@@ -13,8 +13,12 @@ import ObservablePlotRenderer from '@/vis/observable-plot-renderer';
 import { useCompututaion } from '@/store';
 import { useAppRootContext } from '@/components/appRoot';
 import ChartNotice from './chartNotice';
+import { isWorksheetPreview } from './route';
+import { markFilters, useChartRenderer } from './useChartRenderer';
+import { worksheetRenderer } from './native';
+import LoadingLayer from '@/components/loadingLayer';
 
-interface SpecRendererProps {
+export interface SpecRendererProps {
     name?: string;
     vizThemeConfig?: IThemeKey | GWGlobalConfig;
     data: IRow[];
@@ -28,15 +32,38 @@ interface SpecRendererProps {
     onReportSpec?: (spec: string) => void;
     disableCollapse?: boolean;
 }
-/**
- * Sans-store renderer of GraphicWalker.
- * This is a pure component, which means it will not depend on any global state.
- */
+/** The worksheet plans queries from the original data source. Feeding it the
+ * classic renderer's view data would apply filters and aggregates twice. */
+const WorksheetPreview = forwardRef<IReactVegaHandler, Omit<SpecRendererProps, 'data'>>(function WorksheetPreview(
+    { name, layout, draggableFieldState, visualConfig, vizThemeConfig, locale, onGeomClick }, ref
+) {
+    const source = useMemo(() => ({
+        visId: 'preview', name: name ?? '', layout, config: visualConfig, encodings: draggableFieldState,
+    }), [name, layout, visualConfig, draggableFieldState]);
+    const computation = useCompututaion();
+    const { worksheet, route, retry, status, container } = useChartRenderer(source, computation, vizThemeConfig, ref);
+    const Native = worksheetRenderer.component;
+    return (
+        <div ref={container} className="relative h-full w-full overflow-auto" data-testid={route.to === 'native' ? undefined : 'chart-not-drawn'}>
+            {status === 'computing' && <LoadingLayer />}
+            {route.to === 'notice' && <ChartNotice notice={route.notice} onRetry={retry} />}
+            {route.to === 'native' && (
+                <Native
+                    {...worksheet}
+                    locale={locale ?? 'en-US'}
+                    fill={layout.size.mode !== 'auto'}
+                    onMarkClick={onGeomClick && ((mark, event) => onGeomClick(markFilters(mark), event))}
+                />
+            )}
+        </div>
+    );
+});
+
+/** Draw a chart from its own specification without reading the current editor chart. */
 const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
     { name, layout, data, draggableFieldState, visualConfig, onGeomClick, onChartResize, locale, onReportSpec, vizThemeConfig, scales, disableCollapse },
     ref
 ) {
-    // const { draggableFieldState, visualConfig } = vizStore;
     const { geoms, defaultAggregated, coordSystem, timezoneDisplayOffset } = visualConfig;
     const {
         interactiveScale,
@@ -68,7 +95,7 @@ const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
     const sizeChannel = draggableFieldState.size;
     const details = draggableFieldState.details;
     const text = draggableFieldState.text;
-    const format = _format;
+    const format = _format ?? {};
 
     const isPivotTable = geoms[0] === 'table';
     // Why the table could not be built, shown in its place. Without this a failed table is a blank area.
@@ -120,12 +147,7 @@ const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
         return config;
     }, [themeConfig, mediaTheme, zeroScale, resolve, background, format.normalizedNumberFormat, format.numberFormat, format.timeFormat]);
 
-    // An ordinary chart set to the worksheet renderer, in a place that only has the renderers below.
-    const nativeMissing = !isPivotTable && coordSystem !== 'geographic' && layout.renderer === 'native';
-    useEffect(() => {
-        // Nothing is drawn, so the host must not take the chart for a finished one.
-        if (nativeMissing) appRootRef.current?.updateRenderStatus('error');
-    }, [nativeMissing, data, appRootRef]);
+    const native = isWorksheetPreview(visualConfig, layout);
 
     if (isPivotTable) {
         return (
@@ -167,7 +189,7 @@ const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
     return (
         <Resizable
             className={enableResize ? 'border-primary border-2 max-h-screen max-w-[100vw]' : 'max-h-screen max-w-[100vw]'}
-            style={{ padding: '12px' }}
+            style={{ padding: native ? 0 : '12px' }}
             onResizeStop={(e, direction, ref, d) => {
                 onChartResize?.(size.width + d.width, size.height + d.height);
             }}
@@ -202,6 +224,8 @@ const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
                           width: LEAFLET_DEFAULT_WIDTH + 'px',
                           height: LEAFLET_DEFAULT_HEIGHT + 'px',
                       }
+                    : native
+                    ? { width: '100%', height: Math.max(176, size.height) }
                     : { width: 'auto', height: 'auto' }
             }
         >
@@ -217,8 +241,18 @@ const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
                     scale={scale}
                 />
             )}
-            {/* The worksheet renderer is mounted by the editor's renderer switch, not here. A chart that asks for it is not drawn by another renderer in its place. */}
-            {nativeMissing && <ChartNotice notice={{ state: 'failed', reason: '' }} />}
+            {native && (
+                <WorksheetPreview
+                    ref={ref}
+                    name={name}
+                    draggableFieldState={draggableFieldState}
+                    visualConfig={visualConfig}
+                    layout={layout}
+                    vizThemeConfig={vizThemeConfig}
+                    locale={locale}
+                    onGeomClick={onGeomClick}
+                />
+            )}
             {!isSpatial && layout.renderer !== 'observable-plot' && layout.renderer !== 'native' && (
                 <ReactVega
                     name={name}
