@@ -196,11 +196,26 @@ test('a histogram projects both bounds of each interval through the scale', asyn
     }
 });
 
-test('a log interval collapsed outside its valid domain does not become a constant bar', async () => {
-    const data = [{ bin: [0, 10], value: 1 }, { bin: [10, 20], value: 2 }, { bin: [20, 30], value: 3 }];
-    const m = await model({ ...histogram, scales: { columns: { type: 'log' } } }, data);
-    const bars = fullScene(m).items.filter(p => p.selection);
-    assert.deepEqual(bars.map(bar => bar.selection!.values.bin), [[10, 20], [20, 30]]);
+test('log intervals touching zero keep a finite projected span unless explicitly clipped', async () => {
+    for (const sign of [1, -1]) {
+        const data = [[0, 10], [10, 20], [20, 30]].map(([low, high]) =>
+            ({ bin: sign === 1 ? [low, high] : [-high, -low], value: 1 }));
+        const m = await model({ ...histogram, scales: { columns: { type: 'log' } } }, data);
+        const bars = fullScene(m).items.filter(p => p.selection);
+        assert.equal(bars.length, 3);
+        const first = bars.find(bar => (bar.selection!.values.bin as number[]).includes(0))!;
+        assert.ok(Number.isFinite(first.x) && first.width! > 12);
+        const fixed = await model({ ...histogram, scales: { columns: { type: 'log', ...(sign === 1 ? { min: 10 } : { max: -10 }) } } }, data);
+        assert.equal(fullScene(fixed).items.filter(p => p.selection).length, 2);
+    }
+});
+
+test('a missing bin is exported without changing the color or size ranges', async () => {
+    const data = [{ bin: null, value: 500 }, { bin: [10, 20], value: 2 }, { bin: [20, 30], value: 3 }];
+    const m = await model({ ...histogram, color: 'sum', size: 'sum', scales: { size: { independent: true } } }, data);
+    assert.equal(m.panes[0].records.length, 3);
+    assert.deepEqual(m.colorScale!.domain, [2, 3]);
+    assert.deepEqual(m.panes[0].domains!.size, [2, 3]);
 });
 
 test('a histogram keeps the full source interval for a partially clipped bar', async () => {

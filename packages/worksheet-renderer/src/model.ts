@@ -218,7 +218,11 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
                 // Count real values only. The zero where a bar starts is not an omitted record.
                 if (log) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             }
-            for (const v of bin ? raw : spans && carriesValue ? [mark.start, mark.end] : [value]) {
+            // Zero cannot be a log endpoint. Reserve one decade from the nonzero
+            // edge for the interval touching zero, on either side of the axis.
+            const edges = bin && log && (raw[0] === 0 || raw[1] === 0)
+                ? [raw[0] || raw[1] / 10, raw[1] || raw[0] / 10] : raw;
+            for (const v of bin ? edges : spans && carriesValue ? [mark.start, mark.end] : [value]) {
                 if (!Number.isFinite(v) || (log && v === 0)) continue;
                 const range = log && v < 0 ? log.extent : extent;
                 range[0] = Math.min(range[0], v);
@@ -484,7 +488,12 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
         return field ? [{ channel, field, members: new Map<string, Value>(), domain: [Infinity, -Infinity] as [number, number] }] : [];
     });
+    const missingBin = (record: Row, row: AxisBranch, column: AxisBranch) =>
+        (row.position?.scale === 'bin' && !isBin(record[row.position.field]))
+        || (column.position?.scale === 'bin' && !isBin(record[column.position.field]));
+    const binned = [...plan.rows, ...plan.columns].some(branch => branch.position?.scale === 'bin');
     for (const cell of cells.values()) for (const { record } of cell.items) {
+        if (binned && missingBin(record, rowGroups.get(cell.row)!.branch, columnGroups.get(cell.column)!.branch)) continue;
         for (const span of spans) {
             if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
             else {
@@ -534,6 +543,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         for (const pane of panes) {
             const own: [number, number] = [Infinity, -Infinity];
             for (const record of pane.records) {
+                if (binned && missingBin(record, pane.row.branch, pane.column.branch)) continue;
                 const raw = record[resultKey(field)];
                 if (typeof raw === 'number' && Number.isFinite(raw)) { own[0] = Math.min(own[0], raw); own[1] = Math.max(own[1], raw); }
             }
