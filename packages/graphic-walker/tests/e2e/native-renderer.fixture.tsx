@@ -163,6 +163,7 @@ const chat = params.get('chat');
 function chatResponse(): IChart | IVisSpec {
     const response = chartOf({
         name: 'Sales by region', rows: ['Region'], columns: ['Sales'], geom: 'bar',
+        ...(params.has('palette') && { useSvg: true, color: ['Region'] }),
         renderer: chat === 'native' || chat === 'vega-lite' || chat === 'observable-plot' ? chat : undefined,
     }, 0);
     const encodings = { ...response.encodings, latitude: [], longitude: [] };
