@@ -79,6 +79,7 @@
         "title": "Explain Data",
         "loading": "Analyzing...",
         "empty": "No significant patterns found",
+        "noGroup": "This selection does not identify a group. Drag a dimension to Color, then click a group in the chart.",
         "detail": {
             "empty": "Select an insight on the left"
         },
