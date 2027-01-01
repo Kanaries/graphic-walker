@@ -30,12 +30,13 @@ for (const [renderer, fixture, groups] of fixtures) test(`Interpret Data labels 
     const bars = renderer === 'native' ? page.getByTestId('worksheet-scroll').locator('svg .mark-rect').nth(1).locator('path')
         : page.locator('.vega-embed svg .mark-rect.role-mark path');
     await expect(bars).toHaveCount(groups.length);
-    const dialog = page.getByRole('dialog', { name: 'Explain Data' });
+    const dialog = page.getByRole('dialog', { name: 'Explain Data', exact: true });
     for (const [sales, value, label] of groups) {
         const start = await page.evaluate(() => window.gw.queries().length);
         await bars.and(page.locator(`[aria-label*="sum(Sales): ${sales}"]`)).click();
         await page.getByText('Interpret Data', { exact: true }).click();
         await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+        await expect(dialog).toHaveAccessibleDescription(label);
         expect(await page.evaluate(() => window.gw.selected().Region)).toEqual(value);
         await expect.poll(() => page.evaluate(start => window.gw.queries().slice(start).flatMap(query =>
             query.workflow.flatMap(step => step.type === 'filter' ? step.filters.flatMap(f =>

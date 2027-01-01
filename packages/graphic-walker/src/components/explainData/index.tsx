@@ -405,7 +405,7 @@ const ExplainData: React.FC<{
                     <div className="border-b px-6 py-4">
                         <DialogTitle>{t('explain.title')}</DialogTitle>
                         {selectedMarkSummary && (
-                            <div className="mt-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-sm text-muted-foreground">{selectedMarkSummary}</div>
+                            <DialogDescription className="mt-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words">{selectedMarkSummary}</DialogDescription>
                         )}
                         {results.length > 0 && (
                             <OverviewChips counts={insightCounts} total={totalInsights} activeType={activeType} onSelect={setActiveType} />
