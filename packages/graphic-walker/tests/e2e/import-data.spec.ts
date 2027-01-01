@@ -17,9 +17,10 @@ async function upload(page: Page, name = 'sales.csv', text = CSV): Promise<Locat
     const dialog = page.getByRole('dialog');
     await dialog.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
     await expect(dialog.getByRole('button', { name: 'Use This Dataset' })).toBeVisible();
-    // The actions render before the async table rows. The centered dialog
-    // moves again as those rows arrive, even when the button is visible.
+    // The centered dialog can move after the buttons appear. Let the
+    // independent row and count queries populate the preview before clicking.
     await expect(dialog.locator('tbody[aria-busy="false"] tr').first()).toBeVisible();
+    await expect(dialog.getByRole('navigation', { name: 'Pagination' })).toBeVisible();
     await waitForAnimations(dialog);
     return dialog;
 }
