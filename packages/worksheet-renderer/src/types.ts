@@ -18,8 +18,9 @@ export interface FieldInstance {
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
      * calendar axis; a discrete one labels its members as dates instead of raw values.
+     * 'bin' positions a mark between the two numeric bounds of a [lower, upper] pair.
      */
-    scale?: 'linear' | 'time';
+    scale?: 'linear' | 'time' | 'bin';
     /** For a discrete time field: the calendar unit its members were truncated to, which picks the label. A full date without it. */
     timeUnit?: TimeUnit;
     /**
@@ -99,7 +100,11 @@ export interface WorksheetSpec {
      * grain while color, size and opacity separate boxes.
      */
     detail?: string[];
-    /** The measure that sizes the slices of arc marks. Without it every slice gets the same share. */
+    /**
+     * A number sizes a slice. A category gives one sector per distinct member,
+     * a date sets the angle from the origin, and a bin sets both bounds.
+     * Without angle every record gets the same share.
+     */
     angle?: string;
     /**
      * The value written by text marks; without it a text mark shows the measure it is positioned
@@ -125,6 +130,7 @@ export interface WorksheetSpec {
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
      * the pile, so every pile runs from 0 to 100%. 'center' stacks them end to end with the
      * pile centered on zero. Both of those pile magnitudes, whatever the sign.
+     * Lines, points, circles, ticks and text use the cumulative endpoint for 'normalize'.
      */
     stack?: boolean | 'normalize' | 'center';
     /**
@@ -141,8 +147,9 @@ export interface WorksheetSpec {
     /**
      * Keeps only the first `rows` records of each result, as a query limit does. With `by`
      * the records are first ordered by that field, which makes it a top or bottom N.
+     * Ties use each instance in `thenBy` in turn, in the same direction.
      */
-    limit?: { rows: number; by?: string; direction?: 'ascending' | 'descending' };
+    limit?: { rows: number; by?: string; thenBy?: string[]; direction?: 'ascending' | 'descending' };
     /** Where the innermost column headers go. By default at the bottom when rows carry a value axis, as in Tableau. */
     innerColumnHeader?: 'top' | 'bottom';
     filters?: { field: string; values: Value[] }[];

@@ -34,6 +34,8 @@ export const metrics = {
     /** Space for a box and its gap. Even a box at the lowest size level must be wider than its whisker. */
     boxSlotMin: 3,
     sizedBoxSlotMin: 6,
+    /** Width of a bar positioned by a second aggregate. */
+    aggregateBarWidth: 5,
 };
 
 // A negative log range has a data value at both ends. Split the existing padding
@@ -121,8 +123,11 @@ export function tickScale(min: number, max: number, pixels: number, gap: number,
     const unit = raw / power;
     // Geometric midpoints between 1, 2, 5 and 10 pick the step nearest to the wanted spacing.
     const step = (unit < Math.SQRT2 ? 1 : unit < Math.sqrt(10) ? 2 : unit < Math.sqrt(50) ? 5 : 10) * power;
+    const first = Math.ceil(min / step - 1e-9), last = Math.floor(max / step + 1e-9);
+    // Two aggregates can be just one floating-point unit apart. At that scale i++ may never advance.
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return { domain: [min, max], ticks: [min, max] };
     const ticks: number[] = [];
-    for (let i = Math.ceil(min / step - 1e-9); i <= Math.floor(max / step + 1e-9); i++) ticks.push(Number((i * step).toPrecision(12)));
+    for (let i = first; i <= last; i++) ticks.push(Number((i * step).toPrecision(12)));
     return { domain: [min, max], ticks };
 }
 

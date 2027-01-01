@@ -45,16 +45,23 @@ export function isRawNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, 
     return mark === 'bar' && isRawNumber(x) && isRawNumber(y);
 }
 
+export function isAggregateNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): boolean {
+    return mark === 'bar' && !!x?.aggregate && !!y?.aggregate && x.scale !== 'time' && y.scale !== 'time';
+}
+
 /**
- * Two raw numeric axes place vertical bars at X. When one continuous axis is
- * aggregated, that axis supplies the length and the other supplies the position.
+ * Two raw or two aggregated numbers place vertical bars at X. With just one
+ * aggregate that axis supplies the length and the other supplies the position.
  */
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
-    if (isRawNumericBar(mark, x, y)) return 'y';
+    if (isRawNumericBar(mark, x, y) || isAggregateNumericBar(mark, x, y)) return 'y';
     const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
     // A box plot summarises the quantitative axis when paired with a date.
     // For two numbers or two dates, group by x and summarise y.
     if (mark === 'boxplot' && xContinuous && yContinuous) return y!.scale === 'time' && x!.scale !== 'time' ? 'x' : 'y';
+    // Without a quantitative axis, a timestamp is the position of a short
+    // bar. It cannot supply a length or be added to another timestamp.
+    if (mark === 'bar' && !(xContinuous && x!.scale !== 'time') && !(yContinuous && y!.scale !== 'time')) return;
     if (xContinuous && yContinuous) return y!.aggregate && !x!.aggregate ? 'y' : 'x';
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
 }
@@ -94,7 +101,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     if (spec.angle && spec.mark === 'arc') {
         const f = instance(spec.angle, 'Angle');
-        if (f.display !== 'continuous' || f.scale === 'time') throw new Error('Angle takes a measure.');
+        if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new Error('Only a numeric angle can be aggregated.');
         encodings.push(f);
     }
     const tasks = new Map<string, QueryTask>();
@@ -115,7 +122,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     for (const row of rows) for (const column of columns) {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
         const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
-        if (!rawBar && (spec.mark === 'bar' || spec.mark === 'area') && (!continuous.length || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
+        const aggregateBar = isAggregateNumericBar(spec.mark, column.position, row.position);
+        if (!rawBar && !aggregateBar && (spec.mark === 'bar' || spec.mark === 'area') && ((spec.mark === 'area' && !continuous.length) || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
             throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }
         if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
@@ -133,7 +141,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         // A host in raw mode requests those fields per row, as it does for points.
         const rawBox = spec.mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
         const raw = (rawBar && !used.some(f => f.aggregate)) || rawBox;
-        if (spec.mark === 'boxplot' && raw && encodings.some(f => f.aggregate)) {
+        // Only fields used to split boxes have to exist on each raw observation.
+        if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
             throw new Error('A box plot of individual records takes unaggregated fields on its channels.');
         }
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
@@ -142,17 +151,23 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
             task = { id, groupBy, measures: [], raw, payload: { workflow: [] } };
             tasks.set(id, task);
         }
-        for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
+        if (!raw) for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
         bindings.push({ row, column, taskId: id });
     }
     // A row limit applies to the records that become marks, never to the values that only order members.
     const limit = spec.limit && spec.limit.rows > 0 ? spec.limit : undefined;
-    const limitBy = limit?.by ? instance(limit.by, 'Limit') : undefined;
-    const limited = new Map<string, FieldInstance | undefined>();
+    const limitBy = limit?.by ? [limit.by, ...(limit.thenBy ?? [])].map(id => instance(id, 'Limit')) : [];
+    const limited = new Map<string, string[]>();
     if (limit) for (const task of tasks.values()) {
-        // An aggregate joins the query; a plain field can order the rows only where it is part of the grain.
-        if (limitBy?.aggregate && !task.raw && !task.measures.some(m => m.id === limitBy.id)) task.measures.push(limitBy);
-        limited.set(task.id, limitBy && (limitBy.aggregate ? !task.raw : task.groupBy.includes(limitBy.field)) ? limitBy : undefined);
+        const keys: string[] = [];
+        for (const field of limitBy) {
+            // An aggregate can join a grouped query. A plain field must be part of the grain.
+            // Stop at the first unavailable key so the next one cannot take its place.
+            if (field.aggregate ? task.raw : !task.groupBy.includes(field.field)) break;
+            if (field.aggregate && !task.measures.some(m => m.id === field.id)) task.measures.push(field);
+            keys.push(resultKey(field));
+        }
+        limited.set(task.id, keys);
     }
     // Members ordered by a measure need that measure per member, at the grain of the member's own
     // axis path. Where a query of that grain already exists the measure joins it.
@@ -182,11 +197,12 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     for (const task of tasks.values()) {
         // Alias collisions must fail before dispatch rather than overwrite grouped data.
         if (task.measures.some(m => task.groupBy.includes(resultKey(m)))) throw new Error('A source field conflicts with a reserved worksheet result alias.');
+        const by = limited.get(task.id);
         task.payload = { workflow: [
             ...(spec.filters?.length ? [{ type: 'filter' as const, filters: spec.filters.map(f => ({ fid: f.field, rule: { type: 'one of' as const, value: f.values } })) }] : []),
             { type: 'view', query: [task.raw ? { op: 'raw', fields: task.groupBy } : { op: 'aggregate', groupBy: task.groupBy,
                 measures: task.measures.map(m => ({ field: m.field, agg: m.aggregate!, asFieldKey: resultKey(m) })) }] },
-            ...(limited.get(task.id) ? [{ type: 'sort' as const, by: [resultKey(limited.get(task.id)!)], sort: limit!.direction ?? 'ascending' }] : []),
+            ...(by?.length ? [{ type: 'sort' as const, by, sort: limit!.direction ?? 'ascending' }] : []),
         ], ...(limited.has(task.id) ? { limit: limit!.rows } : {}) };
         if (spec.fold) planFold(task, spec.fold, task.id.startsWith('order:'));
     }

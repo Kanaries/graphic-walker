@@ -30,7 +30,7 @@ import VisualConfig from './components/visualConfig';
 import ExplainData from './components/explainData';
 import GeoConfigPanel from './components/leafletRenderer/geoConfigPanel';
 import AskViz from './components/askViz';
-import { renderSpec } from './store/visualSpecStore';
+import { useSpecProps } from './store/useSpecProps';
 import FieldsContextWrapper from './fields/fieldsContext';
 import { useDataSource } from './utils/useDataSource';
 import LogPanel from './fields/datasetFields/logPanel';
@@ -45,8 +45,6 @@ import { classNames, cn, parseErrorMessage } from './utils';
 import { VizEmbedMenu } from './components/embedMenu';
 import DataBoard from './components/dataBoard';
 import SideResize from './components/side-resize';
-import { VegaliteMapper } from './lib/vl2gw';
-import { newChart } from './models/visSpecHistory';
 import ComputedFieldDialog from './components/computedField';
 import { VizAppContext } from './store/context';
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs';
@@ -75,9 +73,6 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
         toolbar,
         geographicData,
         computationTimeout = 60000,
-        spec,
-        chart,
-        vlSpec,
         onError,
         hideSegmentNav,
         hideProfiling,
@@ -106,31 +101,7 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
         }
     }, [vizStore, geographicData]);
 
-    useEffect(() => {
-        if (spec) {
-            vizStore.replaceNow(renderSpec(spec, vizStore.meta, vizStore.currentVis.name ?? 'Chart 1', vizStore.currentVis.visId));
-        }
-    }, [spec, vizStore]);
-
-    useEffect(() => {
-        if (chart) {
-            vizStore.importCode(chart);
-        }
-    }, [chart, vizStore]);
-
-    useEffect(() => {
-        if (vlSpec) {
-            const emptyChart = newChart(vizStore.meta, '');
-            vizStore.replaceNow(
-                VegaliteMapper(
-                    vlSpec,
-                    [...emptyChart.encodings.dimensions, ...emptyChart.encodings.measures],
-                    vizStore.currentVis.visId,
-                    vizStore.currentVis.name ?? 'Chart 1'
-                )
-            );
-        }
-    }, [vlSpec, vizStore]);
+    useSpecProps(vizStore, props);
 
     const rendererRef = useRef<IReactVegaHandler>(null);
 

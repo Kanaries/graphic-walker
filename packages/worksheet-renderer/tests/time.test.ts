@@ -75,10 +75,10 @@ test('bars along a date axis keep one width, stack per date and are not cut at t
     const march = bars.find(b => b.selection!.values.region === 'E' && b.selection!.values.date.startsWith('2024-03'))!;
     assert.ok(march.x > january[0].x + january[0].width!, 'neighbouring dates do not touch');
 });
-test('bars need exactly one measure axis', () => {
+test('bar axes support categorical cells, dates with measures and dual aggregates', () => {
     const two = { ...base, instances: { ...instances, ...fields([], { mean: ['value', 'mean'] }) } };
-    assert.throws(() => compileWorksheet({ ...two, rows: field('sum'), columns: field('mean'), mark: 'bar' }), /one measure axis/);
-    assert.throws(() => compileWorksheet({ ...base, rows: field('region'), columns: field('segment'), mark: 'bar' }), /one measure axis/);
+    assert.doesNotThrow(() => compileWorksheet({ ...two, rows: field('sum'), columns: field('mean'), mark: 'bar' }));
+    assert.doesNotThrow(() => compileWorksheet({ ...base, rows: field('region'), columns: field('segment'), mark: 'bar' }));
     assert.doesNotThrow(() => compileWorksheet({ ...base, rows: field('sum'), columns: field('date'), mark: 'bar' }));
 });
 

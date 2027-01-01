@@ -7,6 +7,7 @@ import type { ChartRequest } from './native-renderer.fixture';
 const bars: ChartRequest = { name: 'Bars', renderer: 'native', rows: ['Region'], columns: ['Sales'] };
 const levels: ChartRequest = { name: 'Levels', renderer: 'native', rows: ['Region', 'Category', 'Subcategory'], columns: ['f_ratio'] };
 const betweenMeasures: ChartRequest = { name: 'Between measures', renderer: 'native', geom: 'bar', rows: ['Sales'], columns: ['Cost'] };
+const noBoxValues: ChartRequest = { name: 'No box values', renderer: 'native', geom: 'boxplot', rows: ['Region'], columns: ['Category'] };
 const renderers = ['vega-lite', 'observable-plot', 'native'] as const;
 
 async function open(page: Page, charts: ChartRequest[]) {
@@ -87,15 +88,35 @@ async function nothingDrawn(page: Page) {
     await expect(map(page)).toHaveCount(0);
 }
 
-test('R1: a chart the worksheet renderer cannot draw says why and is not drawn by another renderer', async ({ page }) => {
+test('a bar between two measures queries both aggregates and exports a worksheet', async ({ page }) => {
     await open(page, [betweenMeasures]);
+    await expect(sheet(page)).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+    await expect(vega(page)).toHaveCount(0);
+    await expect(plot(page)).toHaveCount(0);
+    await expect.poll(() => status(page)).toBe('idle');
+    const asked = await page.evaluate(() => window.gw.queries().flatMap((q) => q.workflow).flatMap((step) => (step.type === 'view' ? step.query : [])));
+    expect(asked).toContainEqual({
+        op: 'aggregate', groupBy: [], measures: [
+            { field: 'Sales', agg: 'sum', asFieldKey: '__ws_rowm0' },
+            { field: 'Cost', agg: 'sum', asFieldKey: '__ws_columnm0' },
+        ],
+    });
+    const chart = await page.evaluate(() => window.gw.host.exportChart());
+    expect(chart).toMatchObject({ title: 'Between measures', chartType: 'worksheet', images: 1 });
+    expect(chart.data).toContain('sum(Sales)');
+    expect(chart.data).toContain('sum(Cost)');
+});
+
+test('R1: a chart the worksheet renderer cannot draw says why and is not drawn by another renderer', async ({ page }) => {
+    await open(page, [noBoxValues]);
     await expect(notice(page)).toHaveAttribute('data-state', 'unsupported');
-    await expect(page.getByTestId('chart-notice-reason')).toContainText('Bar marks need one measure axis');
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('A box plot needs exactly one measure axis');
     await nothingDrawn(page);
     const [chart] = await saved(page);
     expect(chart.layout.renderer).toBe('native');
-    expect(chart.config.geoms).toEqual(['bar']);
-    expect(shelves(chart)).toEqual({ rows: ['Sales'], columns: ['Cost'] });
+    expect(chart.config.geoms).toEqual(['boxplot']);
+    expect(shelves(chart)).toEqual({ rows: ['Region'], columns: ['Category'] });
     await expect.poll(() => status(page)).toBe('error');
     expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ images: 0 });
     // The same shelves under a mark type it draws: the notice goes and the sheet comes, with no reload.
@@ -225,7 +246,7 @@ test('M2: an ordinary chart turned into a map and back keeps its renderer', asyn
 });
 
 test('H1: the host switches and exports charts across renderers, and a chart that is not drawn exports no image', async ({ page }) => {
-    await open(page, [bars, { name: 'Vega bars', renderer: 'vega-lite', rows: ['Region'], columns: ['Sales'] }, betweenMeasures, levels]);
+    await open(page, [bars, { name: 'Vega bars', renderer: 'vega-lite', rows: ['Region'], columns: ['Sales'] }, noBoxValues, levels]);
     await expect(sheet(page)).toBeVisible();
     expect(await page.evaluate(() => [window.gw.host.chartCount(), window.gw.host.chartIndex()])).toEqual([4, 0]);
 
@@ -265,6 +286,86 @@ test('release default: new and unspecified charts use the bundled worksheet rend
     await expect.poll(() => status(page)).toBe('idle');
     expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ chartType: 'worksheet', images: 1 });
 });
+
+for (const component of ['viewer', 'editor']) {
+    test(`${component} uses the host default on import and respects explicit per-chart choices`, async ({ page }) => {
+        await page.goto(`/tests/e2e/native-renderer.html?${component}&vega&import`);
+        await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await expect(vega(page)).toBeVisible();
+        await expect.poll(() => status(page)).toBe('idle');
+        expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Imported', chartType: 'vega', images: 1 });
+        expect((await saved(page))[0].layout.renderer).toBe('vega-lite');
+
+        await page.evaluate((chart) => window.gw.load([chart]), bars);
+        await expect(sheet(page)).toBeVisible();
+        await expect.poll(() => status(page)).toBe('idle');
+        expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Bars', chartType: 'worksheet', images: 1 });
+        expect((await saved(page))[0].layout.renderer).toBe('native');
+    });
+    test(`${component} imports a controlled chart using a new keepAlive host default`, async ({ page }) => {
+        await page.goto(`/tests/e2e/native-renderer.html?${component}&keepAlive&import`);
+        await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await expect(sheet(page)).toBeVisible();
+        await expect.poll(() => status(page)).toBe('idle');
+        expect((await saved(page))[0].layout.renderer).toBe('native');
+        await page.evaluate(() => window.gw.remount('vega-lite'));
+        await expect(vega(page)).toBeVisible();
+        await expect.poll(() => status(page)).toBe('idle');
+        expect((await saved(page))[0].layout.renderer).toBe('vega-lite');
+        expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Imported', chartType: 'vega', images: 1 });
+    });
+
+    for (const prop of ['spec', 'vlSpec']) {
+        test(`the ${component} maps ${prop} using the host's renderer and keeps the chart identity`, async ({ page }) => {
+            await page.goto(`/tests/e2e/native-renderer.html?${component}&vega&${prop}`);
+            await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+            await expect(vega(page)).toBeVisible();
+            await expect.poll(() => status(page)).toBe('idle');
+            const [chart] = await saved(page);
+            expect(chart.layout.renderer).toBe('vega-lite');
+            expect(shelves(chart)).toEqual({ rows: ['Sales'], columns: ['Category'] });
+            expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Chart 1', chartType: 'vega', images: 1 });
+        });
+    }
+}
+
+test('a failed imported chart reports an error and a successful replacement recovers', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?viewer&vega');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => {
+        window.gw.failQueries(true);
+        window.gw.load([{ name: 'Offline', rows: ['Region'], columns: ['Sales'] }]);
+    });
+    await expect.poll(() => status(page)).toBe('error');
+    expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ images: 0 });
+    await page.evaluate(() => {
+        window.gw.failQueries(false);
+        window.gw.load([{ name: 'Online', rows: ['Region'], columns: ['Sales'] }]);
+    });
+    await expect.poll(() => status(page)).toBe('idle');
+    expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Online', chartType: 'vega', images: 1 });
+});
+
+for (const [expected, chart] of [
+    ['idle', { name: 'Empty', renderer: 'native' }],
+    ['error', { ...levels, renderer: 'vega-lite' }],
+] as const) {
+    test(`a late Vega query cannot overwrite a chart's final ${expected} status`, async ({ page }) => {
+        await page.goto('/tests/e2e/native-renderer.html?viewer&vega&import&hold');
+        await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await expect.poll(() => status(page)).toBe('computing');
+        await page.evaluate((next) => window.gw.load([next]), chart);
+        await expect(page.getByTestId('chart-not-drawn')).toHaveCount(1);
+        await expect.poll(() => status(page)).toBe(expected);
+        // Finish the previous renderer's outstanding computation after the switch.
+        await page.evaluate(async () => {
+            await window.gw.releaseQueries();
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+        });
+        expect(await status(page)).toBe(expected);
+        expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ images: 0, data: '' });
+    });
+}
 
 test('release default: PureRenderer renders and exports a worksheet without a renderer setting', async ({ page }) => {
     await page.goto('/tests/e2e/native-renderer.html?pure=1');

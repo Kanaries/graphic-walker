@@ -1,9 +1,10 @@
+import { angleDomain, compareAngle, positionedAngle, type AnglePosition } from './angle';
 import { compareValue, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
-import { memberLabel, positionValue, timeScale } from './time';
-import { branchFields, isRawNumericBar, valueAxis } from './compiler';
+import { fieldTime, memberLabel, positionValue, timeScale } from './time';
+import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
@@ -15,11 +16,26 @@ function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDra
     return { id: JSON.stringify([branch.id, pathKey(axis, path)]), groupId, branch, path, kind: 'band' };
 }
 
-/** How marks that share a position pile up. Only bars and areas do. */
-export function stackMode(plan: Plan): false | 'stack' | 'normalize' | 'center' {
+/** Non-interval marks use the cumulative endpoint of an explicit normalized stack.
+ * With two quantitative channels the legacy encoding stacks X first. */
+export function normalizedAxis(spec: WorksheetSpec, x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
+    if (spec.stack !== 'normalize' || !['point', 'circle', 'tick', 'line', 'text'].includes(spec.mark)) return;
+    const quantitative = (f?: FieldInstance) => f?.display === 'continuous' && f.scale !== 'time';
+    const axis = quantitative(x) ? 'x' : quantitative(y) ? 'y' : undefined;
+    if (!axis) return;
+    // Vega-Lite suppresses the stack transform on non-linear value scales.
+    const type = spec.scales?.[axis === 'x' ? 'columns' : 'rows']?.type;
+    return type && type !== 'linear' ? undefined : axis;
+}
+
+/** Bars and areas represent the full interval of a stack. */
+export function stackMode(plan: Plan, x?: AxisBranch['position'], y?: AxisBranch['position']): false | 'stack' | 'normalize' | 'center' {
     const { mark, stack } = plan.spec;
     if ((mark !== 'bar' && mark !== 'area') || stack === false) return false;
-    return stack === 'normalize' || stack === 'center' ? stack : 'stack';
+    if (stack === 'normalize' || stack === 'center') return stack;
+    // With two aggregates a non-linear length scale shows individual values from the same baseline.
+    if (isAggregateNumericBar(mark, x, y) && (plan.spec.scales?.rows?.type ?? 'linear') !== 'linear') return false;
+    return 'stack';
 }
 
 interface CellItem { record: Row; row: string; column: string }
@@ -58,10 +74,12 @@ function compareSeries(fields: FieldInstance[], a: Row, b: Row) {
 // Orders the records of one pane by series and gives each its interval on the measure axis.
 // Stacking accumulates per member, positive and negative values apart.
 // A shared slot map keeps categorical boxes in the same position across members.
-function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: BoxSlots): PaneMark[] {
+function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: BoxSlots, angleAt?: AnglePosition): PaneMark[] {
+    if (angleAt) return items.map(({ record, row, column }) => ({ record, row: rowIndex.get(row)!, column: columnIndex.get(column)!, ...angleAt(record) }));
     const x = columnBranch.position;
     const y = rowBranch.position;
-    const axis = valueAxis(plan.spec.mark, x, y);
+    const endpoint = normalizedAxis(plan.spec, x, y);
+    const axis = endpoint ?? valueAxis(plan.spec.mark, x, y);
     const measure = axis === 'x' ? x : axis === 'y' ? y : undefined;
     // Bars placed along a continuous field stack per position, not per pane.
     const other = axis === 'x' ? y : x;
@@ -69,9 +87,29 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     const series = plan.spec.mark === 'boxplot' ? slots?.fields ?? boxChannels(plan.spec)
         : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
             .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
-    const sorted = [...items].sort((a, b) => compareSeries(series, a.record, b.record));
+    const mode = endpoint ? 'normalize' : stackMode(plan, x, y);
+    const aggregateBar = isAggregateNumericBar(plan.spec.mark, x, y);
+    const stackedBar = aggregateBar && mode;
+    // The first series is drawn at the top of a vertical stack or at the left
+    // of a horizontal one. Preserve input order within equal series. Quantitative
+    // visual channels can order endpoints without splitting the line itself.
+    // Unencoded Details are a grouping key only. At equal visual keys, keep
+    // the query order rather than sorting those records by their names.
+    const order = endpoint || stackedBar ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
+        .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id])
+        .filter(f => !stackedBar || !f.aggregate).map(resultKey) : series.map(f => f.field);
+    // Details can distinguish two lines with otherwise identical encodings.
+    // Use those series fields to break ties consistently at each position.
+    if (endpoint) for (const f of series) if (!order.includes(f.field)) order.push(f.field);
+    const sorted = [...items].sort((a, b) => {
+        if (!endpoint && !stackedBar) return compareSeries(series, a.record, b.record);
+        for (const key of order) {
+            const cmp = compareValue(a.record[key], b.record[key]);
+            if (cmp) return endpoint === 'y' || stackedBar ? -cmp : cmp;
+        }
+        return 0;
+    });
     // The tooltip reports the sum of the original values even when the stack is normalized or centered.
-    const mode = stackMode(plan);
     const rawBar = isRawNumericBar(plan.spec.mark, x, y);
     const sumsByX = mode && rawBar ? new Map<number, number>() : undefined;
     if (sumsByX) {
@@ -84,6 +122,9 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         record: item.record, row: rowIndex.get(item.row)!, column: columnIndex.get(item.column)!,
         ...(sumsByX ? { stackTotal: sumsByX.get(positionValue(x!, item.record)) } : {}),
     });
+    // With no value axis each record fills its categorical cell. Even a
+    // normalized chart has no measure to stack or turn into a percentage.
+    if (plan.spec.mark === 'bar' && !axis) return sorted.map(item => ({ ...place(item), start: 0, end: 0 }));
     if (plan.spec.mark === 'arc') {
         // Like a signed bar stack, the two sides grow away from zero. The
         // negative extent determines where zero falls on a full turn.
@@ -151,7 +192,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Marks pile up where they share a member, or a position along a continuous field.
     const pile = (item: CellItem) => (axis === 'x' ? item.row : item.column) + (along ? `|${positionValue(along, item.record)}` : '');
     const valueOf = (item: CellItem) => {
-        if (rawBar && !Number.isFinite(positionValue(x!, item.record))) return NaN;
+        if ((rawBar || aggregateBar || endpoint) && along && !Number.isFinite(positionValue(along, item.record))) return NaN;
         return measure ? positionValue(measure, item.record) : 0;
     };
     if (mode === 'normalize' || mode === 'center') {
@@ -164,9 +205,14 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
             // A pile that adds up to nothing has no shares to show.
             if (!Number.isFinite(value) || (mode === 'normalize' && !(sum > 0))) return { ...place(item), start: NaN, end: NaN };
             const size = mode === 'normalize' ? Math.abs(value) / sum : Math.abs(value);
-            const start = reached.get(key) ?? (mode === 'center' ? -sum / 2 : 0);
-            reached.set(key, start + size);
-            return { ...place(item), start, end: start + size, ...(mode === 'normalize' ? { share: size } : {}) };
+            // Accumulate the unscaled values before dividing. This also makes
+            // the last endpoint exactly 1 when rounding the individual shares would not.
+            const before = reached.get(key) ?? (mode === 'center' ? -sum / 2 : 0);
+            const after = before + Math.abs(value);
+            reached.set(key, after);
+            return mode === 'normalize'
+                ? { ...place(item), start: before / sum, end: after / sum, share: size }
+                : { ...place(item), start: before, end: after };
         });
     }
     const totals = new Map<string, [number, number]>();
@@ -211,6 +257,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     // pane sharing this scale has contributed, so the choice is independent of row order.
     const logs = new Map<string, { field: string; label: string; extent: [number, number]; zero: number; negative: number; positive: number }>();
     const positions = new Map<string, Set<number>>();
+    const aggregatePositions = new Set<string>();
     // Bars and areas run from where their pile has reached to where they end, boxes from whisker to
     // whisker. Their axis covers those intervals, not the values of single records.
     const spans = plan.spec.mark === 'bar' || plan.spec.mark === 'area' || plan.spec.mark === 'boxplot';
@@ -231,9 +278,12 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
         } : undefined;
         // A value axis starts from zero. A date axis has no zero worth showing, and a log axis has no zero at all.
-        const extent = extents.get(key) ?? (time || log || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
-        const carriesValue = valueAxis(plan.spec.mark, pane.column.branch.position, pane.row.branch.position) === axis;
-        const distinct = (bars || boxes) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
+        const endpoint = normalizedAxis(plan.spec, pane.column.branch.position, pane.row.branch.position);
+        const carriesValue = (endpoint ?? valueAxis(plan.spec.mark, pane.column.branch.position, pane.row.branch.position)) === axis;
+        const aggregatePosition = bars && !time && !carriesValue && f.aggregate;
+        if (aggregatePosition) aggregatePositions.add(key);
+        const extent = extents.get(key) ?? (time || log || aggregatePosition || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
+        const distinct = (bars || boxes) && !carriesValue && !aggregatePosition ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
             // Summary timestamps have already been shifted to the display time zone.
@@ -249,7 +299,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
                 // Count real values only. The zero where a bar starts is not an omitted record.
                 if (log) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             }
-            for (const v of spans && carriesValue ? [mark.start, mark.end] : [value]) {
+            for (const v of (spans || endpoint) && carriesValue ? [mark.start, mark.end] : [value]) {
                 if (!Number.isFinite(v) || (log && v === 0)) continue;
                 const range = log && v < 0 ? log.extent : extent;
                 range[0] = Math.min(range[0], v);
@@ -258,7 +308,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         }
         if (log) logs.set(key, log);
         extents.set(key, extent);
-        if (shares && carriesValue) shared.add(key);
+        if ((shares || endpoint) && carriesValue) shared.add(key);
         if (distinct) positions.set(key, distinct);
     }
     for (const [key, log] of logs) {
@@ -287,6 +337,20 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         for (let i = 1; i < sorted.length; i++) step = Math.min(step ?? Infinity, to(sorted[i]) - to(sorted[i - 1]));
         if (boxes && sorted.length === 1 && min === max && !time) step = 1;
         if (step) { min = from(to(min) - step / 2); max = from(to(max) + step / 2); }
+        // Two aggregates place narrow bars at points. Reserve half their width at both ends
+        // in screen space, centering a lone position even on a non-linear axis.
+        if (aggregatePositions.has(key) && (type !== 'log' || (min !== 0 && max !== 0))) {
+            const { to, from } = warp(type, min);
+            const lo = to(min), hi = to(max);
+            const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
+            // Limit padding in very narrow fitted panes so that the usable span stays positive.
+            const range = plan.spec.size && plan.spec.scales?.size?.range;
+            const width = Math.min(pixels / 2, range ? Math.max(1, ...range) : metrics.aggregateBarWidth);
+            const pad = lo === hi ? (type === 'log' ? 1 : Math.abs(lo) || 1) / 10
+                : (hi - lo) * width / (2 * (pixels - width));
+            const start = from(lo - pad), end = from(hi + pad);
+            if (Number.isFinite(start) && Number.isFinite(end)) [min, max] = [start, end];
+        }
         // Ends of the range set by hand win over the data.
         const fixed = !time && (options?.min !== undefined || options?.max !== undefined);
         if (!time && options?.min !== undefined) min = options.min;
@@ -313,7 +377,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const at = (scale: { domain: [number, number] }, tick: number) => position(scale.domain, tick, type) * pixels;
         let gap = axis === 'x' ? (time ? 62 : 46) : 30;
         // The range the data asks for, and in its place the one the viewer zoomed or panned to.
-        const id = `${axis}|${key}`;
+        // A zoom in values such as [10, 20] cannot be reused for shares in [0, 1].
+        const id = shared.has(key) ? `${axis}|share|${key}` : `${axis}|${key}`;
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
         if (zoomed && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
@@ -512,6 +577,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const paneIndex = new Map<string, Pane>();
     const colors = new Map<string, Value>();
     const color = spec.color ? spec.instances[spec.color] : undefined;
+    const angle = spec.mark === 'arc' && spec.angle ? spec.instances[spec.angle] : undefined;
+    const angles = angle && positionedAngle(angle) ? angleDomain(angle) : undefined;
     const extent: [number, number] = [Infinity, -Infinity];
     // Size, opacity and shape span the complete result too, so a mark keeps its look when the window moves.
     const channels: WorksheetModel['channels'] = {};
@@ -527,6 +594,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const shared = groups.length && groups.every(f => f.display === 'discrete') ? new Map<string, Row>() : undefined;
     for (const cell of cells.values()) for (const { record } of cell.items) {
         if (shared) shared.set(boxKey(groups, record), record);
+        angles?.add(record);
         for (const span of spans) {
             if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
             else {
@@ -540,7 +608,11 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             if (raw != null && Number.isFinite(Number(raw))) { extent[0] = Math.min(extent[0], Number(raw)); extent[1] = Math.max(extent[1], Number(raw)); }
         }
     }
-    const palette = [...colors.values()].sort(compareValue);
+    const angleAt = angles?.resolve();
+    const angleOrder = angleAt && angle && angle.field === color?.field
+        ? angle.scale === 'time' ? (a: Value, b: Value) => fieldTime(angle, a) - fieldTime(angle, b) || compareAngle(a, b) : compareAngle
+        : compareValue;
+    const palette = [...colors.values()].sort(angleOrder);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
@@ -556,7 +628,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     for (const [id, cell] of cells) {
         const row = rowGroups.get(cell.row)!;
         const column = columnGroups.get(cell.column)!;
-        const marks = paneMarks(cell.items, row.branch, column.branch, plan, rowIndex, columnIndex, slots);
+        const marks = paneMarks(cell.items, row.branch, column.branch, plan, rowIndex, columnIndex, slots, angleAt);
         if (spec.mark === 'boxplot') for (const mark of marks) boxSlotCount = Math.max(boxSlotCount, mark.slot?.[1] ?? 1);
         const pane: Pane = { id, row, column, records: marks.map(mark => mark.record), marks, xDomain: [0, 1], yDomain: [0, 1] };
         panes.push(pane);
@@ -567,7 +639,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const flat = valueAxis('boxplot', columns.leaves[0]?.branch.position, rows.leaves[0]?.branch.position) === 'x';
         const axis = flat ? rows : columns;
         const slot = spec.size ? metrics.sizedBoxSlotMin : metrics.boxSlotMin;
-        const minimum = Math.ceil(boxSlotCount * slot / metrics.barFill);
+        // Automatic expansion alone must not take the worksheet beyond an exportable canvas.
+        const minimum = Math.min(Math.ceil(boxSlotCount * slot / metrics.barFill), Math.floor(16_000 / axis.leaves.length));
         if ((flat ? spec.band?.height : spec.band?.width) === undefined && axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
     }
     const warnings: WorksheetWarning[] = [];
