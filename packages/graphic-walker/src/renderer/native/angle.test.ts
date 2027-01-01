@@ -91,3 +91,29 @@ test('binned angle projects the two bounds rather than counting members', async 
     expect(scene(model).map(p => p.selection!.values.Bin)).toEqual([[0, 10], [20, 30], [50, 60]]);
     expect(csv).toEqual(['Bin\n0 – 10\n20 – 30\n50 – 60']);
 });
+
+test('a coincident category is labelled with the visible sector value', async () => {
+    const c = pie(region, cat, false);
+    c.encodings.text = [sales];
+    const { model } = await drawn(c, [{ Cat: 'A', Region: 'East', Sales: 111 }, { Cat: 'B', Region: 'East', Sales: 222 }]);
+    const visible = scene(model).at(-1)!;
+    expect(visible.tooltip).toContain('222');
+    const labels = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }).items.filter(p => p.layer === 'body' && p.kind === 'text');
+    expect(labels.map(p => p.text)).toEqual(['222']);
+});
+
+test('a drilled SQL date preserves its elapsed-time scale before and after drilling', async () => {
+    const date: IViewField = { ...dim('Date'), semanticType: 'temporal', offset: 0 };
+    const drill: IViewField = { ...dim('Month'), semanticType: 'temporal', computed: true, timeUnit: 'month',
+        expression: { op: 'dateTimeDrill', as: 'Month', params: [{ type: 'field', value: 'Date' }, { type: 'value', value: 'month' }, { type: 'offset', value: 0 }] } };
+    const expr: IViewField = { ...dim('Copy'), semanticType: 'temporal', computed: true,
+        expression: { op: 'expr', as: 'Copy', params: [{ type: 'sql', value: '"Date"' }] } };
+    for (const field of [drill, expr]) {
+        const c = pie(field, undefined, false);
+        c.encodings.dimensions.push(date);
+        c.config.timezoneDisplayOffset = 0;
+        const { model } = await drawn(c, [0, 1, 3].map(month => ({ Date: Date.UTC(2024, month, 1) })));
+        if (field === drill) expect(model.panes[0].marks.map(m => [m.start, m.end])).toEqual([[0, 31 / 121], [31 / 121, 60 / 121], [91 / 121, 1]]);
+        else expect(model.panes[0].marks.map(m => [m.start, m.end])).toEqual([[0, 0], [0, 31 / 91], [0, 1]]);
+    }
+});
