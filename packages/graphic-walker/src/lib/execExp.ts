@@ -10,10 +10,15 @@ export interface IDataFrame {
     [key: string]: any[];
 }
 
-export async function execExpression(exp: IExpression, dataFrame: IDataFrame): Promise<IDataFrame> {
+export async function execExpression(exp: IExpression, dataFrame: IDataFrame, rowCount?: number): Promise<IDataFrame> {
     const { op, params, num } = exp;
+    const len = rowCount ?? dataFrame[Object.keys(dataFrame)[0]]?.length ?? 0;
+    // A profile can refer to a field absent from every selected row. Keep those rows without adding a phantom input column.
+    const source = params[0];
+    if (op === 'bin' && params.length === 1 && source.type === 'field' && !Object.prototype.hasOwnProperty.call(dataFrame, source.value)) {
+        return { ...dataFrame, [exp.as]: new Array(len).fill(null) };
+    }
     const subFrame: IDataFrame = { ...dataFrame };
-    const len = dataFrame[Object.keys(dataFrame)[0]].length;
     for (let param of params) {
         switch (param.type) {
             case 'field':
@@ -23,7 +28,7 @@ export async function execExpression(exp: IExpression, dataFrame: IDataFrame): P
                 subFrame[param.value] = new Array(len).fill(param.value);
                 break;
             case 'expression':
-                let f = await execExpression(param.value, dataFrame);
+                let f = await execExpression(param.value, dataFrame, len);
                 Object.keys(f).forEach((key) => {
                     subFrame[key] = f[key];
                 });
