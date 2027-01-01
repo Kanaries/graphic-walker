@@ -21,6 +21,21 @@ export class DataStore {
     visDict: Record<string, string[]> = {};
     dataSources: IStoredDataset[] = [];
 
+    // The persisted notebook format materializes the library default.
+    // Remember which lists were synthesized here until the editor saves its own
+    // list. A V2 file's explicit renderer must never be stripped on import.
+    private readonly implicitRenderers = new WeakSet<string[]>();
+
+    specsForEditor(metaId: string) {
+        const specs = this.visDict[metaId];
+        if (!this.implicitRenderers.has(specs)) return specs;
+        return specs.map((raw) => {
+            const snapshot = JSON.parse(raw);
+            delete snapshot.base.layout.renderer;
+            return JSON.stringify(snapshot);
+        });
+    }
+
     updateDatasetMetas(id: string, fid: string, diffMeta: Partial<IMutField>) {
         const field = this.metaDict[id].find((f) => f.fid === fid);
         if (field) {
@@ -41,6 +56,7 @@ export class DataStore {
         }
         const replaced = this.dataSources;
         if (data.$schema === IStoInfoV2SchemaUrl) {
+            for (const specs of Object.values(data.specDict)) this.implicitRenderers.delete(specs);
             const metaMap: Record<string, string> = {};
             Object.keys(data.metaDict).forEach((k) => {
                 const meta = data.metaDict[k];
@@ -67,6 +83,7 @@ export class DataStore {
                     metaMap[key] = id;
                     metaDict[id] = rawFields;
                     visDict[id] = [];
+                    this.implicitRenderers.add(visDict[id]);
                 }
                 const ds = dsDict[dsId]!;
                 dataSources.push({
@@ -123,6 +140,7 @@ export class DataStore {
         this.metaDict[metaId] = fields;
         if (!this.visDict[metaId]) {
             this.visDict[metaId] = [exportFullRaw(fromFields(fields, 'Chart 1'))];
+            this.implicitRenderers.add(this.visDict[metaId]);
         }
         return metaId;
     }

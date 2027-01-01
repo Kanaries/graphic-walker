@@ -139,7 +139,7 @@ export function createMemoryProvider(initData?: string | null): IMemoryDataSourc
                 throw new Error('cannot find dataset');
             }
             const metaId = dataSet.metaId;
-            const specs = store.visDict[metaId];
+            const specs = store.specsForEditor(metaId);
             if (!specs) {
                 throw new Error('cannot find specs');
             }

@@ -50,7 +50,9 @@ describe('memory provider with datasets in columns', () => {
         expect(listener).toHaveBeenCalledWith(IDataSourceEventType.updateList, '');
         expect(await provider.getDataSourceList()).toEqual([{ id, name: 'sales' }]);
         expect(await provider.getMeta(id)).toEqual(testMeta);
-        expect(JSON.parse(await provider.getSpecs(id))).toHaveLength(1);
+        const specs = JSON.parse(await provider.getSpecs(id));
+        expect(specs).toHaveLength(1);
+        expect(JSON.parse(specs[0]).base.layout).not.toHaveProperty('renderer');
         expect(await provider.queryData(query, [id])).toEqual(testRows(3));
         expect(dataset.computation).toHaveBeenCalledWith(query);
         expect(dataset.readRows).not.toHaveBeenCalled();
