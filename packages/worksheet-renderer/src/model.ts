@@ -1,3 +1,4 @@
+import { angleDomain, compareAngle, positionedAngle, type AnglePosition } from './angle';
 import { compareValue, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
@@ -33,7 +34,8 @@ const quantile = (sorted: number[], p: number) => {
 // Orders the records of one pane by series and gives each its interval on the measure axis.
 // Stacking accumulates per member, positive and negative values apart.
 // slots places the members of the color field side by side inside a member step; box plots use it.
-function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: Map<string, number>): PaneMark[] {
+function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: Map<string, number>, angleAt?: AnglePosition): PaneMark[] {
+    if (angleAt) return items.map(({ record, row, column }) => ({ record, row: rowIndex.get(row)!, column: columnIndex.get(column)!, ...angleAt(record) }));
     const x = columnBranch.position;
     const y = rowBranch.position;
     const axis = valueAxis(plan.spec.mark, x, y);
@@ -501,6 +503,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const paneIndex = new Map<string, Pane>();
     const colors = new Map<string, Value>();
     const color = spec.color ? spec.instances[spec.color] : undefined;
+    const angle = spec.mark === 'arc' && spec.angle ? spec.instances[spec.angle] : undefined;
+    const angles = angle && positionedAngle(angle) ? angleDomain(angle) : undefined;
     const extent: [number, number] = [Infinity, -Infinity];
     // Size, opacity and shape span the complete result too, so a mark keeps its look when the window moves.
     const channels: WorksheetModel['channels'] = {};
@@ -509,6 +513,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         return field ? [{ channel, field, members: new Map<string, Value>(), domain: [Infinity, -Infinity] as [number, number] }] : [];
     });
     for (const cell of cells.values()) for (const { record } of cell.items) {
+        angles?.add(record);
         for (const span of spans) {
             if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
             else {
@@ -522,7 +527,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             if (raw != null && Number.isFinite(Number(raw))) { extent[0] = Math.min(extent[0], Number(raw)); extent[1] = Math.max(extent[1], Number(raw)); }
         }
     }
-    const palette = [...colors.values()].sort(compareValue);
+    const angleAt = angles?.resolve();
+    const palette = [...colors.values()].sort(angleAt && angle?.field === color?.field ? compareAngle : compareValue);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
@@ -537,7 +543,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     for (const [id, cell] of cells) {
         const row = rowGroups.get(cell.row)!;
         const column = columnGroups.get(cell.column)!;
-        const marks = paneMarks(cell.items, row.branch, column.branch, plan, rowIndex, columnIndex, slots);
+        const marks = paneMarks(cell.items, row.branch, column.branch, plan, rowIndex, columnIndex, slots, angleAt);
         const pane: Pane = { id, row, column, records: marks.map(mark => mark.record), marks, xDomain: [0, 1], yDomain: [0, 1] };
         panes.push(pane);
         paneIndex.set(id, pane);

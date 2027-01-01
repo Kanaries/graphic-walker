@@ -95,7 +95,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     if (spec.angle && spec.mark === 'arc') {
         const f = instance(spec.angle, 'Angle');
-        if (f.display !== 'continuous' || f.scale === 'time') throw new Error('Angle takes a measure.');
+        if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new Error('Only a numeric angle can be aggregated.');
         encodings.push(f);
     }
     if (spec.radius && spec.mark === 'arc') {

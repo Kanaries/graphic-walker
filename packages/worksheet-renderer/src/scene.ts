@@ -1,3 +1,4 @@
+import { positionedAngle } from './angle';
 import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
 import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, shapes, thicknessShare } from './channels';
 import { position } from './warp';
@@ -131,6 +132,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // On other marks the text field is a label next to the mark. A box stands for many records and gets none.
     const labelField = spec.mark !== 'text' && spec.mark !== 'boxplot' && spec.text ? spec.instances[spec.text] : undefined;
     const polarField = spec.mark === 'arc' ? spec.angle ?? spec.radius : undefined;
+    const angleField = spec.mark === 'arc' && spec.angle ? spec.instances[spec.angle] : undefined;
+    const angleIsPosition = positionedAngle(angleField);
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
     const sizeRange = sizeScale?.range, opacityRange = opacityScale?.range;
@@ -269,6 +272,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         for (const mark of pane.marks) {
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
+            if (spec.mark === 'arc' && !Number.isFinite(mark.start)) continue;
             const { record } = mark;
             const rowLeaf = pane.yAxis ?? rows.leaves[mark.row], columnLeaf = pane.xAxis ?? columns.leaves[mark.column];
             const xValue = xContinuous ? positionValue(xField!, record) : 0;
@@ -321,7 +325,6 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const fade = alpha * (selecting && !selected ? dimmed : 1);
             if (fade < 1) extra.opacity = fade;
             if (spec.mark === 'arc') {
-                if (!Number.isFinite(mark.start)) continue;
                 const radius = Math.max(4, Math.min(columnLeaf.size, rowLeaf.size) / 2 - 10);
                 if (spec.radius) {
                     const inner = radius * mark.start, outer = radius * mark.end;
@@ -329,10 +332,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (label && outer - inner >= 12) write(label, labelWidth, [{ x, y: y - (inner + outer) / 2 + 4, align: 'center', fill: inkOn(color) }]);
                     continue;
                 }
-                const shareLabel = mark.magnitudeTotal === undefined ? words.share
-                    : `${words.magnitudeShare ?? words.share} (${format.number(mark.magnitudeTotal)})`;
-                const share = `${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.end - mark.start)}`;
-                items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra, tooltip: `${extra.tooltip}\n${share}` });
+                // A positioned sector can be shared by several records. Its width is not a data share.
+                if (!angleIsPosition) {
+                    const shareLabel = mark.magnitudeTotal === undefined ? words.share
+                        : `${words.magnitudeShare ?? words.share} (${format.number(mark.magnitudeTotal)})`;
+                    extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.end - mark.start)}`;
+                }
+                items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
                 // Inside the slice, where it is wide enough to hold the text.
                 const middle = (mark.start + mark.end) * Math.PI;
                 if (label && mark.end - mark.start >= 0.05) write(label, labelWidth, [{ x: x + Math.sin(middle) * radius * 0.62, y: y - Math.cos(middle) * radius * 0.62 + 4, align: 'center', fill: inkOn(color) }]);

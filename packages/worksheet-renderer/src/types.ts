@@ -15,8 +15,9 @@ export interface FieldInstance {
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
      * calendar axis; a discrete one labels its members as dates instead of raw values.
+     * 'bin' positions a mark between the two numeric bounds of a [lower, upper] pair.
      */
-    scale?: 'linear' | 'time';
+    scale?: 'linear' | 'time' | 'bin';
     /** For a discrete time field: the calendar unit its members were truncated to, which picks the label. A full date without it. */
     timeUnit?: TimeUnit;
     /**
@@ -96,7 +97,11 @@ export interface WorksheetSpec {
      * without splitting the marks into more series.
      */
     detail?: string[];
-    /** The measure that sizes slices. Without angle or radius, each slice has the same share. */
+    /**
+     * A number sizes a slice. A category gives one sector per distinct member,
+     * a date sets the angle from the origin, and a bin sets both bounds.
+     * Without angle or radius every record gets the same share.
+     */
     angle?: string;
     /** A measure on radius alone stacks records as concentric rings, or discs when stack is false. */
     radius?: string;

@@ -53,7 +53,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
  *   member when nominal or ordinal, a linear axis when quantitative, a time axis when temporal.
  *
  * Two mark types read the shelves differently. A pie has no axes: every dimension on rows and
- * columns is a header. The angle measure sizes slices and a radius alone sizes concentric rings.
+ * columns is a header, one pie is drawn per cell, and the angle shelf places its slices. A radius alone sizes concentric rings.
  * A box plot has one axis, its measure, so its dimensions are all headers too.
  */
 export function chartToWorksheet(chart: IChart): AdaptedChart {
@@ -120,6 +120,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const stored = f.semanticType === 'temporal' && !f.computed;
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
+        // A quantitative dimension on angle still groups by its original value,
+        // but the magnitude of that value determines the angular span.
+        if (id === 'angle') {
+            if ((defined.get(f.fid) ?? f).expression?.op === 'bin') return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', scale: 'bin' });
+            if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous' });
+        }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: time ? 'time' : 'linear', zero: false, ...(time ? { timeOffset: time.timeOffset } : {}) });
@@ -228,7 +234,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
 
     let angle: string | undefined;
     if (mark === 'arc' && encodings.theta[0]) {
-        if (!isMeasure(encodings.theta[0])) return result({ error: `${encodings.theta[0].name} on Angle is a dimension. The worksheet renderer sizes slices by a measure.` });
         const made = instance('angle', encodings.theta[0], 'encoding');
         if (typeof made === 'string') return result({ error: made });
         angle = made.id;
@@ -306,7 +311,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
     for (const [own, other] of [[rows, columns], [columns, rows]] as const) {
         if (!own.sorted.length) continue;
-        const candidates = [other.values[0], own.values[0], angle ? instances[angle] : undefined, text ? instances[text] : undefined, color && instances[color].display === 'continuous' ? instances[color] : undefined];
+        const candidates = [other.values[0], own.values[0], angle && instances[angle].display === 'continuous' ? instances[angle] : undefined, text ? instances[text] : undefined, color && instances[color].display === 'continuous' ? instances[color] : undefined];
         let by = candidates.find((f): f is FieldInstance => Boolean(f)) ?? (ranked?.by ? instances[ranked.by] : undefined);
         if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };
