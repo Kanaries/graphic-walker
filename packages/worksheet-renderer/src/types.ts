@@ -266,6 +266,8 @@ export interface AxisScale {
     full?: [number, number];
     /** How values are spread along the axis. Linear when absent. */
     type?: import('./warp').ScaleType;
+    /** Both ends of the range need clearance for centered labels. */
+    balancedInsets?: boolean;
     /** An end of the range was set by hand, so some marks may lie outside it. */
     fixed?: boolean;
 }

@@ -500,6 +500,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         }
         const target = pane ? (pane[slot] = { ...leaf }) : leaf;
         target.scale = { ...scale, step, key: id, full, ...(type && type !== 'linear' ? { type } : {}), ...(fixed ? { fixed } : {}) };
+        if (axis === 'y' && plan.spec.mark === 'text' && leaf.branch.position!.scale === 'bin') target.scale.balancedInsets = true;
     } };
 }
 

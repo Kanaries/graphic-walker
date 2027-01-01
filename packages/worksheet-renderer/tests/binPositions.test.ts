@@ -4,6 +4,7 @@ import { compileWorksheet, executePlan } from '../src/compiler';
 import { buildModel } from '../src/model';
 import { scaleInsets } from '../src/layout';
 import { field, type WorksheetSpec } from '../src/types';
+import { axesAt } from '../src/zoom';
 import { fields, fullScene, model, near, reference, type Model } from './helpers';
 
 const base: WorksheetSpec = {
@@ -146,4 +147,17 @@ test('binned text tables keep the full number format at both edges of the axis',
     const items = marks(await model(table, values)).sort((a, b) => a.x - b.x);
     assert.deepEqual(items.map(p => p.text), ['12,345', '12,345', '12,345']);
     assert.deepEqual(items.map(p => p.align), ['left', 'center', 'right']);
+});
+
+test('vertical text stays clear of the axis while zoom still targets the exact bin start', async () => {
+    const m = await model({ ...base, rows: field('bin'), columns: field('category'), mark: 'text', text: 'value' }, data);
+    const { body } = fullScene(m);
+    const viewport = { x: 0, y: 0, width: m.width, height: m.height };
+    for (const item of marks(m)) {
+        const center = item.y - .36 * item.fontSize!;
+        assert.ok(center + item.fontSize! / 2 <= body.y1);
+        assert.ok(center - item.fontSize! / 2 >= body.y0);
+        const at = axesAt(m, body, viewport, item.x, center);
+        assert.ok(near(at.y!.t, item.selection!.values.bin[0] / 50, 1e-6));
+    }
 });
