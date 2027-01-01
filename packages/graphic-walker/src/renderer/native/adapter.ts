@@ -81,7 +81,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // Switching marks keeps Details in history. Exclude hidden fields before validation
     // as well as grouping, so an inactive expression or fold cannot block the new mark.
     // Legacy pies hide both axes. A chart can retain those fields from a previous
-    // mark, including sort and virtual fields. Only an explicit facet choice uses them.
+    // mark. Keep the toolbar sort direction, but only group by explicit facets.
     const active = { ...chart.encodings };
     if (!shown.has('details')) active.details = [];
     if (geom === 'arc' && !shown.has('rows')) {
@@ -315,7 +315,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // Use the stored shelves to pick the direction, including a disabled expression
     // that still tells the editor which shelf contains measures. Restrict the keys
     // themselves to active measures. A limit must not change the member ranking.
-    const direction = getSort(active);
+    const direction = getSort(chart.encodings);
     if (direction !== 'none') {
         const keys = visible.flatMap((shelf) => {
             if (shelf === 'columns' || shelf === 'rows') return (shelf === 'columns' ? columns : rows).values.map((f) => f.id);

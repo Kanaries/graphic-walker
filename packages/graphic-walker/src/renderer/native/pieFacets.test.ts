@@ -46,3 +46,19 @@ test('an old pie with only residual axes has no active encodings', () => {
     const c = chart({ columns: [region], rows: [sales] }, { geoms: ['arc'] });
     expect(chartToWorksheet(c)).toMatchObject({ empty: true, viewDimensions: [], viewMeasures: [] });
 });
+
+test.each(['ascending', 'descending'] as const)('a legacy pie limit still uses the %s toolbar sort without grouping by hidden shelves', async sort => {
+    const c = stored();
+    c.encodings.columns = [{ ...region, sort }];
+    c.encodings.rows = [sales];
+    c.config.limit = 2;
+    const { marks, csv, sent, plan } = await drawn(c, rows);
+    const selected = sort === 'ascending' ? ['A', 'B'] : ['C', 'B'];
+    expect(plan.tasks[0].groupBy).toEqual(['Cat']);
+    expect(marks.map(m => m.Cat)).toEqual(selected);
+    expect(csv).toEqual(['Cat,sum(Sales)\n' + (sort === 'ascending' ? 'A,12\nB,14' : 'C,16\nB,14')]);
+    expect(sent[0].workflow.at(-1)).toEqual({ type: 'sort', by: ['__ws_angle'], sort });
+    const workflow = chartToQuery(c).workflow;
+    expect(workflow.at(-1)).toEqual({ type: 'sort', by: ['Sales_sum'], sort });
+    expect(JSON.stringify(workflow)).not.toContain('Region');
+});

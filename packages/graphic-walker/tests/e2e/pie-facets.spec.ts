@@ -38,3 +38,24 @@ test('a legacy pie keeps one chart until the editor explicitly splits it by rows
     expect(saved.encodings.columns[0].fid).toBe('Region');
     expect(saved.encodings.rows[0].fid).toBe('Cost');
 });
+
+test('turning off pie facets clears a failure specific to the grouped query', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Orders', geom: 'arc', columns: ['Region'], theta: ['Sales'], color: ['Category'], useSvg: true,
+    }]));
+    const split = page.getByRole('checkbox', { name: 'Split pies by rows and columns' });
+    const sectors = page.getByTestId('worksheet-scroll').locator('svg .mark-path path[d*="A"]');
+    await expect(sectors).toHaveCount(2);
+    await page.evaluate(() => window.gw.failQueries(true));
+    await split.check();
+    await expect(page.getByTestId('chart-notice')).toHaveAttribute('data-state', 'failed');
+    const dialog = page.getByRole('dialog').filter({ hasText: 'Computation service' });
+    await dialog.getByRole('button', { name: 'Close' }).first().click();
+    await expect(dialog).toHaveCount(0);
+    await page.evaluate(() => window.gw.failQueries(false));
+    await split.uncheck();
+    await expect(sectors).toHaveCount(2);
+    await expect(page.getByTestId('chart-notice')).toHaveCount(0);
+});

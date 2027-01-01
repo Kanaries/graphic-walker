@@ -376,8 +376,9 @@ function projectedWorkflow(parsedChart: IChart): IDataQueryPayload {
     const geom = parsedChart.config?.geoms?.[0] ?? 'auto';
     const keys = viewEncodingKeys(geom, parsedChart.layout);
     const viewEncodingFields = keys.flatMap(k => shelfFields(geom, k, parsedChart.encodings?.[k]));
-    const rows = keys.includes('rows') ? shelfFields(geom, 'rows', parsedChart.encodings?.rows) : [];
-    const columns = keys.includes('columns') ? shelfFields(geom, 'columns', parsedChart.encodings?.columns) : [];
+    // The toolbar stores the limit direction on the original shelves even when the mark hides them.
+    const rows = parsedChart.encodings?.rows ?? [];
+    const columns = parsedChart.encodings?.columns ?? [];
     const limit = parsedChart.config?.limit ?? -1;
     return {
         workflow: toWorkflow(
