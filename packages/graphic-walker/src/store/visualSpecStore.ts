@@ -52,7 +52,7 @@ import { getSQLItemAnalyticType, parseSQLExpr } from '../lib/sql';
 import { IPaintMapAdapter } from '../lib/paint';
 import { toChatMessage } from '@/models/chat';
 import { viewEncodingKeys } from '@/models/visSpec';
-import { getAllFields, getViewEncodingFields } from './storeStateLib';
+import { getAllFields, getViewEncodingFields, markSources } from './storeStateLib';
 
 const encodingKeys = (Object.keys(emptyEncodings) as (keyof DraggableFieldState)[]).filter((dkey) => !GLOBAL_CONFIG.META_FIELD_KEYS.includes(dkey));
 
@@ -128,6 +128,7 @@ export class VizSpecStore {
         const disposer = reaction(
             () => this.currentVis,
             () => {
+                markSources.delete(this.selectedMarkObject);
                 document.dispatchEvent(
                     new CustomEvent('edit-graphic-walker', {
                         detail: {

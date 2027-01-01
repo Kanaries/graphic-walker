@@ -1,5 +1,5 @@
 import { markFilters, useChartRenderer } from './useChartRenderer';
-import { getAllFields, getViewEncodingFields } from '../store/storeStateLib';
+import { getAllFields, getViewEncodingFields, markSources, type MarkSource } from '../store/storeStateLib';
 // A direct dependency: production bundlers must retain the default renderer.
 import { worksheetRenderer } from './native';
 import { observer } from 'mobx-react-lite';
@@ -298,16 +298,17 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
     // A click on a mark opens the editor's menu there, with the mark's dimension values as what the menu's
     // actions work on. The click must not reach the chart area, whose own handler closes the menu.
     const onMarkClick = useCallback(
-        (mark: Record<string, unknown>, event: MouseEvent) => {
-            if (GLOBAL_CONFIG.EMBEDED_MENU_LIST.length === 0) return;
+        (mark: Record<string, unknown>, event: MouseEvent, origin?: MarkSource) => {
+            if (GLOBAL_CONFIG.EMBEDED_MENU_LIST.length === 0 || vizStore.currentVis !== source) return;
             event.stopPropagation();
             runInAction(() => {
                 vizStore.showEmbededMenu([event.clientX, event.clientY]);
                 vizStore.setFilters(markFilters(mark));
                 vizStore.updateSelectedMarkObject(mark as Record<string, string | number | undefined>);
+                if (origin) markSources.set(vizStore.selectedMarkObject, origin);
             });
         },
-        [vizStore]
+        [vizStore, source]
     );
 
     if (route.to === 'classic' || route.to === 'dedicated') return <ObservedRenderer {...props} projectedChart={chart} computationFunction={computation} ref={innerHandle} />;

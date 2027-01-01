@@ -8,7 +8,7 @@ import { acceptsRange, logTicks, position, warp } from './warp';
 import { memberLabel, periodEnd, periodSamples, positionValue, rankingValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
-import { groupsMarks, resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
+import { groupsMarks, resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type MarkQuery, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Selection, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
     const facets = branch.facets.map(f => ({ instanceId: f.id, value: record[f.field] as Value }));
@@ -65,6 +65,33 @@ function boxMembers(row: AxisBranch, column: AxisBranch) {
 
 export function boxFields(spec: WorksheetSpec, row: AxisBranch, column: AxisBranch) {
     return [...boxMembers(row, column), ...boxChannels(spec)];
+}
+
+/** Look up the drawing task only on click. Ordering tasks can have the same dimensions. */
+export function markQuery(model: WorksheetModel, selection: Selection): MarkQuery | undefined {
+    const pane = model.paneIndex.get(selection.paneId);
+    if (!pane) return;
+    const { plan } = model;
+    const row = pane.row.branch, column = pane.column.branch;
+    const binding = plan.bindings.find(b => b.row.id === row.id && b.column.id === column.id);
+    const task = plan.tasks.find(t => t.id === binding?.taskId);
+    if (!task) return;
+    const { spec } = plan;
+    if (spec.mark !== 'boxplot' || task.fold) return { payload: task.payload };
+    const value = valueAxis(spec.mark, column.position, row.position) === 'x' ? column.position : row.position;
+    if (!value) return { payload: task.payload };
+    const groups = boxFields(spec, row, column);
+    return {
+        payload: task.payload,
+        box: {
+            valueKey: resultKey(value),
+            temporal: value.scale === 'time',
+            dimensions: groups.filter(f => !f.aggregate).map(f => f.field),
+            aggregates: groups.filter(f => f.aggregate).map(f => ({
+                key: resultKey(f), label: f.label, value: selection.values[resultKey(f)],
+            })),
+        },
+    };
 }
 
 const boxKey = (fields: FieldInstance[], record: Row) => JSON.stringify(fields.map(f => typed(record[resultKey(f)])));
