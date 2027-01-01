@@ -172,7 +172,18 @@ for (const mode of ['fixed', 'full'] as const) {
 }
 
 for (const mode of ['fixed', 'full', 'auto'] as const) {
-    test(`${mode} image exports keep the chart size with notes closed, expanded or absent`, async ({ page }) => {
+    test(`${mode} image exports keep the chart size with notes closed, expanded or absent`, async ({ page, browserName }) => {
+        // Reproduce an export before the inner scroll host reports that the scrollbar is gone.
+        const deferResize = mode === 'fixed' && browserName === 'chromium';
+        if (deferResize) await page.addInitScript(() => {
+            window.ResizeObserver = class extends ResizeObserver {
+                constructor(callback: ResizeObserverCallback) {
+                    super((entries, observer) => {
+                        if (!entries[0].target.hasAttribute('data-defer-resize')) callback(entries, observer);
+                    });
+                }
+            };
+        });
         const chart: ChartRequest = {
             name: 'Sales', renderer: 'native', geom: 'area', columns: ['Region'], rows: mode === 'full' ? measures : ['Sales'],
             size: { mode, width: 560, height: 168 }, format: { numberFormat: 'invalid-pattern' }, color: ['Subcategory'],
@@ -218,6 +229,10 @@ for (const mode of ['fixed', 'full', 'auto'] as const) {
         await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
         expect(await dimensions()).toEqual(collapsed);
         await expect.poll(visibleHeight).toBeLessThan(original);
+        if (deferResize) {
+            await expect.poll(() => scroll.locator('.marks').evaluate(el => el.clientWidth)).toBe(collapsed[0].width - 20);
+            await scroll.evaluate(el => el.setAttribute('data-defer-resize', ''));
+        }
         await page.evaluate(c => window.gw.load([c]), { ...chart, format: {} });
         await expect(warnings).toHaveCount(0);
         await expect.poll(visibleHeight).toBeGreaterThan(original);
