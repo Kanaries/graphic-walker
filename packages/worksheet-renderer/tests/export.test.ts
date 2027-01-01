@@ -37,3 +37,27 @@ test('a box plot exports its source rows, duplicates included, and bins are writ
     assert.equal(table.rows.length, 4);
     assert.equal(tableToCSV({ columns: [{ key: 'bin', label: 'bin' }, { key: 'when', label: 'when' }], rows: [{ bin: [0, 23.5], when: new Date(Date.UTC(2024, 0, 2)) }] }), 'bin,when\n0 – 23.5,2024-01-02T00:00:00.000Z');
 });
+
+test('shared raw branches export one projection with repeated and missing values intact', async () => {
+    const cost = { ...instances.value, id: 'cost', field: 'cost', label: 'Cost' };
+    const spec: WorksheetSpec = { ...base, instances: { ...instances, cost }, shareRawRows: true,
+        rows: concat(field('value'), field('cost')), columns: field('region'), mark: 'bar', color: 'segment', text: 'cost' };
+    const plan = compileWorksheet(spec);
+    const data = [{ ...rows[0], cost: 0 }, { ...rows[3], cost: 2 }, { ...rows[0], cost: 0 }];
+    const result = resultTables(plan, await executePlan(plan, reference(data)));
+    assert.equal(plan.tasks.length, 1);
+    assert.equal(plan.bindings.length, 2);
+    assert.deepEqual(plan.tasks[0].payload.workflow, [{ type: 'view', query: [{ op: 'raw', fields: ['region', 'segment', 'value', 'cost'] }] }]);
+    assert.deepEqual(result.map(tableToCSV), ['region,segment,Value,Cost\nEast,s,3,0\nWest,s,,2\nEast,s,3,0']);
+    assert.deepEqual(resultTables(plan, new Map()).map(tableToCSV), ['region,segment,Value,Cost']);
+});
+
+test('sharing source rows still checks the mark and rejects aggregated mark fields', () => {
+    const spec: WorksheetSpec = { ...base, rows: field('value'), columns: field('region'), mark: 'bar', shareRawRows: true };
+    assert.throws(() => compileWorksheet({ ...spec, rows: concat(field('value'), field('sum')) }), /unaggregated/);
+    assert.throws(() => compileWorksheet({ ...spec, text: 'sum' }), /unaggregated/);
+    const mixed = { ...spec, rows: concat(field('value'), field('product')) };
+    // A repeated bar may now combine a value axis and a categorical cell.
+    assert.doesNotThrow(() => compileWorksheet(mixed));
+    assert.throws(() => compileWorksheet({ ...mixed, mark: 'area' }), /need one measure axis/);
+});

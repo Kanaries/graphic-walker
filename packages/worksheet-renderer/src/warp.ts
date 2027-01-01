@@ -3,11 +3,13 @@
  * gives every power of ten the same room on either side of zero, never across it.
  * 'sqrt' and 'symlog' compress large values and keep zero and negative ones.
  */
-export type ScaleType = 'linear' | 'log' | 'sqrt' | 'symlog';
+export type ScaleType = 'linear' | 'pow' | 'log' | 'sqrt' | 'symlog';
 
 interface Warp { to: (value: number) => number; from: (warped: number) => number }
 const warps: Record<ScaleType, Warp> = {
     linear: { to: v => v, from: w => w },
+    // The host's power scale has exponent one, but forbids a stacking transform.
+    pow: { to: v => v, from: w => w },
     log: { to: v => v > 0 ? Math.log10(v) : NaN, from: w => 10 ** w },
     sqrt: { to: v => Math.sign(v) * Math.sqrt(Math.abs(v)), from: w => Math.sign(w) * w * w },
     symlog: { to: v => Math.sign(v) * Math.log1p(Math.abs(v)), from: w => Math.sign(w) * Math.expm1(Math.abs(w)) },
