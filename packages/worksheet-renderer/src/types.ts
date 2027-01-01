@@ -55,6 +55,11 @@ export interface ScaleOptions {
     /** Each populated pane gets its own members or numeric range and a labelled legend. */
     independent?: boolean;
 }
+/** Axis output pixels are measured from the pane's left or top edge. An omitted
+ * endpoint follows the pane size, with Y running from bottom to top by default. */
+export interface AxisScaleOptions extends Omit<ScaleOptions, 'range'> {
+    range?: [number?, number?];
+}
 /** Polar ranges are in radians for theta and pixels for radius. Either end can follow the cell size. */
 export interface PolarScaleOptions extends Omit<ScaleOptions, 'range'> {
     range?: [number?, number?];
@@ -150,7 +155,7 @@ export interface WorksheetSpec {
     /** String order for inferred discrete channel domains. Axes and explicit palettes retain their own order. */
     categoryOrder?: 'natural' | 'lexical';
     /** `rows` and `columns` set bounds for each continuous axis on the shelf. Time bounds are display timestamps in ms. A time axis ignores the scale type. */
-    scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; shape?: Pick<ScaleOptions, 'independent'>; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
+    scales?: { rows?: AxisScaleOptions; columns?: AxisScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; shape?: Pick<ScaleOptions, 'independent'>; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
     /**
      * How bars and areas that share a position pile up. They stack end to end unless this is
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
@@ -268,6 +273,8 @@ export interface AxisScale {
     ticks: number[];
     /** Tick labels when they are not plain numbers, as on a time axis. */
     labels?: string[];
+    /** Explicit projection from the left (X) or bottom (Y) of a slot. A reversed range has a negative span. */
+    output?: { start: number; span: number };
     /** Minimum data gap for continuous bars, or mean projected gap for continuous boxes. */
     step?: number;
     /** Names the range this axis shows. Every leaf that shares the range has the same key; a zoom is stored under it. */

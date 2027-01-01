@@ -50,3 +50,53 @@ test('editing a time range recovers from invalid bounds and resets interactive z
     await canvas.dispatchEvent('dblclick', { clientX: area.x + area.width * 0.6, clientY: area.y + area.height / 2 });
     await expect.poll(plot).toEqual(initial);
 });
+
+test('editing axis pixel ranges moves the exported marks, zoom anchor and canvas hit targets together', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?dates');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    const chart: ChartRequest = {
+        name: 'Axis pixels', renderer: 'native', geom: 'point', columns: ['Date'], rows: ['Sales'], aggregate: false,
+        useSvg: true, interactiveScale: true,
+        scale: { column: { rangeMax: 90 }, row: { rangeMin: 120 } },
+    };
+    await page.evaluate(c => window.gw.load([c]), chart);
+    const view = page.getByTestId('worksheet-scroll'), svg = view.locator('svg');
+    const dots = svg.locator('.mark-symbol path');
+    const points = () => dots.evaluateAll(nodes => nodes.map(node => {
+        const transform = node.getAttribute('transform')!.match(/translate\(([^,]+),([^)]+)\)/)!;
+        return { x: Number(transform[1]), y: Number(transform[2]) };
+    }));
+    await expect(dots).toHaveCount(7);
+    const span = async () => {
+        const p = await points();
+        return p.length === 7 ? [p[6].x - p[0].x, p[1].y - p[0].y] : [];
+    };
+    await expect.poll(span).toEqual([90, -60]);
+    await page.evaluate(() => window.gw.setScale({ column: { rangeMin: 150, rangeMax: 10 }, row: { rangeMin: 10, rangeMax: 120 } }));
+    await expect.poll(span).toEqual([-140, 55]);
+    await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+    const before = await points();
+    const exported = await page.evaluate(async () => {
+        const { data } = await window.gw.host.exportChart();
+        const doc = new DOMParser().parseFromString(data, 'image/svg+xml');
+        return Array.from(doc.querySelectorAll('.mark-symbol path'), p => p.getAttribute('transform'));
+    });
+    expect(exported).toEqual(await dots.evaluateAll(nodes => nodes.map(n => n.getAttribute('transform'))));
+    const position = before[3], area = (await svg.boundingBox())!;
+    const pointer = { clientX: area.x + position.x, clientY: area.y + position.y };
+    await svg.dispatchEvent('wheel', { ...pointer, deltaY: 260, deltaMode: 0 });
+    await expect.poll(span).not.toEqual([-140, 55]);
+    const zoomed = await points();
+    expect(zoomed[3].x).toBeCloseTo(position.x, 0);
+    expect(zoomed[3].y).toBeCloseTo(position.y, 0);
+    await svg.dispatchEvent('dblclick', pointer);
+    await expect.poll(points).toEqual(before);
+    await page.evaluate(() => window.gw.setDisplay('useSvg', false));
+    const canvas = view.locator('canvas');
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+    await canvas.hover({ position });
+    await expect(view.getByRole('tooltip')).toContainText('Sales: 9');
+    await canvas.click({ position });
+    await expect.poll(() => page.evaluate(() => window.gw.selected())).toMatchObject({ Date: Date.UTC(2024, 3, 1) });
+});

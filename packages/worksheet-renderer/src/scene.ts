@@ -7,7 +7,7 @@ import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { boxFields, cartesianStack } from './model';
-import { fitMemberText, fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, setFont, spansIn, textWidth } from './layout';
+import { fitMemberText, fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
@@ -149,11 +149,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const { domain, type } = leaf.scale!;
         const share = position(domain, value, type);
         const baseline = type === 'log' && Math.abs(domain[1]) < Math.abs(domain[0]) ? 1 : 0;
-        const { start, end } = scaleInsets(leaf);
-        return start + (Number.isNaN(share) ? baseline : share) * (leaf.size - start - end);
+        return scaleStart(leaf) + (Number.isNaN(share) ? baseline : share) * scaleSpan(leaf);
     };
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
-    const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
+    // Compute the local Y before adding the facet offset. Adding two
+    // fractional row heights first can put pixel zero just outside its facet.
+    const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + (leaf.size - along(leaf, value)));
     // A descending log bar or area starts at the first end of the full
     // scale. Ascending log marks retain their baseline nearest zero.
     const intervalStart = (leaf: AxisLeaf, value: number) => {
@@ -161,16 +162,46 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (type !== 'log' || value !== 0) return value;
         return domain[0] > domain[1] ? (full ?? domain)[0] : domain[0] < 0 ? domain[1] : domain[0];
     };
-    // The baseline stays attached to the full domain when zooming or panning.
-    // Time and log scales, and axes with zero disabled, start at the first bound.
+    const paneOrigin = (leaf: AxisLeaf, project: typeof px) => project === px ? sx(leaf.offset) : sy(leaf.offset + leaf.size);
+    // Intervals without a meaningful zero extend to the pane edge, not to
+    // an inset scale endpoint. Natural axes keep their full-domain baseline.
+    const intervalOrigin = (leaf: AxisLeaf, project: typeof px) => {
+        const { output, full, domain } = leaf.scale!;
+        return output ? paneOrigin(leaf, project) : project(leaf, (full ?? domain)[0]);
+    };
+    // A log scale cannot project zero. With a custom pixel range the
+    // baseline remains at x = 0 or y = pane height, independent of the range.
+    const intervalPixel = (leaf: AxisLeaf, value: number, project: typeof px) => {
+        if (value === 0 && leaf.scale!.output && leaf.scale!.type === 'log') {
+            return paneOrigin(leaf, project);
+        }
+        return project(leaf, intervalStart(leaf, value));
+    };
+    // Calendar periods and bins share Vega's one-pixel spacing. It stays
+    // attached to the lower edge on X and upper edge on Y, even in reverse.
+    const rangedBand = (a: number, b: number, onX: boolean, minimum = 0) => {
+        // For calendar bands narrower than the minimum, expand each end
+        // by half the deficit instead of leaving the one-pixel gap.
+        const span = Math.abs(b - a);
+        // Do not let a one-pixel separator consume the entire bar. Keep
+        // its target centered in the actual interval when space is tight.
+        if (span > 0 && span < 2 && (onX ? b > a : a > b)) {
+            return { center: (a + b) / 2, width: Math.max(.25, Math.min(1, span)) };
+        }
+        const spacing = span < minimum ? span - minimum : 1;
+        return { center: (a + b + 1) / 2, width: Math.abs(b - a + (onX ? -spacing : spacing)) };
+    };
+    // A custom output can cover only part of the pane. Clip the rectangle
+    // to the pane, including the space between its baseline and the range.
     const rectSpan = (leaf: AxisLeaf, project: typeof px) => {
         const field = leaf.branch.position!;
         // A calendar period names its own interval. Never fill it back to the first date.
         if (field.scale === 'time' && field.timeUnit) return;
-        const { domain, full, type, singleDate } = leaf.scale!;
-        const origin = field.scale === 'time' || type === 'log' || field.zero === false ? singleDate ?? (full ?? domain)[0] : 0;
-        const baseline = project(leaf, origin);
-        const a = project(leaf, domain[0]), b = project(leaf, domain[1]);
+        const { domain, output, type, singleDate } = leaf.scale!;
+        const baseline = !output && singleDate !== undefined ? project(leaf, singleDate)
+            : field.scale === 'time' || type === 'log' || field.zero === false ? intervalOrigin(leaf, project) : project(leaf, 0);
+        const a = output ? paneOrigin(leaf, project) : project(leaf, domain[0]);
+        const b = output ? a + (project === px ? leaf.size : -leaf.size) : project(leaf, domain[1]);
         const low = Math.min(a, b), high = Math.max(a, b);
         return (end: number) => {
             // Both ends may be off the screen while the interval spans the entire axis.
@@ -187,8 +218,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const binAt = (leaf: AxisLeaf, value: unknown, project: typeof px, gap: boolean) => {
         if (!isBin(value)) return;
         const a = project(leaf, value[0]), b = project(leaf, value[1]);
-        const span = Math.abs(b - a);
-        if (!Number.isFinite(span) || (!span && value[0] !== value[1])) return;
+        const span = Math.abs(b - a), { output } = leaf.scale!;
+        if (!Number.isFinite(span) || (!span && value[0] !== value[1] && output?.span !== 0)) return;
+        if (output) {
+            if (gap) return rangedBand(a, b, project === px);
+            // Rectangles translate both edges by half a pixel. Leave a
+            // selectable pixel at a collapsed interval, inside its pane.
+            const edge = project === px ? sx(leaf.offset + leaf.size) : sy(leaf.offset + leaf.size);
+            const center = !span && a === edge ? a - .5 : (a + b + 1) / 2;
+            return { center, width: span || 1 };
+        }
         // Leave a small gap between bars. Rectangles occupy the whole bin.
         const space = gap ? Math.min(1, span / 2) : 0;
         return { center: (a + b) / 2, width: span ? span - space : 12 };
@@ -201,7 +240,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const exactDate = spec.mark !== 'boxplot' && field?.scale === 'time';
         if ((spec.mark !== 'boxplot' && field?.aggregate) || (exactDate && !leaf.scale?.step)) return metrics.aggregateBarWidth;
         const { step, domain, type } = leaf.scale!;
-        const pixels = Math.max(1, leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
+        const pixels = Math.max(1, Math.abs(scaleSpan(leaf)));
         // Keep default widths compact, but give explicit Size ranges their full
         // span plus a separator when the data and pane leave enough space.
         const box = spec.mark === 'boxplot';
@@ -271,6 +310,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (zero || !ink.gridDash) rect('body', x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), zero ? ink.zero : ink.grid, { under: true });
         else if (x1 > x0 || y1 > y0) items.push({ kind: 'path', layer: 'body', under: true, x: 0, y: 0, path: `M${x0 + (x1 === x0 ? .5 : 0)},${y0 + (y1 === y0 ? .5 : 0)}L${x1 + (x1 === x0 ? .5 : 0)},${y1 + (y1 === y0 ? .5 : 0)}`, stroke: ink.grid, strokeWidth: 1, dash: ink.gridDash });
     }
+    // Grid lines cover the other axis's visible output, in screen order.
+    // Use the unscrolled slot origin before intersecting with the viewport.
+    function gridRange(leaf: AxisLeaf, onX: boolean, low: number, high: number) {
+        const output = leaf.scale?.output;
+        if (!output) return [low, high];
+        const a = onX ? sx(leaf.offset + output.start) : sy(leaf.offset + (leaf.size - output.start));
+        const b = a + (onX ? output.span : -output.span);
+        return [Math.max(low, Math.min(a, b)), Math.min(high, Math.max(a, b))];
+    }
     function drawPane(row: AxisGroup, column: AxisGroup) {
         const x0 = Math.max(sx(column.offset), left), x1 = Math.min(sx(column.offset + column.size), bodyRight);
         const y0 = Math.max(sy(row.offset), top), y1 = Math.min(sy(row.offset + row.size), axisY);
@@ -279,13 +327,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // Zero on a date axis is the start of 1970, which is a date like any other and gets no zero line.
         const xTime = xLeaf.branch.position?.scale === 'time', yTime = yLeaf.branch.position?.scale === 'time';
         // Empty intersections inherit shared grid lines, but have no local axes.
-        if (xLeaf.scale) for (const tick of xLeaf.scale.ticks) {
+        const [gx0, gx1] = gridRange(xLeaf, true, x0, x1), [gy0, gy1] = gridRange(yLeaf, false, y0, y1);
+        if (xLeaf.scale && gy1 > gy0) for (const tick of xLeaf.scale.ticks) {
             const x = Math.round(px(xLeaf, tick));
-            if (x >= left && x < bodyRight) gridLine(x, y0, x, y1, tick === 0 && !xTime);
+            if (x >= left && x < bodyRight) gridLine(x, gy0, x, gy1, tick === 0 && !xTime);
         }
-        if (yLeaf.scale) for (const tick of yLeaf.scale.ticks) {
+        if (yLeaf.scale && gx1 > gx0) for (const tick of yLeaf.scale.ticks) {
             const y = Math.round(py(yLeaf, tick));
-            if (y >= top && y < axisY) gridLine(x0, y, x1, y, tick === 0 && !yTime);
+            if (y >= top && y < axisY) gridLine(gx0, y, gx1, y, tick === 0 && !yTime);
         }
         if (sx(column.offset) >= left && column.offset > 0) rect('body', sx(column.offset), y0, 1, y1 - y0, ink.line);
         if (sy(row.offset) >= top && row.offset > 0) rect('body', x0, sy(row.offset), x1 - x0, 1, ink.line);
@@ -347,7 +396,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
-        const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
+        const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed || leaf.scale?.output);
         const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
         const dateX = xContinuous && xField?.scale === 'time', dateY = yContinuous && yField?.scale === 'time';
         const intervals = spec.mark === 'bar' || spec.mark === 'rect';
@@ -382,8 +431,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         };
         // What counts as inside is the range of the axes themselves, without the margin a slot keeps around it.
         // A mark that lies wholly in that margin is outside the range and is not drawn.
-        const xInset = xContinuous && scaleInsets(pane.xAxis ?? columns.leaves[pane.column.start]);
-        const yInset = yContinuous && scaleInsets(pane.yAxis ?? rows.leaves[pane.row.start]);
+        // Explicit output coordinates already include the requested margins.
+        const inset = (leaf: AxisLeaf) => !leaf.scale?.output && scaleInsets(leaf);
+        const xInset = xContinuous && inset(pane.xAxis ?? columns.leaves[pane.column.start]);
+        const yInset = yContinuous && inset(pane.yAxis ?? rows.leaves[pane.row.start]);
         const range: Box | undefined = clip && {
             x0: clip.x0 + (xInset ? xInset.start : 0), x1: clip.x1 - (xInset ? xInset.end : 0),
             y0: clip.y0 + (yInset ? yInset.end : 0), y1: clip.y1 - (yInset ? yInset.start : 0),
@@ -435,6 +486,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const end = periodEnd(value, unit);
             if (!Number.isFinite(end)) return;
             const far = dateX ? px(leaf, end) : py(leaf, end);
+            if (leaf.scale!.output) {
+                const { center, width } = rangedBand(near, far, dateX, .25);
+                return { center, size: width };
+            }
             return { center: (near + far) / 2, size: Math.max(1, Math.abs(far - near) - 1) };
         };
         // Check both sides in screen order. One close pair must not suppress
@@ -501,14 +556,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (isArea && lengthAxis) {
                 // The edges are where the mark's interval starts and ends, which under a stack is not its own value.
                 missing ||= !Number.isFinite(mark.start) || !Number.isFinite(mark.end);
-                if (lengthAxis === 'x') { bx = px(columnLeaf, intervalStart(columnLeaf, mark.start)); x = px(columnLeaf, mark.end); }
-                else { by = py(rowLeaf, intervalStart(rowLeaf, mark.start)); y = py(rowLeaf, mark.end); }
+                if (lengthAxis === 'x') { bx = intervalPixel(columnLeaf, mark.start, px); x = px(columnLeaf, mark.end); }
+                else { by = intervalPixel(rowLeaf, mark.start, py); y = py(rowLeaf, mark.end); }
             } else if (isArea && !missing && (binX || binY)) {
                 // Two pre-binned channels form a horizontal ribbon from each X
-                // midpoint to its upper bound. Dates span from their original minimum.
+                // midpoint to its upper bound. Dates span from their baseline.
                 if (binX && binY) bx = px(columnLeaf, record[xField.field][1]);
-                else if (dateX) bx = px(columnLeaf, (columnLeaf.scale!.full ?? columnLeaf.scale!.domain)[0]);
-                else if (dateY) by = py(rowLeaf, (rowLeaf.scale!.full ?? rowLeaf.scale!.domain)[0]);
+                else if (dateX) bx = intervalOrigin(columnLeaf, px);
+                else if (dateY) by = intervalOrigin(rowLeaf, py);
             }
             const color = paneFill(record);
             // Where the record sits on size and opacity. Without a value there it keeps the default look.
@@ -642,9 +697,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (label) write(label, labelWidth, upright ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
             } else if (spec.mark === 'bar' && !noAxes && !lengthAxis) {
                 if (xContinuous && yContinuous) {
-                    // A date spans from the domain minimum. A bin spans its own edges.
-                    const originX = px(columnLeaf, (columnLeaf.scale!.full ?? columnLeaf.scale!.domain)[0]);
-                    const originY = py(rowLeaf, (rowLeaf.scale!.full ?? rowLeaf.scale!.domain)[0]);
+                    // A bin spans its own edges. On a custom range the second
+                    // coordinate of a date stays at the pane's left or bottom.
+                    const originX = intervalOrigin(columnLeaf, px), originY = intervalOrigin(rowLeaf, py);
                     const width = xBin?.width ?? Math.max(1, Math.abs(x - originX));
                     const height = yBin?.width ?? Math.max(1, Math.abs(y - originY));
                     cellsToPaint.push({
@@ -692,10 +747,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0)
                         || (intervalPosition && !!stack && (counts.get(intervalOnY ? yValue : xValue) ?? 0) > 1);
                 const leaf = horizontal ? columnLeaf : rowLeaf;
-                const { type, domain } = leaf.scale!;
+                const { type, domain, output } = leaf.scale!;
                 const start = intervalStart(leaf, mark.start);
                 // Clip the real interval before giving a zero-length log bar its half-pixel hit target.
-                if (type === 'log' && mark.start === 0) {
+                if (type === 'log' && !output && mark.start === 0) {
                     // An excluded bar can touch the baseline at the domain edge.
                     // Fractional facet offsets can turn that contact into a visible
                     // sliver after projection. Only real zero-length targets get a pixel.
@@ -708,9 +763,17 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // is another label, so putting this one across zero could misidentify a bar.
                 const zero = !piled && mark.start === mark.end;
                 const project = horizontal ? px : py;
-                const a = project(leaf, start), b = project(leaf, mark.end);
+                const a = intervalPixel(leaf, mark.start, project), b = project(leaf, mark.end);
                 // Caps and labels point away from the baseline. At an endpoint, grow inward.
-                const forward = a === b ? start !== domain[1] : horizontal ? b > a : b < a;
+                let forward = horizontal ? b > a : b < a;
+                if (a === b) {
+                    forward = start !== domain[1];
+                    if (output) {
+                        if (output.span < 0) forward = !forward;
+                        const at = horizontal ? a - box.x0 : box.y1 - a;
+                        if (at <= 0 || at >= leaf.size) forward = at <= 0;
+                    }
+                }
                 const length = Math.max(.5, Math.abs(b - a));
                 // Leave ordinary zero marks at their anchor. Clipped and log axes need the hit target inside.
                 const offset = b < a || (a === b && (clip || type === 'log') && forward !== horizontal) ? a - length : a;
