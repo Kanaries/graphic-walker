@@ -3,7 +3,6 @@ import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, s
 import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { isBin, valueKey } from './keys';
-import { sectorGeometry } from './polar';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
@@ -180,7 +179,6 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const textField = spec.mark === 'text' && spec.text ? spec.instances[spec.text] : undefined;
     // On other marks the text field is a label next to the mark. A box stands for many records and gets none.
     const labelField = spec.mark !== 'text' && spec.mark !== 'boxplot' && spec.text ? spec.instances[spec.text] : undefined;
-    const geometry = spec.mark === 'arc' ? sectorGeometry(spec) : undefined;
     const polarFields = spec.mark === 'arc' ? [spec.angle, spec.radius] : [];
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
@@ -459,20 +457,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const fade = alpha * (selecting && !selected ? dimmed : 1);
             if (fade < 1) extra.opacity = fade;
             if (spec.mark === 'arc') {
-                const half = Math.min(columnLeaf.size, rowLeaf.size) / 2;
-                const span = geometry!(mark, Math.max(4, half - 10));
-                // A custom range can extend past the usual padding. Keep the
-                // rim, including its stroke, out of neighbouring facets.
-                const limit = rows.leaves.length > 1 || columns.leaves.length > 1 ? half - .5 : Infinity;
-                const inner = Math.min(span.inner, limit), outer = Math.min(span.outer, limit);
-                const { start, end } = span;
+                if (!mark.sector) continue;
+                const { start, end, inner, outer } = mark.sector;
                 if (![inner, outer, start, end].every(Number.isFinite)) continue;
                 if (mark.angleShare !== undefined) {
                     const shareLabel = mark.magnitudeTotal === undefined ? words.share
                         : `${words.magnitudeShare ?? words.share} (${format.tooltipNumber(mark.magnitudeTotal)})`;
                     extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.angleShare)}`;
                 }
-                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
+                // A paper-coloured stroke on both sides can erase the entire
+                // fill of a thin ring or sliver, especially in a raw chart.
+                const outline = outer - inner >= 2 && (end - start) * 2 * Math.PI * outer >= 2
+                    ? { stroke: ink.paper, strokeWidth: 1 } : {};
+                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, ...outline, ...extra });
                 if (labelField && outer > inner && end > start && fade > 0) {
                     const key = `${mark.row}|${mark.column}`;
                     const sectors = sectorLabels.get(key) ?? [];

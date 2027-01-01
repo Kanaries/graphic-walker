@@ -753,7 +753,6 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         }
     }
     const warnings: WorksheetWarning[] = [];
-    if (spec.mark === 'arc') placeArcs(spec, panes, warnings);
     const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, zoom, source?.columns);
     const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, zoom, source?.rows);
     const scales = () => { scaleColumns(); scaleRows(); };
@@ -864,6 +863,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         // The last frame is kept and the slots are fitted to it exactly.
         if (!settled) place();
     }
+    if (spec.mark === 'arc') placeArcs(spec, panes, warnings, rows, columns);
     for (const pane of panes) {
         pane.xDomain = (pane.xAxis ?? columns.leaves[pane.column.start]).scale?.domain ?? [0, 1];
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
