@@ -246,3 +246,83 @@ test('a collapsed calendar range retains a quarter-pixel period while singular e
         }
     }
 });
+
+test('grid lines stop at the projected point range on the other axis, clipped to the visible pane', async () => {
+    const render = async (x: [number, number], y: [number, number]) => {
+        const m = await model({ ...base, rows: field('total'), detail: ['cat'], scales: { columns: { range: x }, rows: { range: y } } }, data);
+        const { items } = fullScene(m);
+        const grid = items.filter(p => p.under && p.kind === 'rect' && (p.fill === lightTheme.grid || p.fill === lightTheme.zero));
+        return {
+            horizontal: grid.filter(p => p.width! > 1).map(p => [p.x - m.frame.left, p.width]),
+            vertical: grid.filter(p => p.height! > 1).map(p => [p.y - m.frame.top, p.height]),
+        };
+    };
+    for (const [x, y, left, top, width, height] of [
+        [[130, 10], [12, 100], 10, 12, 120, 88],
+        [[10, 130], [100, 12], 10, 12, 120, 88],
+        [[130, -10], [-12, 100], 0, 0, 130, 100],
+    ] as const) {
+        const lines = await render([...x], [...y]);
+        assert.ok(lines.horizontal.length && lines.vertical.length);
+        for (const line of lines.horizontal) assert.deepEqual(line, [left, width]);
+        for (const line of lines.vertical) assert.deepEqual(line, [top, height]);
+    }
+    assert.deepEqual(await render([-80, -10], [12, 100]), { horizontal: [], vertical: [] });
+    assert.deepEqual((await render([30, 30], [12, 100])).horizontal, []);
+    assert.deepEqual((await render([10, 130], [40, 40])).vertical, []);
+});
+
+test('date, log and zero-disabled rectangle baselines stay at the pane edge when the range is inset or reversed', async () => {
+    for (const axis of ['x', 'y'] as const) for (const kind of ['log', 'date', 'linear'] as const) {
+        const m = await model({
+            ...options(axis, { type: kind === 'log' ? 'log' : 'linear', range: [130, 30] }, kind === 'date' ? 'date' : 'sum'),
+            mark: 'rect', rectFromBaseline: true, instances: { ...base.instances, sum: { ...base.instances.sum, zero: false } },
+        }, data.map((d, i) => ({ ...d, value: kind === 'log' ? 10 ** i : i + 1 })));
+        const bars = marks(m);
+        if (axis === 'x') {
+            check(local(m, axis), [0, 0, 0]);
+            check(bars.map(p => p.width!), [130, 80, 30]);
+        } else {
+            check(local(m, axis), [130, 80, 30]);
+            check(bars.map(p => p.y + p.height! - m.frame.top), Array(3).fill(m.rows.leaves[0].size));
+        }
+    }
+});
+
+test('a reversed bin range preserves rectangle edges and keeps a selectable target at a collapsed interval', async () => {
+    const rows = data.map((d, i) => ({ ...d, bin: [i, i + 1] }));
+    for (const axis of ['x', 'y'] as const) {
+        const m = await model({ ...options(axis, { range: [130, 10] }, 'bin'), mark: 'rect', rectFromBaseline: true }, rows);
+        check(local(m, axis), [90.5, 50.5, 10.5]);
+        check(marks(m).map(p => axis === 'x' ? p.width! : p.height!), [40, 40, 40]);
+        const collapsed = await model({ ...options(axis, { range: [20, 20] }, 'bin'), mark: 'rect', rectFromBaseline: true }, rows);
+        check(local(collapsed, axis), [20, 20, 20]);
+        check(marks(collapsed).map(p => axis === 'x' ? p.width! : p.height!), [1, 1, 1]);
+        assert.deepEqual(marks(collapsed).map(p => p.selection!.values.bin), rows.map(r => r.bin));
+    }
+});
+
+test('area paths between dates and bins use the physical date baseline with a custom range', async () => {
+    for (const axis of ['x', 'y'] as const) {
+        const m = await model({ ...options(axis, { range: [20, 120] }, 'date'), mark: 'area',
+            [axis === 'x' ? 'rows' : 'columns']: field('bin') }, data.map((d, i) => ({ ...d, bin: [i, i + 1] })));
+        const path = fullScene(m).items.find(p => p.kind === 'shape')!.path!;
+        const points = [...path.matchAll(/[ML]([\d.-]+),([\d.-]+)/g)].map(match => Number(match[axis === 'x' ? 1 : 2]));
+        assert.equal(points.length, 6);
+        check(points.slice(3), Array(3).fill(axis === 'x' ? m.frame.left : m.frame.top + m.rows.leaves[0].size));
+    }
+});
+
+test('zero bars and labels at an inset endpoint face into a reversed pixel range', async () => {
+    for (const axis of ['x', 'y'] as const) for (const descending of [false, true]) {
+        const range: [number, number] = axis === 'x' ? [150, 30] : [30, 150];
+        const limits = descending ? { min: 20, max: 0 } : { min: 0, max: 20 };
+        const m = await model({ ...options(axis, { range, ...limits }), mark: 'bar', stack: false, text: 'sum' }, data);
+        const origin = (axis === 'x' ? m.frame.left : m.frame.top) + range[descending ? 1 : 0];
+        const zero = marks(m).find(p => p.selection!.values.cat === '0')!;
+        const label = fullScene(m).items.find(p => p.layer === 'body' && p.text === '0')!;
+        const towardLargerPixels = (axis === 'x') === descending;
+        assert.equal(zero[axis], towardLargerPixels ? origin : origin - .5);
+        assert.ok(towardLargerPixels ? label[axis] > origin : label[axis] < origin);
+    }
+});
