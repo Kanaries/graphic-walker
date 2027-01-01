@@ -671,6 +671,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (type === 'log' && mark.start === 0
                     && (Math.max(start, mark.end) < Math.min(...domain) || Math.min(start, mark.end) > Math.max(...domain))) continue;
                 if (mark.start === mark.end && (mark.start < Math.min(...domain) || mark.start > Math.max(...domain))) continue;
+                // Flip a zero label only at an edge. A collision in the middle
+                // is another label, so putting this one across zero could misidentify a bar.
                 const zero = !piled && mark.start === mark.end;
                 const project = horizontal ? px : py;
                 const a = project(leaf, start), b = project(leaf, mark.end);
@@ -687,7 +689,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         const beside = !fits && length >= labelWidth + 8;
                         write(label, labelWidth, [
                             !piled && { x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' },
-                            zero && { x: end - 4, y: y + 4, align: 'right' },
+                            zero && (forward ? end + labelWidth + 5 > box.x1 : end - labelWidth - 5 < box.x0)
+                                && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left' },
                             piled && fits && { x: at, y: y + 4, align: 'center', fill: inkOn(color) },
                             !piled && fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) },
                             beside && besideDate(date, 0, thickness, 12, at, y) && { x: at, y: y - thickness / 2 - 3, align: 'center' },
@@ -702,7 +705,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         const beside = !fits && length >= 14;
                         write(label, labelWidth, [
                             !piled && { x, y: forward ? end - 4 : end + 12, align: 'center' },
-                            zero && { x, y: end + 12, align: 'center' },
+                            zero && (forward ? end - 14 < box.y0 : end + 14 > box.y1)
+                                && { x, y: forward ? end + 12 : end - 4, align: 'center' },
                             fits && { x, y: at + 4, align: 'center', fill: inkOn(color) },
                             beside && besideDate(date, 1, thickness, labelWidth, x, at) && { x: x + thickness / 2 + 4, y: at + 4, align: 'left' },
                             beside && besideDate(date, 0, thickness, labelWidth, x, at) && { x: x - thickness / 2 - 4, y: at + 4, align: 'right' },
