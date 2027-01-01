@@ -92,6 +92,7 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
     const host = useRef<HTMLDivElement>(null);
     const tip = useRef<HTMLDivElement>(null);
     const instance = useRef<View | null>(null);
+    const tap = useRef<{ x: number; y: number; datum?: Primitive } | undefined>(undefined);
     const click = useRef(onClick);
     click.current = onClick;
     const painted = useRef(onPainted);
@@ -100,9 +101,28 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
     useEffect(() => {
         const view = new View(parse(vegaSpec(emptyScene(scene.background))), { renderer }).initialize(host.current!);
         instance.current = view;
+        // On canvas, pointerout clears the hovered mark before a touch's
+        // compatibility click arrives. Retain Vega's touch pick for that
+        // click only. Scrolling, cancellation and new gestures invalidate it.
+        if (renderer === 'canvas') {
+            const clear = () => { tap.current = undefined; };
+            view.addEventListener('pointerdown', clear);
+            view.addEventListener('touchstart', (event, item) => {
+                const { touches } = event as TouchEvent;
+                tap.current = touches.length === 1
+                    ? { x: touches[0].clientX, y: touches[0].clientY, datum: item?.datum as Primitive | undefined }
+                    : undefined;
+            });
+            view.addEventListener('touchmove', clear);
+            view.addEventListener('touchcancel', clear);
+        }
         view.addEventListener('click', (event, item) => {
             const mouse = event as MouseEvent;
-            click.current(item?.datum as Primitive | undefined, mouse.ctrlKey || mouse.metaKey, mouse);
+            const picked = tap.current;
+            tap.current = undefined;
+            const datum = picked && Math.hypot(mouse.clientX - picked.x, mouse.clientY - picked.y) < 4
+                ? picked.datum : item?.datum as Primitive | undefined;
+            click.current(datum, mouse.ctrlKey || mouse.metaKey, mouse);
         });
         // The tooltip follows the pointer and is moved without a React render.
         const hide = () => { if (tip.current) tip.current.style.visibility = 'hidden'; };
@@ -124,6 +144,7 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
         let active = true;
         const view = instance.current;
         // What was under the pointer may have moved or gone; the next pointer move brings the tooltip back.
+        tap.current = undefined;
         if (tip.current) tip.current.style.visibility = 'hidden';
         if (view) {
             view.width(scene.width).height(scene.height).background(scene.background);
