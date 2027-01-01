@@ -9,7 +9,8 @@ import { memberLabel } from './time';
 import { buildModel, type Zoom } from './model';
 import { axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
-import { exportVegaSpec, sceneData, sceneToPNG, sceneToSVG, vegaSpec } from './vegaBackend';
+import { exportVegaSpec, sceneData, vegaSpec } from './vegaBackend';
+import { worksheetImage, worksheetImageGrid, worksheetImageScene, worksheetImageSize, type WorksheetImageGrid } from './imageExport';
 import { resultTables, type ResultTable } from './export';
 import type { Computation, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
@@ -23,6 +24,8 @@ export interface WorksheetHandle {
     exportPNG(scale?: number): Promise<string>;
     /** A standalone Vega spec of the whole sheet, without the records used for interaction. */
     exportVega(): ReturnType<typeof exportVegaSpec>;
+    /** The complete sheet plus one image for every row and column branch pair. */
+    exportGrid(mode: 'svg' | 'data-url'): Promise<WorksheetImageGrid>;
     /** The records behind the marks, one table per query that is drawn. */
     exportRecords(): ResultTable[];
     /** Size of the whole sheet in CSS px, which is the size of an exported SVG. */
@@ -33,8 +36,6 @@ export interface WorksheetHandle {
  * drawing: results are in and the sheet is being painted. idle: what is on screen is current.
  */
 export type WorksheetStatus = 'querying' | 'drawing' | 'idle' | 'error';
-// The canvas limits that hold across current browsers.
-const maxCanvasSide = 16_000, maxCanvasArea = 64_000_000;
 export interface WorksheetProps {
     spec: WorksheetSpec;
     /** Live Vega renderer. Image exports are independent of this choice. */
@@ -228,33 +229,31 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const selected = useMemo(() => new Set(selection.keys()), [selection]);
     const scene = useMemo(() => model ? buildScene(model, viewport, { selected, theme }) : emptyScene(theme.paper), [model, viewport, selected, theme]);
     useImperativeHandle(ref, () => {
-        const whole = () => {
-            if (!model || loading) throw new Error('Wait for the worksheet query to finish.');
-            return buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }, { theme });
+        const ready = () => {
+            if (!model || loading || result?.key !== queryKey || !result.data) throw new Error('Wait for the worksheet query to finish.');
+            return { model, data: result.data };
         };
         return {
             async exportSVG() {
-                const scene = whole();
-                if (scene.width * scene.height > 100_000_000) throw new Error('Full export exceeds the V0 size limit. Filter the worksheet first.');
-                return sceneToSVG(scene);
+                return (await worksheetImage(ready().model, theme, 'svg')).data;
             },
-            async exportPNG(scale = 2) {
-                const scene = whole();
-                const fit = Math.min(scale, maxCanvasSide / scene.width, maxCanvasSide / scene.height, Math.sqrt(maxCanvasArea / (scene.width * scene.height)));
-                if (fit < 0.25) throw new Error('The worksheet is too large for an image. Filter it first, or export SVG.');
-                return sceneToPNG(scene, fit);
+            async exportPNG(scale) {
+                return (await worksheetImage(ready().model, theme, 'data-url', scale)).data;
             },
-            exportVega: () => exportVegaSpec(whole()),
+            async exportGrid(mode) {
+                const { model, data } = ready();
+                return worksheetImageGrid(model, data, theme, mode, formats, zoom);
+            },
+            exportVega: () => exportVegaSpec(worksheetImageScene(ready().model, theme)),
             exportRecords() {
                 if (!compiled.plan || loading || result?.key !== queryKey || !result.data) throw new Error('Wait for the worksheet query to finish.');
                 return resultTables(compiled.plan, result.data);
             },
             size() {
-                const scene = whole();
-                return { width: scene.width, height: scene.height };
+                return worksheetImageSize(ready().model, theme);
             },
         };
-    }, [model, loading, theme, compiled.plan, result, queryKey]);
+    }, [model, loading, theme, compiled.plan, result, queryKey, formats, zoom]);
     const error = compiled.error || built?.error || (result?.key === queryKey ? result.error : '');
     const [painted, setPainted] = useState<typeof fresh>();
     // A sheet whose queries have changed is waiting from that very render on, before the new ones are sent.

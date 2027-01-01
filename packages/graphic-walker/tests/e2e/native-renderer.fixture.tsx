@@ -12,6 +12,9 @@ export interface ChartRequest {
     renderer?: IChart['layout']['renderer'];
     rows?: string[];
     columns?: string[];
+    color?: string[];
+    aggregate?: boolean;
+    size?: IChart['layout']['size'];
     geom?: string;
     scale?: IChart['layout']['scale'];
     map?: boolean;
@@ -36,6 +39,7 @@ export interface RendererFixture {
         chartCount(): number;
         chartIndex(): number;
         openChart(index: number): void;
+        exportResult(mode: IChartExportResult['mode']): Promise<IChartExportResult>;
         exportChart(): Promise<{ title: string; chartType?: string; images: number; data: string; surface?: string }>;
         exportChartList(): Promise<{ index: number; title: string; chartType?: string; images: number }[]>;
     };
@@ -74,17 +78,17 @@ function chartOf(request: ChartRequest, index: number): IChart {
         name: request.name,
         encodings: {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
-            ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns), latitude: pick(['Lat']), longitude: pick(['Lon']),
+            ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns), color: pick(request.color), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
-        config: { ...emptyVisualConfig, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
+        config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...emptyVisualLayout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? false, showActions: request.showActions ?? false, ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
+        layout: { ...emptyVisualLayout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? false, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
 
 const params = new URLSearchParams(window.location.search);
 const pure = params.has('pure');
-const local = getComputation(params.has('long')
+const local = getComputation(params.has('no-data') ? [] : params.has('long')
     ? Array.from({ length: 80 }, (_, i) => ({ ...data[i % data.length], Region: 'Member ' + (100 + i), Sales: i + 1 }))
     : data);
 const queries: IDataQueryPayload[] = [];
@@ -122,6 +126,7 @@ window.gw = {
         chartCount: () => host().chartCount,
         chartIndex: () => host().chartIndex,
         openChart: (index) => host().openChart(index),
+        exportResult: (mode) => host().exportChart(mode),
         exportChart: async () => {
             const result = await host().exportChart('svg');
             return { ...told(result), surface: result.charts[0]?.canvas()?.tagName.toLowerCase() };
@@ -138,7 +143,9 @@ window.gw = {
 };
 
 const pureRef = React.createRef<IReactVegaHandler>();
-const pureChart = chartOf({ name: 'Default worksheet', rows: ['Region', 'Category', 'Subcategory'], columns: ['Sales'] }, 0);
+const pureChart = chartOf(params.has('repeat')
+    ? { name: 'Repeated bars', geom: 'bar', rows: ['Sales', 'Cost'], columns: ['Region'] }
+    : { name: 'Default worksheet', rows: ['Region', 'Category', 'Subcategory'], columns: ['Sales'] }, 0);
 window.pureExport = () => pureRef.current!.getSVGData();
 
 createRoot(document.getElementById('root')!).render(
