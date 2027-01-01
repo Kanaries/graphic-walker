@@ -415,6 +415,11 @@ export interface IVisualLayout {
     showTableSummary: boolean;
     format: {
         numberFormat?: string;
+        /**
+         * Worksheet applies this d3 pattern to all date levels, including headers, ticks and tooltips.
+         * Leave unset for each level's own label. ISO year groups format January 4 of the group year
+         * so %Y and %G agree, while their positions follow the first Monday of ISO week 1.
+         */
         timeFormat?: string;
         normalizedNumberFormat?: string;
     };

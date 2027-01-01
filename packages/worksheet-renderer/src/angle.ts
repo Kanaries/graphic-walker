@@ -1,6 +1,6 @@
 import { compareValue, isBin, valueKey } from './keys';
-import { fieldTime } from './time';
-import type { FieldInstance, PaneMark, Row, TimeUnit, Value } from './types';
+import { fieldTime, periodEnd } from './time';
+import type { FieldInstance, PaneMark, Row, Value } from './types';
 
 export type AnglePosition = (record: Row) => Pick<PaneMark, 'start' | 'end'>;
 export const positionedAngle = (field?: FieldInstance) => field?.display === 'discrete' || field?.scale === 'time' || field?.scale === 'bin';
@@ -10,21 +10,6 @@ export function compareAngle(a: Value, b: Value) {
     if (a == null || b == null) return Number(a != null) - Number(b != null);
     if (typeof a === 'string' && typeof b === 'string') return a < b ? -1 : a > b ? 1 : 0;
     return compareValue(a, b);
-}
-
-// A drilled date is the start of a period in display time. Advance calendar
-// months and years instead of assuming equally long months or ignoring leap days.
-function periodEnd(start: number, unit: TimeUnit) {
-    const date = new Date(start);
-    switch (unit) {
-        case 'year': case 'iso_year': return date.setUTCFullYear(date.getUTCFullYear() + 1);
-        case 'quarter': case 'month': return date.setUTCMonth(date.getUTCMonth() + (unit === 'quarter' ? 3 : 1));
-        case 'week': case 'iso_week': return start + 7 * 86_400_000;
-        case 'day': return start + 86_400_000;
-        case 'hour': return start + 3_600_000;
-        case 'minute': return start + 60_000;
-        case 'second': return start + 1000;
-    }
 }
 
 /** Build the angle scale alongside the other channels. Records with the same

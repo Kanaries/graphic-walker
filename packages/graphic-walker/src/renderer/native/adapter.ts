@@ -1,14 +1,18 @@
 import type { Aggregate, AxisExpr, FieldInstance, ScaleOptions, Selection, WorksheetSpec } from '@kanaries/worksheet-renderer';
+import type { NativeUnsupported } from '../nativeTypes';
 import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
 import { getMeaAggName } from '../../utils';
 import { viewEncodingKeys } from '../../models/visSpec';
 import { getSort } from '../../utils';
 
+type Unsupported = { error: string; message: NonNullable<NativeUnsupported['message']> };
+
 export interface AdaptedChart {
     /** Absent when the worksheet renderer cannot draw the chart; `error` says why. */
     spec?: WorksheetSpec;
     error?: string;
+    message?: NativeUnsupported['message'];
     /** The chart has nothing on its shelves to draw yet, which is no fault of the chart. */
     empty?: boolean;
     /** Parts of the chart that were left out or approximated. */
@@ -93,7 +97,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         viewMeasures: unique(used.filter(isMeasure)),
         ...extra,
     });
-    if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.' });
+    if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.', message: { key: 'map' } });
     const headersOnly = geom === 'arc';
     // A box shows where the records lie, so its axis does not reach back to zero.
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
@@ -107,7 +111,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         return { epoch: display, date: display + recorded, dateTime: display + recorded - local };
     }
 
-    function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'encoding'): FieldInstance | string {
+    function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'encoding'): FieldInstance | Unsupported {
         used.push(f);
         if (isMeasure(f)) {
             if (!aggregated) return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', zero });
@@ -115,15 +119,15 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             if (aggregate === 'expr') {
                 // The expression stays with the editor: its workflow builder resolves the fields it names and the
                 // data source works it out per group. The sheet asks for it by field id at each grain it draws.
-                if ((defined.get(f.fid) ?? f).expression?.op !== 'expr') return `${f.name} is an aggregate expression, but the dataset has no expression for it.`;
+                if ((defined.get(f.fid) ?? f).expression?.op !== 'expr') return { error: `${f.name} is an aggregate expression, but the dataset has no expression for it.`, message: { key: 'missing_expression', values: { field: f.name } } };
                 return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', aggregate: 'expr', zero });
             }
-            if (!aggregates.has(aggregate)) return `${f.name} uses the aggregation "${aggregate}", which is not supported yet.`;
+            if (!aggregates.has(aggregate)) return { error: `${f.name} uses the aggregation "${aggregate}", which is not supported yet.`, message: { key: 'aggregation', values: { field: f.name, aggregate } } };
             return (instances[id] = { id, field: f.fid, label: `${aggregate}(${f.name})`, display: 'continuous', aggregate: aggregate as Aggregate, zero });
         }
         // The editor types an expression by its first operand, and one over fields it cannot resolve comes out as
         // a dimension. An aggregate has one value per group and no members to group by.
-        if (f.aggName === 'expr') return `${f.name} is an aggregate expression, but it is set as a dimension. An aggregate has a value per group, so it is drawn as a measure only.`;
+        if (f.aggName === 'expr') return { error: `${f.name} is an aggregate expression, but it is set as a dimension. An aggregate has a value per group, so it is drawn as a measure only.`, message: { key: 'expression_dimension', values: { field: f.name } } };
         // A date drilled to a unit, such as the year of a date, holds the start of each period as a
         // timestamp. It is shifted to the display time zone, as the editor's other renderers do, and
         // its members are named after the period.
@@ -141,18 +145,14 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
-            return (instances[id] = {
-                id, field: f.fid, label: f.name, display: 'continuous', scale: time ? 'time' : 'linear', zero: false,
-                ...(time ? { timeOffset: time.timeOffset } : {}),
-                ...(geom === 'boxplot' ? { dimension: true } : {}),
-            });
+            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'linear', zero: false, ...time, ...(geom === 'boxplot' ? { dimension: true } : {}) });
         }
         // As a header a stored date is written as a date, a drilled one as its period.
         return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', ...time });
     }
 
     interface Shelf { expr: AxisExpr; measures: number; terminal?: FieldInstance; values: FieldInstance[]; sorted: { id: string; direction: 'ascending' | 'descending' }[] }
-    function shelf(name: string, fields: IViewField[]): Shelf | string {
+    function shelf(name: string, fields: IViewField[]): Shelf | Unsupported {
         const dimensions = fields.filter((f) => !isMeasure(f));
         const measures = geom === 'arc' ? [] : fields.filter(isMeasure);
         if (geom === 'arc' && fields.some(isMeasure)) notes.push(`Measures on the ${name} shelf are not part of a pie. The angle shelf sizes the slices.`);
@@ -162,7 +162,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         for (const [index, f] of dimensions.entries()) {
             const last = index === dimensions.length - 1 && measures.length === 0;
             const made = instance(`${name}${index}`, f, last ? 'terminal' : 'header');
-            if (typeof made === 'string') return made;
+            if ('error' in made) return made;
             if (last) terminal = made;
             // A continuous axis keeps its scale order, but its sort still decides which records survive a limit.
             if ((f.sort === 'ascending' || f.sort === 'descending') && (made.display === 'discrete' || config.limit > 0)) {
@@ -173,7 +173,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const values: FieldInstance[] = [];
         for (const [index, f] of measures.entries()) {
             const made = instance(`${name}m${index}`, f, 'terminal');
-            if (typeof made === 'string') return made;
+            if ('error' in made) return made;
             values.push(made);
         }
         const axes: AxisExpr[] = values.map((made) => ({ kind: 'field', instanceId: made.id }));
@@ -182,14 +182,14 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
 
     const rows = shelf('row', encodings.rows);
-    if (typeof rows === 'string') return result({ error: rows });
+    if ('error' in rows) return result(rows);
     const columns = shelf('column', encodings.columns);
-    if (typeof columns === 'string') return result({ error: columns });
+    if ('error' in columns) return result(columns);
 
     let color: string | undefined;
     if (encodings.color[0]) {
         const made = instance('color', encodings.color[0], 'encoding');
-        if (typeof made === 'string') return result({ error: made });
+        if ('error' in made) return result(made);
         color = made.id;
     }
     const detail: string[] = [];
@@ -197,7 +197,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // The editor stores max(Region) or max("Order Date") as a dimension. On Details an
         // aggregate always describes the group, even when its result is a name or date.
         const made = instance(`detail${index}`, f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f, 'encoding');
-        if (typeof made === 'string') return result({ error: made });
+        if ('error' in made) return result(made);
         const dateValue = !made.aggregate || ['expr', 'min', 'max', 'mean', 'median'].includes(made.aggregate);
         if (made.display === 'continuous' && f.semanticType === 'temporal' && dateValue) {
             // The editor formats aggregated date measures in local time. Raw values and
@@ -216,14 +216,14 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         else if (rows.measures || columns.measures) mark = (rows.measures ? columns : rows).terminal?.scale === 'time' ? 'line' : aggregated ? 'bar' : 'tick';
         else mark = encodings.text[0] ? 'text' : color && instances[color].display === 'continuous' ? 'rect' : 'point';
     }
-    if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.` });
+    if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.`, message: { key: 'mark', values: { mark: geom } } });
     if (geom === 'trail') notes.push('Trail is drawn as a line of one width.');
 
     let text: string | undefined;
     // On a box plot text sets the grain of the observations, without labelling or dividing the boxes.
     if (encodings.text[0] && (mark === 'text' || shown.has('text'))) {
         const made = instance('text', encodings.text[0], 'encoding');
-        if (typeof made === 'string') return result({ error: made });
+        if ('error' in made) return result(made);
         text = made.id;
     }
     const channels: { size?: string; opacity?: string; shape?: string } = {};
@@ -236,7 +236,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         else if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape is ignored: only a dimension picks symbols.`);
         else {
             const made = instance(channel, f, 'encoding');
-            if (typeof made === 'string') return result({ error: made });
+            if ('error' in made) return result(made);
             channels[channel] = made.id;
         }
     }
@@ -244,7 +244,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     let angle: string | undefined;
     if (mark === 'arc' && encodings.theta[0]) {
         const made = instance('angle', encodings.theta[0], 'encoding');
-        if (typeof made === 'string') return result({ error: made });
+        if ('error' in made) return result(made);
         angle = made.id;
     }
 
@@ -254,7 +254,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const value = used.find(f => f.fid === MEA_VAL_ID);
     let fold: WorksheetSpec['fold'];
     if (names || value) {
-        if (!names || !value) return result({ error: 'Measure names and Measure values must be used together.' });
+        if (!names || !value) return result({ error: 'Measure names and Measure values must be used together.', message: { key: 'fold_pair' } });
         const fields: NonNullable<WorksheetSpec['fold']>['fields'] = [];
         // A single aggregate appears in the series title. When pills have different
         // aggregations, their own axis or encoding labels distinguish them instead.
@@ -266,7 +266,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             const title = aggregated && functions.size === 1 ? aggregate ?? value.aggName ?? 'sum' : undefined;
             fields.push({ field: id, label: getMeaAggName(f.name || f.fid, title), aggregate });
         }
-        if (!fields.length) return result({ error: 'Choose at least one measure for Measure values.' });
+        if (!fields.length) return result({ error: 'Choose at least one measure for Measure values.', message: { key: 'fold_empty' } });
         // Distinct source fields can have the same display name after a join.
         const labels = new Set<string>();
         for (const source of fields) {

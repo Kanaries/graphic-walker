@@ -5,7 +5,7 @@ module.exports = {
     moduleNameMapper: {
         '^@/(.*)$': '<rootDir>/src/$1',
         '^nanoid$': '<rootDir>/tests/shims/nanoid.cjs',
-        '^d3-format$': '<rootDir>/../../node_modules/d3-format/dist/d3-format.js',
+        '^(d3-(?:format|time-format|time|array))$': '<rootDir>/../../node_modules/$1/dist/$1.js',
     },
     testPathIgnorePatterns: ['<rootDir>/dist/', '<rootDir>/tests/e2e/'],
 };

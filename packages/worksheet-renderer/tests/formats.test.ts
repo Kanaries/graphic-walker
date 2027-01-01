@@ -117,3 +117,48 @@ test('bins are written with the number format, and stored times shift by their k
     assert.equal(fieldTime(f, '2024-01-15T10:00:00') - Date.parse('2024-01-15T10:00:00'), 3000);
     assert.equal(fieldTime({ ...f, timeOffset: 500 }, '2024-01-15') - Date.parse('2024-01-15'), 500);
 });
+
+test('tooltips keep significant digits without changing labels and support both common and independent overrides', async () => {
+    const spec: WorksheetSpec = { ...base, rows: field('product'), columns: field('sum'), mark: 'bar', text: 'sum' };
+    const values = [{ product: 'a', value: 104 / 3 }];
+    const shown = await scene(spec, values);
+    assert.match(shown.items.find(p => p.selection)!.tooltip!, /SUM: 34\.6666666667$/);
+    assert.ok(shown.items.some(p => p.layer === 'body' && p.text === '34.67'));
+    const custom = await scene(spec, values, { number: n => n.toFixed(3), tooltipNumber: n => n.toFixed(8) });
+    assert.match(custom.items.find(p => p.selection)!.tooltip!, /SUM: 34\.66666667$/);
+    assert.ok(custom.items.some(p => p.layer === 'body' && p.text === '34.667'));
+    const fallback = resolveFormats({ number: () => { throw new Error('bad specifier'); } });
+    assert.equal(fallback.tooltipNumber(104 / 3), '34.6666666667');
+    assert.equal(fallback.tooltipNumber(123456789012345), '123,456,789,012,345');
+});
+
+test('opted-in formats override time ticks, drilled members, text and their tooltips', async () => {
+    const week = { ...instances.when, id: 'week', timeUnit: 'iso_week' as const };
+    const members = { ...instances, week, key: { ...week, id: 'key', display: 'discrete' as const } };
+    const rows = [{ when: Date.UTC(2020, 11, 28), value: 1 }, { when: Date.UTC(2021, 0, 4), value: 2 }];
+    const custom: Formats = { time: t => new Date(t).toISOString().slice(0, 10).replace(/-/g, '/'), timeTicks: true };
+    const line = await scene({ ...base, instances: members, rows: field('sum'), columns: field('week'), mark: 'line', color: 'key' }, rows, custom);
+    assert.deepEqual(line.m.columns.leaves[0].scale?.labels, ['2020/12/28', '2021/01/04']);
+    assert.deepEqual(line.m.legends[0].entries.map(e => e.label), ['2020/12/28', '2021/01/04']);
+    assert.match(line.items.find(p => p.selection)!.tooltip!, /When: 2020\/12\/28/);
+    const text = await scene({ ...base, instances: members, rows: field('key'), columns: field('product'), mark: 'text', text: 'week' }, rows, custom);
+    assert.ok(text.items.some(p => p.layer === 'body' && p.text === '2020/12/28'));
+    assert.ok(text.items.some(p => p.layer === 'rowHeader' && p.text === '2021/01/04'));
+});
+
+test('large values keep the cents even with more than twelve significant digits', () => {
+    const f = resolveFormats();
+    assert.equal(f.tooltipNumber(12345678901.23), '12,345,678,901.23');
+    assert.equal(f.tooltipNumber(-1234567890123.45), '-1,234,567,890,123.45');
+    assert.equal(f.tooltipNumber(104 / 3), '34.6666666667');
+    assert.equal(resolveFormats({ number: v => v.toFixed(1) }).tooltipNumber(12345678901.23), '12345678901.2');
+});
+
+test('a failed custom time formatter leaves period labels on ticks and tooltips', async () => {
+    const week = { ...instances.when, id: 'week', timeUnit: 'iso_week' as const };
+    const rows = [{ when: Date.UTC(2020, 11, 28), value: 1 }, { when: Date.UTC(2021, 0, 4), value: 2 }];
+    const broken: Formats = { time: () => { throw new Error('bad format'); }, timeTicks: true };
+    const line = await scene({ ...base, instances: { ...instances, week }, rows: field('sum'), columns: field('week'), mark: 'line' }, rows, broken);
+    assert.deepEqual(line.m.columns.leaves[0].scale?.labels, ['2020 W53', '2021 W01']);
+    assert.match(line.items.find(p => p.selection)!.tooltip!, /When: 2020 W53/);
+});
