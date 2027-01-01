@@ -328,9 +328,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // With aggregate positions, Color alone does not imply several bars share a stack.
         const counts = new Map<number, number>();
         const datePosition = dateBar && !!lengthAxis;
-        if ((aggregateBar || datePosition) && labelField) for (const mark of pane.marks) {
+        const intervalPosition = datePosition || ((binX || binY) && !!lengthAxis);
+        const intervalOnY = intervalPosition && lengthAxis === 'x';
+        if ((aggregateBar || intervalPosition) && labelField) for (const mark of pane.marks) {
             if (!Number.isFinite(mark.end)) continue;
-            const at = positionValue(datePosition && dateY ? yField! : xField!, mark.record);
+            const at = positionValue(intervalOnY ? yField! : xField!, mark.record);
             if (Number.isFinite(at)) counts.set(at, (counts.get(at) ?? 0) + 1);
         }
         // A thin date bar can carry its label beside it. Check each side in
@@ -543,7 +545,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A single bar is labelled past its end, or just inside the end when there is no room.
                 const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
                     : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0)
-                        || (datePosition && !!stack && (counts.get(dateY ? yValue : xValue) ?? 0) > 1);
+                        || (intervalPosition && !!stack && (counts.get(intervalOnY ? yValue : xValue) ?? 0) > 1);
                 const forward = mark.end >= mark.start;
                 // Zero on a log axis is drawn at the edge nearest zero. Test the true end
                 // before giving an in-range bar a minimum half pixel of length inward.
