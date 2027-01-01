@@ -277,6 +277,10 @@
                     ],
                     "description": "'native' is the bundled default worksheet renderer. Unsupported charts show a notice; renderers never replace one another automatically. Maps and tables use their own components regardless of this setting.",
                     "default": "native"
+                },
+                "pieFacets": {
+                    "type": "boolean",
+                    "description": "Use dimensions on Rows and Columns to split native pies. Older charts retain those shelves when switching marks."
                 }
             },
             "additionalProperties": false
