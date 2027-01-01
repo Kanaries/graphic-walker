@@ -43,3 +43,20 @@ test('a path can rank tied totals by an aggregate on Details', async () => {
     expect(sent[0].workflow.at(-1)).toEqual({ type: 'sort', by: ['__ws_rowm0', '__ws_detail0'], sort: 'descending' });
     expect(marks.map(record => record.Cat)).toEqual(['C', 'B']);
 });
+
+test.each(['area', 'line', 'trail'] as const)('%s can still split paths without assigning a color', async mark => {
+    const c = chart({ columns: [dim('Cat')], rows: [mea('Cost')], details: [dim('Region')] },
+        { geoms: [mark] }, { splitPathsByDetails: true });
+    const { model, csv } = await drawn(c, data);
+    const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+    const paths = items.filter(p => p.layer === 'body' && !p.under && p.kind === (mark === 'line' ? 'path' : 'shape'));
+    expect(paths).toHaveLength(2);
+    expect(csv[0].split('\n')).toHaveLength(7);
+});
+
+test('an aggregate on Details retains its CSV position before Size', async () => {
+    const c = chart({ columns: [dim('Cat')], rows: [mea('Cost')], details: [dim('Region'), mea('Weight')], size: [mea('Sales')] },
+        { geoms: ['line'] });
+    const { csv } = await drawn(c, data);
+    expect(csv[0].split('\n')[0]).toBe('Cat,Region,sum(Cost),sum(Weight),sum(Sales)');
+});

@@ -261,7 +261,13 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const path = !views && (mark === 'area' || mark === 'line' || mark === 'trail');
     const symbols = (kind: WorksheetSpec['mark']) => kind === 'point' || kind === 'circle' || kind === 'trail' || kind === 'line';
     const hasSymbols = symbols(mark) || views?.some(row => row.some(view => symbols(view.mark)));
-    const tooltip = path ? [...detail] : [];
+    // Keep the editor's implicit Measure Names split when folding multiple measures.
+    // Measures do not divide paths and retain their original query and CSV positions.
+    const pathTooltip = !layout.splitPathsByDetails
+        ? detail.filter(id => instances[id].field !== MEA_KEY_ID && instances[id].display === 'discrete')
+        : [];
+    const tooltip = path ? [...pathTooltip] : [];
+    const seriesDetails = tooltip.length ? detail.filter(id => !tooltip.includes(id)) : detail;
     const unsized = (mark === 'area' && !noAxes) || mark === 'arc';
     // Worksheet circles have always supported filled Shape symbols, including
     // saved charts whose legacy Vega-Lite counterpart only draws circles.
@@ -285,7 +291,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // The query retains the whole grain. A mixed view may use a visible field
     // only for its tooltip and selection, without grouping or drawing a symbol.
     if (views) for (const row of views) for (const view of row) {
-        const tooltipOnly = view.mark === 'line' ? [...detail] : [];
+        const tooltipOnly = view.mark === 'line' ? [...pathTooltip] : [];
         if (channels.shape && !symbols(view.mark)) tooltipOnly.push(channels.shape);
         if (tooltipOnly.length) view.tooltipOnly = tooltipOnly;
     }
@@ -441,7 +447,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         rows: rows.expr, columns: columns.expr,
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
-        mark, ...(views && { views }), color, detail: path ? undefined : detail, text, angle, radius, ...channels,
+        mark, ...(views && { views }), color, detail: seriesDetails, text, angle, radius, ...channels,
         ...(tooltip.length ? { tooltip } : {}),
         categoryOrder: 'lexical',
         ...(fold ? { fold } : {}),

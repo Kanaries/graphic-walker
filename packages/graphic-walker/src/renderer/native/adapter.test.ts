@@ -236,7 +236,7 @@ describe('chartToWorksheet', () => {
         expect(chartToWorksheet(chart({ color: [dim('Segment')] })).spec?.color).toBe('color');
         const { spec, notes } = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')], size: [mea('Profit')], details: [mea('Quantity')] }, { geoms: ['area'] }));
         expect(spec).toBeDefined();
-        expect(spec!.instances[spec!.tooltip![0]]).toMatchObject({ field: 'Quantity', display: 'continuous', aggregate: 'sum' });
+        expect(spec!.instances[spec!.detail![0]]).toMatchObject({ field: 'Quantity', display: 'continuous', aggregate: 'sum' });
         expect(notes).toEqual(['Size is not drawn on area marks.']);
         const settings = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { limit: 10, geoms: ['trail'] },
             { format: { numberFormat: '.2f' }, scale: { opacity: { rangeMax: 1 } }, interactiveScale: true, size: { mode: 'fixed', width: 300, height: 200 }, useSvg: true, resolve: { color: true } }));
