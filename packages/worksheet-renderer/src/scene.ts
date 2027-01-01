@@ -1034,14 +1034,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             // Keep the current facet and title visible while scrolling a long list.
             const sticky = block.kind === 'list' && viewport.height >= header + block.step;
             const titleY = sticky ? Math.max(y, Math.min(0, y + (block.entries.length - 1) * block.step)) : y;
-            text('legend', x + 12, titleY + 17, block.title, { fontWeight: 600, tooltip: block.title });
-            block.facets.forEach((line, i) => text('legend', x + 12, titleY + 17 + (i + 1) * legendFacetHeight, line, { fill: ink.muted, tooltip: line }));
+            text('legend', x + 12, titleY + 17, fitText(block.title, inner, metrics.fontSize, 600), { fontWeight: 600, tooltip: block.title });
+            block.facets.forEach((line, i) => text('legend', x + 12, titleY + 17 + (i + 1) * legendFacetHeight, fitText(line, inner), { fill: ink.muted, tooltip: line }));
             if (block.kind === 'ramp' && block.colorScale) {
                 const [low, high] = block.colorScale.domain, steps = 40;
                 for (let i = 0; i < steps; i++) rect('legend', x + 12 + i * inner / steps, y + header, inner / steps + .5, 10, continuousColor(block.colorScale, low + (high - low) * (i + .5) / steps, ink, cells));
                 const [first, last] = block.entries;
-                text('legend', x + 12, y + facetHeight + 52, first.label, { fontSize: 10, fill: ink.muted, tooltip: first.label });
-                if (last) text('legend', x + 12 + inner, y + block.height - 12, last.label, { fontSize: 10, fill: ink.muted, align: 'right', tooltip: last.label });
+                text('legend', x + 12, y + facetHeight + 52, fitText(first.label, inner, 10), { fontSize: 10, fill: ink.muted, tooltip: first.label });
+                if (last) text('legend', x + 12 + inner, y + block.height - 12, fitText(last.label, inner, 10), { fontSize: 10, fill: ink.muted, align: 'right', tooltip: last.label });
                 continue;
             }
             const palette = block.palette ?? ink.category;
@@ -1053,7 +1053,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const entry = block.entries[i];
                 if (block.channel === 'color') rect('legend', x + 12, middle - 5, 10, 10, palette[entry.level % palette.length]);
                 else if (block.channel === 'size' && isTrail) {
-                    const width = Math.min(block.step - 2, trailWidth(entry.level));
+                    const width = Math.min(block.step - 2, trailWidth(entry.level, block.sizeScale));
                     rect('legend', x + 12, middle - width / 2, 18, width, ink.muted);
                 }
                 else if (block.channel === 'size') {
@@ -1063,7 +1063,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size, fill: ink.muted });
                 } else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
                 else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' && !ink.pointFilled ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
-                text('legend', x + 12 + gutter, middle + 4, entry.label, { tooltip: entry.label });
+                text('legend', x + 12 + gutter, middle + 4, fitText(entry.label, inner - gutter), { tooltip: entry.label });
             }
         }
     }

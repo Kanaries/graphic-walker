@@ -427,6 +427,8 @@ export interface WorksheetModel {
     /** What the legend strip shows, top to bottom. */
     legends: import('./channels').LegendBlock[];
     legendHeight: number;
+    /** Untruncated legend width for complete image exports. */
+    legendWidth?: number;
     plan: Plan;
     rows: AxisLayout;
     columns: AxisLayout;
