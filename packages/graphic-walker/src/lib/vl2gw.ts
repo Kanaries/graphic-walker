@@ -340,7 +340,15 @@ export function VegaliteMapper(vl: any, allFields: IViewField[], visId: string, 
             },
         };
     });
-    const results = encodings.flatMap(({ name, value }) => (isSupportedChannel(name) ? [encodingToDimension(name, value, dict)] : []));
+    // Only explicit facets split a pie. Ignore x/y in that case before
+    // they can change the shelves, aggregation or stacking of its slices.
+    const pieFacets =
+        geom === 'arc' &&
+        encodings.some(({ name, value }) => (name === 'row' || name === 'column' || name === 'facet') && typeof value?.field === 'string' && dict.has(value.field));
+    const results = encodings.flatMap(({ name, value }) => {
+        if (!isSupportedChannel(name) || (pieFacets && (name === 'x' || name === 'y'))) return [];
+        return [encodingToDimension(name, value, dict)];
+    });
     const defaultAggregated = results.reduce((x, y) => x || !!y.aggregate, false);
     const sort = results.reduce((x: 'none' | 'descending' | 'ascending', y) => y.sort ?? x, 'none' as const);
     const stack = results.reduce((x: 'none' | 'stack' | 'normalize' | 'center', y) => y.stack ?? x, ['bar', 'area', 'arc'].includes(geom) ? 'stack' : 'none');
@@ -427,9 +435,7 @@ export function VegaliteMapper(vl: any, allFields: IViewField[], visId: string, 
         },
         layout: {
             stack,
-            // Saved GW pies may contain old x/y shelves. Only an explicit facet
-            // in the imported spec is evidence that the pie should be split.
-            ...(geom === 'arc' && (resultFields.some(is('facetX')) || resultFields.some(is('facetY'))) && { pieFacets: true }),
+            ...(pieFacets && { pieFacets }),
         },
         config: {
             defaultAggregated,
