@@ -158,7 +158,7 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, local
                 onStatusChange={(status) => onStatusChange?.(status === 'querying' ? 'computing' : status === 'drawing' ? 'rendering' : status)}
                 // What identifies the mark: its dimension values, as stored. Measures are left out, as an aggregated value is not a filter on rows.
                 onMarkClick={(selection, event, query) => onMarkClick?.(
-                    markFields(selection.predicates, spec.fold), event, query && { request: requestFor(query.payload), box: query.box }
+                    markFields(selection.predicates, spec.fold), event, query && { request: requestFor(query.payload), box: query.box, path: query.path }
                 )}
             /> : null}
         </div>

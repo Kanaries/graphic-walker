@@ -63,6 +63,9 @@ export function boxFields(spec: WorksheetSpec, row: AxisBranch, column: AxisBran
     return [...boxMembers(row, column), ...boxChannels(spec)];
 }
 
+// Keep the rendered observations out of public selections and exported scenes.
+export const lineMembers = new WeakMap<Selection, readonly Row[]>();
+
 /** Look up the drawing task only on click. Ordering tasks can have the same dimensions. */
 export function markQuery(model: WorksheetModel, selection: Selection): MarkQuery | undefined {
     const pane = model.paneIndex.get(selection.paneId);
@@ -72,6 +75,8 @@ export function markQuery(model: WorksheetModel, selection: Selection): MarkQuer
     const binding = plan.bindings.find(b => b.row.id === row.id && b.column.id === column.id);
     const task = plan.tasks.find(t => t.id === binding?.taskId);
     if (!task) return;
+    const path = lineMembers.get(selection);
+    if (path) return { payload: task.payload, path };
     const { spec } = plan;
     if (spec.mark !== 'boxplot') return { payload: task.payload };
     const value = valueAxis(spec.mark, column.position, row.position) === 'x' ? column.position : row.position;

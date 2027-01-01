@@ -25,6 +25,7 @@ export interface ChartRequest {
     shape?: string[];
     resolve?: Partial<IChart['layout']['resolve']>;
     aggregate?: boolean;
+    limit?: number;
     size?: IChart['layout']['size'];
     geom?: string;
     scale?: IChart['layout']['scale'];
@@ -219,6 +220,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
             color: pick(request.color), details: pick(request.details), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, ...(boardDates && { timezoneDisplayOffset: 480 }), ...(params.has('calendar-rect') && { timezoneDisplayOffset: 0 }),
+            limit: request.limit ?? emptyVisualConfig.limit,
             defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
         layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }),

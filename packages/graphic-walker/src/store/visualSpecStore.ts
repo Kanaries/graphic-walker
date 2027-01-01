@@ -129,8 +129,8 @@ export class VizSpecStore {
             () => this.currentVis,
             () => {
                 const previous = markSources.get(this.selectedMarkObject);
-                // A replacement chart must not reinterpret the previous Vega selection.
-                if (previous === 'expired' || previous?.markType) markSources.set(this.selectedMarkObject, 'expired');
+                // A replacement chart must not reinterpret a path without its plotted members.
+                if (previous === 'expired' || previous?.markType || previous?.path) markSources.set(this.selectedMarkObject, 'expired');
                 else markSources.delete(this.selectedMarkObject);
                 document.dispatchEvent(
                     new CustomEvent('edit-graphic-walker', {
