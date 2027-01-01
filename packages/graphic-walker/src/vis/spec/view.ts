@@ -2,7 +2,7 @@ import { IChannelScales, IField, IFieldInfos, IRow, ISemanticType, IStackMode, I
 import { autoMark } from './mark';
 import { NULL_FIELD } from './field';
 import { channelAggregate } from './aggregate';
-import { IEncodeProps, channelEncode, encodeFid } from './encode';
+import { IEncodeProps, channelEncode } from './encode';
 import { channelStack } from './stack';
 import { addTooltipEncode } from './tooltip';
 import { addMissingTextEncode, keepBarsWithoutValue } from './missing';
@@ -84,7 +84,8 @@ export function getSingleView(props: SingleViewProps) {
         .filter((f, i, all) => all.findIndex((other) => other.fid === f.fid) === i)
         .map((f) => {
             let offsetTime = (displayOffset ?? new Date().getTimezoneOffset()) * -60000;
-            const fid = encodeFid(f.fid);
+            // Formula expressions and their output keys use literal datum properties.
+            const fid = f.fid;
             const sample = dataSource.find((row) => isPresent(row[f.fid]))?.[f.fid];
             if (sample === undefined) {
                 return null;
