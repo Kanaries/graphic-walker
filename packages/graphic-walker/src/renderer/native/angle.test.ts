@@ -170,3 +170,16 @@ test.each([
     }
     expect(marks.at(-1)!.end).toBe(1);
 });
+
+test('temporal angles preserve signed epoch strings and bigint keys at their elapsed-time positions', async () => {
+    const date = { ...dim('Date'), semanticType: 'temporal' as const, offset: 300 };
+    const spec = pie(date, undefined, true);
+    spec.config.timezoneDisplayOffset = 480;
+    const values = ['-1704067200000', BigInt(0), BigInt(1704067200000), '1704067200000'];
+    const { model, csv } = await drawn(spec, values.map(Date => ({ Date })));
+    const arcs = scene(model);
+    expect(arcs.map(p => p.selection!.values.Date)).toEqual(values);
+    expect(model.panes[0].marks.map(m => m.end)).toEqual([0, .5, 1, 1]);
+    expect(csv[0].split('\n')).toEqual(['Date', ...values.map(String)]);
+    for (const p of arcs) expect(p.tooltip).toContain(model.format.time(Number(p.selection!.values.Date) - 480 * 60000));
+});
