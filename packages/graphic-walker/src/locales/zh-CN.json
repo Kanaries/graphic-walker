@@ -1,5 +1,6 @@
 {
     "config": {
+        "rect_from_baseline": "将矩形延伸至基线",
         "split_paths_by_details": "按详细信息拆分路径",
         "pie_facets": "按行和列拆分饼图",
         "scheme": "方案",

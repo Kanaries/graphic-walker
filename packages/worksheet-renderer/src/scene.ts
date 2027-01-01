@@ -31,6 +31,8 @@ export interface Primitive {
     dash?: [number, number];
     /** Painted before everything else in its layer, whatever its kind: the surface and the grid, which marks cover. */
     under?: boolean;
+    /** Optional paint order for overlapping rectangles. Larger values are on top. */
+    zindex?: number;
     /** Corner radii of a rect: top left, top right, bottom right, bottom left. */
     radius?: [number, number, number, number];
     /** Font family of a text. The system font when absent. */
@@ -149,6 +151,28 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
+    // The baseline stays attached to the full domain when zooming or panning.
+    // Time and log scales, and axes with zero disabled, start at the first bound.
+    const rectSpan = (leaf: AxisLeaf, project: typeof px) => {
+        const field = leaf.branch.position!;
+        // A calendar period names its own interval. Never fill it back to the first date.
+        if (field.scale === 'time' && field.timeUnit) return;
+        const { domain, full, type, singleDate } = leaf.scale!;
+        const origin = field.scale === 'time' || type === 'log' || field.zero === false ? singleDate ?? (full ?? domain)[0] : 0;
+        const baseline = project(leaf, origin);
+        const a = project(leaf, domain[0]), b = project(leaf, domain[1]);
+        const low = Math.min(a, b), high = Math.max(a, b);
+        return (end: number) => {
+            // Both ends may be off the screen while the interval spans the entire axis.
+            const start = Math.max(low, Math.min(baseline, end));
+            const stop = Math.min(high, Math.max(baseline, end));
+            if (stop < start || (start === stop && (end < low || end > high))) return;
+            // A zero or first date remains selectable. Keep the pixel inside the axis.
+            const size = Math.max(1, stop - start);
+            const center = Math.max(low + size / 2, Math.min(high - size / 2, (start + stop) / 2));
+            return { center, size };
+        };
+    };
     // Project both edges to preserve empty bins and non-linear spacing.
     const binAt = (leaf: AxisLeaf, value: unknown, project: typeof px, gap: boolean) => {
         if (!isBin(value)) return;
@@ -317,6 +341,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
         const dateX = xContinuous && xField?.scale === 'time', dateY = yContinuous && yField?.scale === 'time';
         const intervals = spec.mark === 'bar' || spec.mark === 'rect';
+        const interval = spec.mark === 'rect' && spec.rectFromBaseline;
+        const rectX = interval && xContinuous && !binX ? rectSpan(pane.xAxis ?? columns.leaves[pane.column.start], px) : undefined;
+        const rectY = interval && yContinuous && !binY ? rectSpan(pane.yAxis ?? rows.leaves[pane.row.start], py) : undefined;
         const dateBar = spec.mark === 'bar' && (dateX || dateY);
         const unit = dateBar && dateX !== dateY && !binX && !binY ? (dateX ? xField : yField)?.timeUnit : undefined;
         const clip: Box | undefined = aggregateBar || dateBar || binX || binY || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
@@ -720,12 +747,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     : (step - 1) * (sized ? .3 + .7 * sizeLevel : 1);
                 cellsToPaint.push({ x, y, width: side(columnLeaf.size), height: side(rowLeaf.size), color, label, labelWidth, extra });
             } else if (spec.mark === 'rect') {
-                // A cell mark fills its member step; on a value axis it stays a small square.
-                // Sized cells keep their place in the grid and shrink towards their center.
+                const xSpan = rectX?.(x), ySpan = rectY?.(y);
+                if ((rectX && !xSpan) || (rectY && !ySpan)) continue;
+                if (xSpan) x = xSpan.center;
+                if (ySpan) y = ySpan.center;
+                // Size shrinks cells about their center. A continuous interval
+                // must still reach its value, even if the other axis is sized.
                 const share = sized ? 0.3 + 0.7 * sizeLevel : 1;
-                const width = (xBin?.width ?? (xContinuous ? 10 : columnLeaf.size - 1)) * share;
-                const height = (yBin?.width ?? (yContinuous ? 10 : rowLeaf.size - 1)) * share;
-                bar(x - width / 2, y - height / 2, width, height, color, extra);
+                const width = xSpan?.size ?? (xBin?.width ?? (xContinuous ? 10 : columnLeaf.size - 1)) * share;
+                const height = ySpan?.size ?? (yBin?.width ?? (yContinuous ? 10 : rowLeaf.size - 1)) * share;
+                // Draw the smaller of two nested rectangles last so both can
+                // be picked. Keep query and selection order unchanged.
+                const paint = xSpan || ySpan ? { ...extra, zindex: -width * height } : extra;
+                bar(x - width / 2, y - height / 2, width, height, color, paint);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
             } else if (joined) {
                 // A path width is a length, but a symbol size is an area. Keep a

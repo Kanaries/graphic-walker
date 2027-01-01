@@ -29,6 +29,16 @@ const AestheticFields: React.FC = (props) => {
         const measures = active.filter(field => field.analyticType === 'measure');
         return measures.length ? measures : active.slice(-1);
     };
+    const canExtend = (layout.renderer ?? 'native') === 'native' && geoms[0] === 'rect' &&
+        [currentEncodings.columns, currentEncodings.rows].some(shelf => {
+            const active = config.defaultAggregated ? shelf : shelf.filter(field => field.aggName !== 'expr');
+            return terminals(active).some(field => {
+                if (field.analyticType === 'measure') return true;
+                const expression = field.expression ?? currentEncodings.dimensions.find(f => f.fid === field.fid)?.expression;
+                if (expression?.op === 'bin') return false;
+                return field.semanticType === 'quantitative' || (field.semanticType === 'temporal' && !field.computed && !field.timeUnit);
+            });
+        });
     const canSplit = (layout.renderer ?? 'native') === 'native' &&
         currentEncodings.details.some(f => f.analyticType === 'dimension' && f.fid !== MEA_KEY_ID && f.aggName !== 'expr') &&
         (['area', 'line', 'trail'].includes(geoms[0]) || (geoms[0] === 'auto' &&
@@ -78,6 +88,13 @@ const AestheticFields: React.FC = (props) => {
                     );
                 }
             })}
+            {canExtend && (
+                <label className="my-1 ml-1 flex w-fit cursor-pointer items-center gap-2 text-xs">
+                    <input type="checkbox" checked={layout.rectFromBaseline !== false}
+                        onChange={(e) => vizStore.setVisualLayout('rectFromBaseline', e.target.checked)} />
+                    {t('config.rect_from_baseline')}
+                </label>
+            )}
             {canSplit && (
                 <label className="my-1 ml-1 flex w-fit cursor-pointer items-center gap-2 text-xs">
                     <input type="checkbox" checked={Boolean(layout.splitPathsByDetails)}
