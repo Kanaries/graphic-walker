@@ -480,7 +480,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             // absent or has a different length. This also covers a lone date axis.
             const date = dates.size ? dates.get(dateX ? xValue : yValue) : undefined;
             const period = unit && (date ?? (dateX ? dateBand(columnLeaf, xValue, x) : dateBand(rowLeaf, yValue, y)));
-            const band = xBin?.size ?? yBin?.size ?? period?.size;
+            const band = period?.size;
             if (period) {
                 if (dateX) x = period.center;
                 else y = period.center;
