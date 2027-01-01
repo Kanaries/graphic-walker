@@ -128,6 +128,25 @@ export function markQuery(model: WorksheetModel, selection: Selection): MarkQuer
 
 const boxKey = (fields: FieldInstance[], record: Row) => JSON.stringify(fields.map(f => typed(record[resultKey(f)])));
 
+function sharedBoxSlots(plan: Plan, panes: Pane[], capacity: number): WorksheetModel['boxSlots'] {
+    // An encoding that already heads an axis must not reserve a second slot.
+    const fields = boxChannels(plan.spec).filter(f => !plan.bindings.every(({ row, column }) =>
+        boxMembers(row, column).some(member => member.field === f.field && member.aggregate === f.aggregate)));
+    if (!fields.length || !fields.every(groupsMarks)) return;
+    const continuous = fields.some(f => f.display === 'continuous');
+    const groups = new Map<string, Row>();
+    for (const pane of panes) for (const { record } of pane.marks) {
+        groups.set(boxKey(fields, record), record);
+        if (continuous && groups.size > capacity) return;
+    }
+    const sorted = [...groups].sort((a, b) => compareSeries(fields, a[1], b[1]));
+    const positions = new Map(sorted.map(([key], index) => [key, index]));
+    for (const pane of panes) for (const mark of pane.marks) {
+        mark.slot = [positions.get(boxKey(fields, mark.record))!, positions.size];
+    }
+    return { fields, positions };
+}
+
 function compareSeries(fields: FieldInstance[], a: Row, b: Row) {
     for (const f of fields) {
         const key = resultKey(f), cmp = compareValue(a[key], b[key]);
@@ -1058,16 +1077,9 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
         return field ? [{ channel, field, discrete: channel === 'shape' || field.display === 'discrete', members: new Map<string, Value>(), domain: [Infinity, -Infinity] as [number, number] }] : [];
     });
-    // Keep categorical groups aligned in legend order across sparse panes. When a
-    // channel already heads the members it must not reserve extra width in each step.
-    const onAxis = (f: FieldInstance) => plan.bindings.every(({ row, column }) =>
-        boxMembers(row, column).some(member => member.field === f.field && member.aggregate === f.aggregate));
-    const groups = spec.mark === 'boxplot' ? boxChannels(spec).filter(f => !onAxis(f)) : [];
-    const shared = groups.length && groups.every(f => f.display === 'discrete') ? new Map<string, Row>() : undefined;
     const binned = [...plan.rows, ...plan.columns].some(branch => branch.position?.scale === 'bin');
     for (const cell of cells.values()) for (const { record } of cell.items) {
         if (binned && missingBin(record, rowGroups.get(cell.row)!.branch, columnGroups.get(cell.column)!.branch)) continue;
-        if (shared) shared.set(boxKey(groups, record), record);
         for (const span of spans) {
             const raw = record[resultKey(span.field)];
             if (span.discrete) span.members.set(valueKey(raw), raw);
@@ -1095,10 +1107,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
     if (source) Object.assign(channels, source.channels);
-    const slots = source ? source.boxSlots : (shared ? {
-        fields: groups,
-        positions: new Map([...shared].sort((a, b) => compareSeries(groups, a[1], b[1])).map(([key], index) => [key, index])),
-    } : undefined);
+    let slots = source?.boxSlots;
     let boxSlotCount = source?.boxSlotCount ?? 0;
     const centers = new Map<string, Center>();
     const hiddenArcs = new Set<PaneMark>();
@@ -1130,10 +1139,19 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
     const floors = leafFloors(spec);
     if (boxSlotCount > 0 && rows.leaves.length && columns.leaves.length) {
         // Give dense groups room in the default layout. Explicit band sizes and fit requests still win.
-        const flat = valueAxis('boxplot', columns.leaves[0]?.branch.position, rows.leaves[0]?.branch.position) === 'x';
+        const flat = valueAxis('boxplot', columns.leaves[0].branch.position, rows.leaves[0].branch.position) === 'x';
         const axis = flat ? rows : columns;
         const slot = spec.size ? metrics.sizedBoxSlotMin : metrics.boxSlotMin;
         const continuous = axis.leaves[0].kind === 'continuous';
+        if (!source) {
+            // Never shift singletons away from their coordinates. For a
+            // dimension with multiple series allow gaps, but keep at least
+            // half of the densest member's slots occupied. A continuous axis
+            // would multiply those gaps by every distinct position.
+            const capacity = continuous || boxSlotCount === 1 ? boxSlotCount : 2 * boxSlotCount;
+            slots = sharedBoxSlots(plan, panes, capacity);
+            if (slots) boxSlotCount = slots.positions.size;
+        }
         const dimensions = continuous ? spec.pane : spec.band;
         if ((flat ? dimensions?.height : dimensions?.width) === undefined) {
             // A continuous leaf contains multiple distributions. Allocate the same
