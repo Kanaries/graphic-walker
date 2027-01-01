@@ -423,7 +423,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 } else {
                     const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end), thickness = thick(xContinuous ? barAt(columnLeaf) : Math.max(1, columnLeaf.size * metrics.barFill), columnLeaf.size);
                     const height = Math.max(.5, Math.abs(b - a));
-                    bar(x - thickness / 2, logBase && forward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
+                    // At an automatic zero baseline the half-pixel hit target
+                    // must extend into the plotting range to survive clipping.
+                    const inward = aggregateBar && a === b && mark.start === domain[0];
+                    bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
                     if (label) write(label, labelWidth, piled ? [fits && { x, y: (a + b) / 2 + 4, align: 'center', fill: inkOn(color) }]
                         : [{ x, y: forward ? end - 4 : end + 12, align: 'center' }, fits && { x, y: forward ? end + 12 : end - 4, align: 'center', fill: inkOn(color) }]);

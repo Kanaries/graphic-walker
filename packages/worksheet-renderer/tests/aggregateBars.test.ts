@@ -119,3 +119,23 @@ test('single bars can show labels alongside series and a pixel size range stays 
     assert.equal(marks.length, 3);
     assert.ok(marks.every(b => b.width! >= 40 && b.x >= wide.frame.left && b.x + b.width! <= wide.frame.left + wide.columns.size));
 });
+
+test('zero totals retain a hit target on the plot boundary', async () => {
+    for (const cost of [6, -6]) {
+        const m = await model(bars, [{ category: 'A', sales: 10, cost: 0 }, { category: 'B', sales: 15, cost }]);
+        const zero = rectangles(m).find(p => p.selection!.values.category === 'A')!;
+        assert.equal(zero.height, .5);
+        assert.match(zero.tooltip!, /COST: 0/);
+    }
+});
+
+test('aggregate stacks use descending visual fields and preserve detail-only input order', async () => {
+    const rows = [{ category: 'A', sales: 10, cost: 3 }, { category: 'B', sales: 10, cost: 7 }];
+    for (const channel of ['color', 'opacity', 'size']) {
+        const m = await model({ ...bars, color: undefined, [channel]: 'category' }, rows);
+        assert.deepEqual(intervals(m), { A: [7, 10], B: [0, 7] });
+    }
+    const details = { ...bars, color: undefined, detail: ['category'] };
+    assert.deepEqual(intervals(await model(details, rows)), { A: [0, 3], B: [3, 10] });
+    assert.deepEqual(intervals(await model(details, [...rows].reverse())), { A: [7, 10], B: [0, 7] });
+});

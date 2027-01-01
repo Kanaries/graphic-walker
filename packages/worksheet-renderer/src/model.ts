@@ -61,19 +61,22 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
     const mode = endpoint ? 'normalize' : stackMode(plan, x, y);
     const aggregateBar = isAggregateNumericBar(plan.spec.mark, x, y);
-    const color = plan.spec.color && plan.spec.instances[plan.spec.color].field;
+    const stackedBar = aggregateBar && mode;
     // The first series is drawn at the top of a vertical stack or at the left
     // of a horizontal one. Preserve input order within equal series. Quantitative
     // visual channels can order endpoints without splitting the line itself.
-    const order = endpoint ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
-        .filter((id): id is string => Boolean(id)).map(id => resultKey(plan.spec.instances[id])) : series.map(f => f.field);
+    // Unencoded Details are a grouping key only. At equal visual keys, keep
+    // the query order rather than sorting those records by their names.
+    const order = endpoint || stackedBar ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
+        .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id])
+        .filter(f => !stackedBar || !f.aggregate).map(resultKey) : series.map(f => f.field);
     // Details can distinguish two lines with otherwise identical encodings.
     // Use those series fields to break ties consistently at each position.
     if (endpoint) for (const f of series) if (!order.includes(f.field)) order.push(f.field);
     const sorted = [...items].sort((a, b) => {
         for (const key of order) {
             const cmp = compareValue(a.record[key], b.record[key]);
-            if (cmp) return endpoint === 'y' || (aggregateBar && mode && key === color) ? -cmp : cmp;
+            if (cmp) return endpoint === 'y' || stackedBar ? -cmp : cmp;
         }
         return 0;
     });
@@ -242,7 +245,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // A value axis starts from zero. A date axis has no zero worth showing, and a log axis has no zero at all.
         const endpoint = normalizedAxis(plan.spec, pane.column.branch.position, pane.row.branch.position);
         const carriesValue = (endpoint ?? valueAxis(plan.spec.mark, pane.column.branch.position, pane.row.branch.position)) === axis;
-        const aggregatePosition = bars && !carriesValue && f.aggregate;
+        const aggregatePosition = bars && !time && !carriesValue && f.aggregate;
         if (aggregatePosition) aggregatePositions.add(key);
         const extent = extents.get(key) ?? (time || log || aggregatePosition || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
         const distinct = bars && !carriesValue && !aggregatePosition ? positions.get(key) ?? new Set<number>() : undefined;
