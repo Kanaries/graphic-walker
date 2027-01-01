@@ -138,3 +138,26 @@ test('a repeated box with one missing distribution keeps its color and the other
         assert.ok(labels(chart.data).includes('North'));
     }
 });
+
+test('an empty repeated measure keeps its title in the sheet and exports an empty cell next to the valid image', async () => {
+    for (const transpose of [false, true]) {
+        const values = concat(field('sales'), field('cost')), categories = field('category');
+        const plan = compileWorksheet({
+            ...matrix, mark: 'boxplot', color: 'region',
+            rows: transpose ? categories : values, columns: transpose ? values : categories,
+            instances: {
+                ...fields(['region', 'category'], {}),
+                sales: { id: 'sales', field: 'sales', label: 'Sales', display: 'continuous' },
+                cost: { id: 'cost', field: 'cost', label: 'Cost', display: 'continuous' },
+            },
+        });
+        const result = await executePlan(plan, reference(rows.map(row => ({ ...row, cost: null }))));
+        const m = buildModel(plan, result);
+        const grid = await worksheetImageGrid(m, result, lightTheme, 'svg');
+        assert.deepEqual([grid.nRows, grid.nCols], transpose ? [1, 2] : [2, 1]);
+        assert.ok(labels(grid.charts[0].data).includes('Sales'));
+        assert.deepEqual(labels(grid.charts[1].data), [m.format.words.empty]);
+        assert.ok(labels(grid.combinedData).includes('Sales'));
+        assert.ok(labels(grid.combinedData).includes('Cost'));
+    }
+});
