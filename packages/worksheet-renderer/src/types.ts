@@ -59,9 +59,9 @@ export type AxisExpr =
  * shared: one range per measure for the whole sheet.
  * prefix: one range per measure inside each outermost header on the same axis.
  * independent: one range per row or column of panes.
- * A range never varies inside one row or column, so its axis can sit on the table edge.
+ * pane: a separate range and visible ticks for each populated facet intersection.
  */
-export type ScaleScope = 'shared' | 'independent' | 'prefix';
+export type ScaleScope = 'shared' | 'independent' | 'prefix' | 'pane';
 export interface WorksheetSpec {
     kind: 'worksheet';
     specVersion: 2;
@@ -259,6 +259,8 @@ export interface AxisLayout {
     axis: 'row' | 'column';
     leaves: AxisLeaf[];
     groups: AxisGroup[];
+    /** Space between groups for the adjacent pane's axis. */
+    gap?: number;
     /** Header spans per level, ordered by leaf position. */
     levels: HeaderSpan[][];
     /** Field labels per header level. */
@@ -304,6 +306,9 @@ export interface Pane {
     column: AxisGroup;
     records: Row[];
     marks: PaneMark[];
+    /** Continuous slots with their own scales when the axis varies across a row or column. */
+    xAxis?: AxisLeaf;
+    yAxis?: AxisLeaf;
     xDomain: [number, number];
     yDomain: [number, number];
     /** The pane's own range on a channel that is set to range independently. */
