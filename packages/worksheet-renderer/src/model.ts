@@ -682,7 +682,7 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
 function rampWidth(entries: LegendBlock['entries']): number {
     return Math.max(110, entries.reduce((sum, entry) => sum + textWidth(entry.label, 10), 10));
 }
-function legendWidth(blocks: LegendBlock[]): number {
+export function legendWidth(blocks: LegendBlock[]): number {
     if (!blocks.length) return 0;
     let widest = metrics.legendMinWidth - 24;
     let previous: LegendBlock['entries'] | undefined;
