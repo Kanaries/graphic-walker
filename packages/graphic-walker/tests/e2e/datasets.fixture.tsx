@@ -13,14 +13,22 @@ const fields: IMutField[] = [
 ];
 const params = new URLSearchParams(location.search);
 const unlinked = params.has('unlinked');
-const boxes = params.has('boxes');
+const split = params.get('split');
+const splitBoxes = split === 'color' || split === 'size' || split === 'opacity';
+const boxes = params.has('boxes') || splitBoxes;
+const purchases = (name: string, region: string, totals: number[]) => totals.map(total => ({ customer: 1, name, region, total }));
 if (boxes) fields.push({ ...name, fid: 'region', name: 'Region', dataset: 'orders' });
 if (unlinked) delete fields[3].foreign;
 const changes: { id: string; diff: Partial<IMutField> }[] = [];
 const names = { customers: 'Customers', orders: 'Orders' };
 const compute = getComputation({
     customers: [{ id: 1, name: 'Alicia' }, { id: 2, name: 'Bruno' }],
-    orders: boxes ? [
+    orders: splitBoxes ? [
+        // Two boxes with the same customer and one shared sum (60), separated only by mean(Total).
+        ...purchases('Figs', 'East', [10, 20]), ...purchases('Limes', 'West', [12, 13, 15, 20]),
+        ...purchases('Figs', 'West', [20, 40]), ...purchases('Limes', 'East', [30, 30, 30]),
+        ...purchases('Berries', 'North', params.has('unfiltered') ? [] : [15]),
+    ] : boxes ? [
         ...Array.from({ length: 105 }, (_, i) => ({ name: 'Figs', region: 'East', customer: 1, total: i + 1 })),
         { name: 'Limes', region: 'West', customer: 1, total: 16 },
         { name: 'Limes', region: 'West', customer: 1, total: 20 },
@@ -56,6 +64,12 @@ if (boxes || params.has('having')) {
     chart.encodings.rows = [chart.encodings.rows[0]];
     if (boxes) chart.encodings.details = [chart.encodings.dimensions[2], chart.encodings.dimensions.find(f => f.fid === 'region')!];
 }
+if (splitBoxes) {
+    chart.encodings[split] = [{ ...chart.encodings.columns[0], aggName: 'mean' }];
+    if (params.has('unfiltered')) chart.encodings.filters = [];
+    chart.layout.scale = { size: { rangeMin: 7, rangeMax: 10 } };
+}
+const charts = splitBoxes ? [chart, { ...chart, visId: 'other', name: 'Other' }] : [chart];
 if (params.has('vega')) chart.layout = { ...chart.layout, renderer: 'vega-lite' };
 const api = {
     queries,
@@ -65,6 +79,8 @@ const api = {
         store.current!.moveField('dimensions', 2, 'rows', 1);
         store.current!.moveField('measures', 0, 'columns', 0);
     },
+    selectChart: (index: number) => store.current!.selectVisualization(index),
+    selection: () => ({ mark: store.current!.selectedMarkObject, filters: store.current!.filters }),
     nextGroup: (action: 'fail' | 'pause') => { nextGroupQuery = action; },
     resumeGroup: () => { resume?.(); resume = undefined; },
     paused: () => !!resume,
@@ -88,5 +104,5 @@ window.datasets = api;
 createRoot(document.getElementById('root')!).render(
     params.has('table') ? <TableWalker fields={fields} computation={computation} datasetNames={names} hideProfiling /> :
     params.has('pure') ? <PureRenderer type="remote" computation={computation} visualState={chart.encodings} visualConfig={chart.config} visualLayout={chart.layout} /> :
-    <GraphicWalker hideProfiling={boxes || params.has('having')} ref={host} defaultUIConfig={{ panels: { autoViz: { expanded: false } } }} storeRef={store} fields={fields} datasetNames={names} computation={computation} chart={unlinked ? undefined : [chart]} onMetaChange={(id, diff) => changes.push({ id, diff })} />
+    <GraphicWalker hideProfiling={boxes || params.has('having')} ref={host} defaultUIConfig={{ panels: { autoViz: { expanded: false } } }} storeRef={store} fields={fields} datasetNames={names} computation={computation} chart={unlinked ? undefined : charts} onMetaChange={(id, diff) => changes.push({ id, diff })} />
 );

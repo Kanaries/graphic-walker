@@ -630,16 +630,17 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 }
                 // Size controls the date or bin thickness, otherwise the first category
                 // axis. An omitted axis always fills the available space.
+                const interval = band ?? xBin?.width ?? yBin?.width;
                 const extent = (step: number, member: boolean, continuous: boolean, resize: boolean) => {
-                    if (continuous) return sized && sizeRange ? Math.min(band ?? Infinity, Math.max(1, inRange(sizeRange, sizeLevel)))
-                        : (band ?? metrics.aggregateBarWidth) * (sized ? thicknessShare(sizeLevel) : 1);
+                    if (continuous) return sized && sizeRange ? Math.min(interval ?? Infinity, Math.max(1, inRange(sizeRange, sizeLevel)))
+                        : (interval ?? metrics.aggregateBarWidth) * (sized ? thicknessShare(sizeLevel) : 1);
                     if (!member) return step;
                     if (!resize || !sized) return step * .9;
                     if (!sizeRange) return step * .9 * thicknessShare(sizeLevel);
                     return fitSize(step, sizeLevel, sizeRange);
                 };
-                const width = xBin?.width ?? extent(columnLeaf.size, !!xField, xContinuous, !yContinuous);
-                const height = yBin?.width ?? extent(rowLeaf.size, !!yField, yContinuous, !xField);
+                const width = extent(columnLeaf.size, !!xField, xContinuous, !yContinuous);
+                const height = extent(rowLeaf.size, !!yField, yContinuous, !xField);
                 cellsToPaint.push({ x, y, width, height, color, label, labelWidth, extra });
             } else if (spec.mark === 'bar' && !noAxes) {
                 if (!Number.isFinite(mark.start) || !Number.isFinite(mark.end)) continue;
