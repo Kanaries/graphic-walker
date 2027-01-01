@@ -36,8 +36,8 @@ function SettingRow(props: { title: React.ReactNode; description?: React.ReactNo
     );
 }
 
-// Polar controls edit only the input domain. Preserve any SDK-supplied output limits.
-function withPolarRange(domain: IConfigScale, scale?: IConfigScale): IConfigScale {
+// Preserve only explicit output limits. The renderer supplies the other end for each mark.
+function withRange(domain: IConfigScale, scale?: IConfigScale): IConfigScale {
     return {
         ...domain,
         ...(scale?.rangeMin != null ? { rangeMin: scale.rangeMin } : {}),
@@ -87,69 +87,48 @@ function useDomainScale() {
     };
 }
 
-function useScale(minRange: number, maxRange: number, defaultMinRange?: number, defaultMaxRange?: number) {
-    const [enableMinDomain, setEnableMinDomain] = useState(false);
-    const [enableMaxDomain, setEnableMaxDomain] = useState(false);
-    const [enableRange, setEnableRange] = useState(false);
-    const [domainMin, setDomainMin] = useState(0);
-    const [domainMax, setDomainMax] = useState(100);
-    const [rangeMin, setRangeMin] = useState(defaultMinRange ?? minRange);
-    const [rangeMax, setRangeMax] = useState(defaultMaxRange ?? maxRange);
-    const [enableType, setEnableType] = useState(false);
-    const [type, setType] = useState<'linear' | 'log' | 'pow' | 'sqrt' | 'symlog'>('linear');
-
-    const setValue = useCallback(
-        (value: IConfigScale) => {
-            setEnableMaxDomain(isNotEmpty(value.domainMax));
-            setEnableMinDomain(isNotEmpty(value.domainMin));
-            setEnableRange(isNotEmpty(value.rangeMax) || isNotEmpty(value.rangeMin));
-            setEnableType(isNotEmpty(value.type));
-            setDomainMin(value.domainMin ?? 0);
-            setDomainMax(value.domainMax ?? 100);
-            setRangeMax(value.rangeMax ?? defaultMaxRange ?? maxRange);
-            setRangeMin(value.rangeMin ?? defaultMinRange ?? minRange);
-            setType(value.type ?? 'linear');
-        },
-        [defaultMaxRange, defaultMinRange, maxRange, minRange]
-    );
-
-    const value = useMemo(
-        () => ({
-            ...(enableType ? { type } : {}),
-            ...(enableMaxDomain ? { domainMax } : {}),
-            ...(enableMinDomain ? { domainMin } : {}),
-            ...(enableRange ? { rangeMax, rangeMin } : {}),
-        }),
-        [enableMaxDomain && domainMax, enableMinDomain && domainMin, enableRange && rangeMax, enableRange && rangeMin, enableType && type]
-    );
+function useScale(defaultMin: number, defaultMax: number) {
+    const domain = useDomainScale();
+    const [enableRange, setEnabled] = useState(false);
+    const [min, setMin] = useState<number>();
+    const [max, setMax] = useState<number>();
+    const rangeMin = min ?? defaultMin;
+    const rangeMax = max ?? defaultMax;
 
     return {
-        type,
-        setType,
-        enableType,
-        setEnableType,
-        value,
-        setValue,
-        enableMaxDomain,
-        enableMinDomain,
+        ...domain,
+        value: enableRange ? withRange(domain.value, { rangeMin: min, rangeMax: max }) : domain.value,
+        setValue(value: IConfigScale) {
+            domain.setValue(value);
+            setEnabled(isNotEmpty(value.rangeMin) || isNotEmpty(value.rangeMax));
+            setMin(value.rangeMin);
+            setMax(value.rangeMax);
+        },
         enableRange,
-        rangeMax,
         rangeMin,
-        domainMax,
-        domainMin,
-        setEnableMinDomain,
-        setEnableMaxDomain,
-        setEnableRange,
-        setDomainMin,
-        setDomainMax,
-        setRangeMin,
-        setRangeMax,
+        rangeMax,
+        setEnableRange(enabled: boolean) {
+            setEnabled(enabled);
+            if (enabled && min == null && max == null) {
+                setMin(defaultMin);
+                setMax(defaultMax);
+            }
+        },
+        // The slider reports both thumbs on any change. A thumb left at
+        // its display default must not turn an automatic limit into a fixed one.
+        setRangeMin(value: number) {
+            if (value !== rangeMin) setMin(value);
+        },
+        setRangeMax(value: number) {
+            if (value !== rangeMax) setMax(value);
+        },
     };
 }
 
 const VisualConfigPanel: React.FC = () => {
     const vizStore = useVizStore();
     const { layout, showVisualConfigPanel, config } = vizStore;
+    const { visId } = vizStore.currentVis;
     const { t } = useTranslation();
     const formatConfigList: (keyof IVisualConfig['format'])[] = ['numberFormat', 'timeFormat', 'normalizedNumberFormat'];
     const [format, setFormat] = useState<IVisualConfig['format']>({
@@ -191,7 +170,7 @@ const VisualConfigPanel: React.FC = () => {
     const colorValue = useDomainScale();
     const thetaValue = useDomainScale();
     const radiusValue = useDomainScale();
-    const opacityValue = useScale(0, 1, 0.3, 0.8);
+    const opacityValue = useScale(0.3, 0.8);
     const sizeValue = useScale(0, 100);
     const scalesSet = new Set(enabledScales);
 
@@ -222,6 +201,14 @@ const VisualConfigPanel: React.FC = () => {
         });
         setColorPalette(layout.colorPalette ?? '');
         setThemeKey(typeof vizThemeConfig === 'string' ? vizThemeConfig : 'vega');
+        setGeoMapTileUrl(layout.geoMapTileUrl);
+        setDisplayOffset(config.timezoneDisplayOffset);
+        setDisplayOffsetEdited(false);
+    }, [showVisualConfigPanel, vizThemeConfig, visId]);
+
+    // The host may replace a chart or its scales while this dialog is open.
+    // Reload the scale controls without clearing unrelated edits on a scale update.
+    useEffect(() => {
         const enabledScales = Object.entries(layout.scale ?? {})
             .filter(([, scale]) => Object.values(scale).some(isNotEmpty))
             .map(([k]) => k);
@@ -233,10 +220,7 @@ const VisualConfigPanel: React.FC = () => {
         radiusValue.setValue(layout.scale?.radius ?? {});
         opacityValue.setValue(layout.scale?.opacity ?? {});
         sizeValue.setValue(layout.scale?.size ?? {});
-        setGeoMapTileUrl(layout.geoMapTileUrl);
-        setDisplayOffset(config.timezoneDisplayOffset);
-        setDisplayOffsetEdited(false);
-    }, [showVisualConfigPanel, vizThemeConfig]);
+    }, [showVisualConfigPanel, visId, layout.scale]);
 
     return (
         <Dialog
@@ -686,11 +670,11 @@ const VisualConfigPanel: React.FC = () => {
                                             {
                                                 opacity: opacityValue.value,
                                                 size: sizeValue.value,
-                                                column: columnValue.value,
-                                                row: rowValue.value,
-                                                color: colorValue.value,
-                                                theta: withPolarRange(thetaValue.value, layout.scale?.theta),
-                                                radius: withPolarRange(radiusValue.value, layout.scale?.radius),
+                                                column: withRange(columnValue.value, layout.scale?.column),
+                                                row: withRange(rowValue.value, layout.scale?.row),
+                                                color: withRange(colorValue.value, layout.scale?.color),
+                                                theta: withRange(thetaValue.value, layout.scale?.theta),
+                                                radius: withRange(radiusValue.value, layout.scale?.radius),
                                             },
                                         ],
                                         ...(backgroundEdited
