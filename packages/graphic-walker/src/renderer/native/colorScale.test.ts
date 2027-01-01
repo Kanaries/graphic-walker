@@ -302,3 +302,31 @@ test.each([true, false])('Vega nominal domains use lexical order without reorder
     expect(marks.map(p => p.selection!.values.Cat)).toEqual(['group-2', 'group-10', 'group-4', 'group-11']);
     expect(marks.map(p => p.stroke)).toEqual(independent ? ['blue', 'red', 'blue', 'red'] : ['green', 'red', 'orange', 'blue']);
 });
+
+test.each([false, true])('signed stacks follow Vega category order on screen (horizontal = %s)', async horizontal => {
+    const c = facetedBars(dim('Group'));
+    if (horizontal) [c.encodings.columns, c.encodings.rows] = [c.encodings.rows, c.encodings.columns];
+    const groups = ['group-2', 'group-10', 'group-11'];
+    const rows = ['East', 'West'].flatMap(Region => groups.flatMap((Group, i) => [
+        { Region, Group, Cat: 'positive', Sales: i + 1 },
+        { Region, Group, Cat: 'negative', Sales: -(i + 1) },
+    ])).filter(row => row.Region === 'East' || row.Group !== 'group-10');
+    const { model, marks } = await draw(c, undefined, 'light', rows);
+    const legends = model.legends.map(b => b.entries.map(e => e.label));
+    expect(legends).toEqual([['group-10', 'group-11', 'group-2'], ['group-11', 'group-2']]);
+    const screen = (items: typeof marks, region: string, cat: string) => items
+        .filter(p => p.selection!.values.Region === region && p.selection!.values.Cat === cat)
+        .sort((a, b) => horizontal ? a.x - b.x : a.y - b.y);
+    for (const [i, region] of ['East', 'West'].entries()) {
+        expect(screen(marks, region, 'positive').map(p => p.selection!.values.Group)).toEqual(legends[i]);
+        expect(screen(marks, region, 'negative').map(p => p.selection!.values.Group)).toEqual([...legends[i]].reverse());
+    }
+    // Vega sorts the stack by source values even with an explicit palette and a descending axis.
+    c.layout.scale = { [horizontal ? 'column' : 'row']: { domainMin: 10, domainMax: -10 } };
+    const domain = ['group-11', 'group-2', 'group-10'];
+    const reversed = await draw(c, { domain, range: ['red', 'green', 'blue'] }, 'light', rows);
+    expect(reversed.model.colors).toEqual(domain);
+    expect(screen(reversed.marks, 'East', 'positive').map(p => [p.selection!.values.Group, p.fill])).toEqual([
+        ['group-2', 'green'], ['group-11', 'red'], ['group-10', 'blue'],
+    ]);
+});

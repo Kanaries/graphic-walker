@@ -411,17 +411,15 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     useImperativeHandle(ref, () => {
         // Relayout lazily once for exports. model.plan already contains the resolved host color
         // scale, so sizing and downloading never rerun a query or call the host's scale function.
-        // The on-screen legend links and chart notices are navigation controls.
-        // Neither should consume any of the exported chart's height.
-        const sameSize = !exportSize || (exportSize.width === viewport.outer && exportSize.height === height && !legendBar);
+        // The frame can regain its full height before the scroll host reports that the
+        // controls' scrollbar is gone. Reserve its width only if the sheet still overflows.
+        const bar = model && exportSize && model.height > exportSize.height ? viewport.outer - viewport.width : 0;
+        const content = exportSize ? exportSize.width - bar : viewport.width;
+        const sameSize = !exportSize || (exportSize.width === viewport.outer && content === viewport.width && exportSize.height === height && !legendBar);
         let imageModel = sameSize ? model : undefined;
         const ready = () => {
             if (!model || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
             if (!imageModel && exportSize) {
-                // A vertical scrollbar caused by the controls disappears at the full height.
-                // Keep its width only when the sheet itself (e.g. a tall legend) still overflows.
-                const bar = model.height > exportSize.height ? viewport.outer - viewport.width : 0;
-                const content = exportSize.width - bar;
                 const target = { ...layout.target, width: layoutWidth(exportSize.width, content), height: layoutHeight(exportSize.height), headerWidth: headerLimit(content) };
                 imageModel = buildModel(model.plan, result.data, target, formats, zoom);
             }
@@ -568,7 +566,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         <div aria-live="polite" data-testid="worksheet-status" style={compact
             ? { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }
             : { display: 'flex', gap: 16, padding: '10px 0', flexWrap: 'wrap', color: theme.muted }}>
-            {loading ? 'Querying…' : model ? `${model.panes.length} panes · ${scene.visiblePanes} visible · ${model.rows.leaves.length} × ${model.columns.leaves.length} positions · ${model.plan.tasks.length} query tasks · ${model.panes.reduce((n, p) => n + p.records.length, 0)} marks` : 'Worksheet'}
+            {loading ? 'Querying…' : model ? `${model.panes.length} panes · ${scene.visiblePanes} visible · ${model.rows.leaves.length} × ${model.columns.leaves.length} positions · ${model.plan.tasks.length} query tasks · ${model.panes.reduce((n, p) => n + p.records.length, 0)} ${model.plan.spec.allowCategoricalArea ? 'records' : 'marks'}` : 'Worksheet'}
         </div>
         {linkHeight > 0 && <div data-testid="worksheet-legend" role="group" aria-label={legend.heading}
             style={{ height: linkHeight, display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: theme.text, background: theme.paper }}>

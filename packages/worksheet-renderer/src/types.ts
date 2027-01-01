@@ -108,6 +108,9 @@ export interface WorksheetSpec {
      * boxplot summarises one continuous axis at each position of the other axis.
      */
     mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'trail' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
+    /** Allow a positioned area with only categories or a single bin axis.
+     * It keeps its axes, records and hit targets without filling a region. */
+    allowCategoricalArea?: boolean;
     /** Extend rectangles to zero on value axes, or to the start of exact time, log and zero-disabled axes.
      * A drilled date spans its own calendar period. Without this setting rectangles remain compact cells.
      * Binned axes always use both bin edges. */
@@ -155,7 +158,7 @@ export interface WorksheetSpec {
     opacity?: string;
     /** One symbol per distinct result value, including numeric measures. Applies to points, circles, line and trail vertices. */
     shape?: string;
-    /** String order for inferred discrete channel domains. Axes and explicit palettes retain their own order. */
+    /** String order for inferred discrete domains, Cartesian stacks and box groups. Axes and explicit palettes retain their own order. */
     categoryOrder?: 'natural' | 'lexical';
     /** `rows` and `columns` set bounds for each continuous axis on the shelf. Time bounds are display timestamps in ms. A time axis ignores the scale type. */
     scales?: { rows?: AxisScaleOptions; columns?: AxisScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; shape?: Pick<ScaleOptions, 'independent'>; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
