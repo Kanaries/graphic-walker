@@ -356,6 +356,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const sorted = [...positions.get(key) ?? []].filter(v => type !== 'log' || (negative ? v < 0 : v > 0)).sort((a, b) => a - b);
         let step: number | undefined;
         for (let i = 1; i < sorted.length; i++) step = Math.min(step ?? Infinity, to(sorted[i]) - to(sorted[i - 1]));
+        // A lone group offset from zero needs space on both sides as well as
+        // a finite step to keep the combined width of its boxes inside that space.
+        if (boxes && sorted.length === 1 && min < max && !time) step = to(max) - to(min);
         // A lone numeric group needs padding, but has no measured gap to use as its width.
         const padding = step ?? (boxes && sorted.length === 1 && min === max && !time ? 1 : 0);
         if (padding) { min = from(to(min) - padding / 2); max = from(to(max) + padding / 2); }
@@ -558,20 +561,20 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const group = observation === x ? y : x;
         for (const record of results.get(binding.taskId) ?? []) {
             // Filter before collecting either local or shared slots. An empty distribution takes no space.
-            if (observation && !Number.isFinite(positionValue(observation, record))) {
+            if (observation && (!Number.isFinite(positionValue(observation, record)) ||
+                (group?.display === 'continuous' && !Number.isFinite(positionValue(group, record))))) {
                 // Keep a repeated measure's axis and title even if its distribution is empty.
                 // Do not introduce an empty category, pane, legend entry or mark.
-                if (observation === x && plan.columns.length > 1) {
+                if (x?.display === 'continuous' && plan.columns.length > 1) {
                     const column = draft('column', binding.column, record);
                     columnDrafts.set(column.id, column);
                 }
-                if (observation === y && plan.rows.length > 1) {
+                if (y?.display === 'continuous' && plan.rows.length > 1) {
                     const row = draft('row', binding.row, record);
                     rowDrafts.set(row.id, row);
                 }
                 continue;
             }
-            if (observation && group?.display === 'continuous' && !Number.isFinite(positionValue(group, record))) continue;
             const row = draft('row', binding.row, record);
             const column = draft('column', binding.column, record);
             if (!rowDrafts.has(row.id)) rowDrafts.set(row.id, row);
@@ -671,7 +674,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
     if (source) Object.assign(channels, source.channels);
-    const slots = source?.boxSlots ?? (shared ? {
+    const slots = source ? source.boxSlots : (shared ? {
         fields: groups,
         positions: new Map([...shared].sort((a, b) => compareSeries(groups, a[1], b[1])).map(([key], index) => [key, index])),
     } : undefined);
@@ -692,7 +695,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const slot = spec.size ? metrics.sizedBoxSlotMin : metrics.boxSlotMin;
         // Automatic expansion alone must not take the worksheet beyond an exportable canvas.
         const minimum = Math.min(Math.ceil(boxSlotCount * slot / metrics.barFill), Math.floor(16_000 / axis.leaves.length));
-        if ((flat ? spec.band?.height : spec.band?.width) === undefined && axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
+        const dimensions = axis.leaves[0].kind === 'continuous' ? spec.pane : spec.band;
+        if ((flat ? dimensions?.height : dimensions?.width) === undefined && axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
     }
     const warnings: WorksheetWarning[] = [];
     const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, zoom), scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, zoom);
