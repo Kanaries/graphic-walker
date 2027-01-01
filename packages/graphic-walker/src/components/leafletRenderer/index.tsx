@@ -40,7 +40,9 @@ const LeafletRenderer = forwardRef<ILeafletRendererRef, ILeafletRendererProps>(f
     const allFields = useMemo(() => [...dimensions, ...measures], [dimensions, measures]);
     const { latitude, longitude } = useMemo(() => findPositionFields(draggableFieldState), [draggableFieldState]);
     const scales = useMemo(() => {
-        const cs = channelScaleRaw ?? {};
+        // The same host configuration can be shared by maps and worksheets.
+        // Keep saved overrides local, even if the host object is frozen.
+        const cs: IChannelScales = { ...channelScaleRaw };
         if (scale) {
             for (const key of Object.keys(scale)) {
                 cs[key] = {
