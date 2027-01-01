@@ -104,6 +104,14 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
         [reportError, computation, computationTimeout]
     );
     const [portal, setPortal] = useState<HTMLDivElement | null>(null);
+    // Let the sheet observe the space below the filters. A grid row can
+    // stretch an unsized chart without shrinking a host-specified height.
+    // When filters take the available space, scroll to the remaining chart.
+    // A host can supply an empty chart list while loading. Keep any
+    // current-chart access outside the viewer's error boundary optional.
+    const chart = vizStore.visList[vizStore.visIndex]?.now;
+    const fullSheet = chart && (props.overrideSize ?? chart.layout.size).mode === 'full'
+        && (chart.layout.renderer ?? 'native') === 'native' && chart.config.geoms[0] !== 'table' && chart.config.coordSystem !== 'geographic';
 
     return (
         <ErrorContext value={{ reportError }}>
@@ -115,7 +123,12 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
                     portalContainerContext={portal}
                 >
                     <div className={`${darkMode === 'dark' ? 'dark' : ''} App font-sans bg-background text-foreground m-0 p-0`}>
-                        <div className="flex flex-col space-y-2 bg-background text-foreground">
+                        <div className={classNames(
+                            'bg-background text-foreground',
+                            fullSheet ? 'grid h-full grid-cols-1 gap-y-2 overflow-auto' : 'flex flex-col space-y-2',
+                            // Without filters the sheet can use its 60px minimum plus padding.
+                            fullSheet ? (vizStore.viewFilters.length ? 'grid-rows-[auto_minmax(160px,1fr)]' : 'grid-rows-[auto_minmax(76px,1fr)]') : undefined
+                        )}>
                             <Errorpanel />
                             <FilterSection />
                             <div className={props.containerClassName} style={props.containerStyle}>

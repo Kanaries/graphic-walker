@@ -1,8 +1,10 @@
 import { VegaliteMapper } from '../../lib/vl2gw';
+import { normalize } from '../../models/normalize';
+import { renderSpec } from '../../store/visualSpecStore';
 import { chartToWorksheet } from './adapter';
 import { dim, drawn, mea } from './testing';
 
-const fields = [dim('Region'), dim('Cat'), mea('Sales'), mea('Cost')];
+const fields = [dim('Region'), dim('Cat'), dim('Year'), dim('Segment'), mea('Sales'), mea('Cost')];
 const observations = [
     { Cat: 'A', Sales: 10, Cost: 1 },
     { Cat: 'A', Sales: 20, Cost: 9 },
@@ -69,5 +71,70 @@ test.each([
 test.each(['x', 'y'])('a leftover %s channel does not opt a pie into faceting', async channel => {
     const chart = pie({ theta, [channel]: region });
     expect(chart.layout.pieFacets).not.toBe(true);
+    expect(chart.encodings[channel === 'x' ? 'columns' : 'rows'].map(f => f.fid)).toEqual(['Region']);
     expect((await drawn(chart, observations)).plan.tasks[0].groupBy).toEqual(['Cat']);
+});
+
+const year = { field: 'Year', type: 'nominal' };
+const segment = { field: 'Segment', type: 'nominal' };
+const mixed = { mark: { type: 'arc' }, encoding: { ...spec.encoding, x: segment, y: segment } };
+const data = ['East', 'West'].flatMap(Region => ['2023', '2024'].flatMap(Year =>
+    observations.map((row, i) => ({ ...row, Region, Year, Segment: i === 0 ? 'one' : 'two' }))));
+
+test.each([
+    ['row and column', { ...mixed, encoding: { ...mixed.encoding, row: year, column: region } }],
+    ['top-level facets', { facet: { row: year, column: region }, spec: mixed }],
+    ['outer field and inner column', { facet: year, spec: { ...mixed, encoding: { ...mixed.encoding, column: region } } }],
+    ['outer column and inner row', { facet: { column: region }, spec: { ...mixed, encoding: { ...mixed.encoding, row: year } } }],
+] as const)('only explicit splits define the pie totals for %s with x and y', async (_, vl) => {
+    const c = VegaliteMapper(vl, fields, 'pie', 'Sales');
+    expect(c.encodings.columns.map(f => f.fid)).toEqual(['Region']);
+    expect(c.encodings.rows.map(f => f.fid)).toEqual(['Year']);
+    const { plan, model, csv } = await drawn(c, data);
+    expect([...plan.tasks[0].groupBy].sort()).toEqual(['Cat', 'Region', 'Year']);
+    expect(model.columns.leaves).toHaveLength(2);
+    expect(model.rows.leaves).toHaveLength(2);
+    expect(csv[0]).not.toContain('Segment');
+    const marks = model.panes.flatMap(pane => pane.marks);
+    expect(marks).toHaveLength(8);
+    const slices = marks.filter(mark => mark.record.Cat === 'A');
+    expect(slices).toHaveLength(4);
+    for (const mark of slices) expect(mark.end - mark.start).toBeCloseTo(30 / 38);
+});
+
+test('literal positions do not bind a virtual field on an imported faceted pie', async () => {
+    const c = normalize({ ...spec, encoding: { ...spec.encoding, column: region, x: { value: 30 }, y: { value: 45 } } }, fields);
+    expect(c.encodings.columns.map(f => f.fid)).toEqual(['Region']);
+    expect(c.encodings.rows).toEqual([]);
+    expect((await drawn(c, data)).marks).toHaveLength(4);
+});
+
+test('a position aggregate cannot aggregate raw pie slices or change the requested stack', async () => {
+    const c = pie({ facet: region, theta: { field: 'Sales', type: 'quantitative' }, x: { ...theta, field: 'Cost', stack: null } });
+    expect(c.config.defaultAggregated).toBe(false);
+    expect(c.layout.stack).toBe('stack');
+    expect((await drawn(c, data)).marks).toHaveLength(data.length);
+});
+
+test('a non-pie chart retains its position fields alongside the facets', () => {
+    const c = VegaliteMapper({ mark: 'bar', encoding: { row: year, column: region, x: segment, y: theta } }, fields, 'bar', 'Sales');
+    expect(c.encodings.columns.map(f => f.fid)).toEqual(['Region', 'Segment']);
+    expect(c.encodings.rows.map(f => f.fid)).toEqual(['Year', 'Sales']);
+    expect(c.layout.pieFacets).not.toBe(true);
+});
+
+test('deprecated pie specs use only resolved facet fields and keep the defaults of subsequent charts', async () => {
+    const legacy = { geomType: ['arc'], color: ['Cat'], position: ['Segment', 'Year'], aggregate: true };
+    const c = renderSpec({ ...legacy, facets: ['Region'], highFacets: ['Year'] }, fields, 'Sales', 'pie');
+    expect(c.layout.pieFacets).toBe(true);
+    expect(c.encodings.rows.map(f => f.fid)).toEqual(['Region', 'Year']);
+    expect(c.encodings.columns).toEqual([]);
+    expect([...(await drawn(c, data)).plan.tasks[0].groupBy].sort()).toEqual(['Cat', 'Region', 'Year']);
+    const highOnly = renderSpec({ ...legacy, highFacets: ['Region'] }, fields, 'Sales', 'pie');
+    expect(highOnly.layout.pieFacets).toBe(true);
+    expect(highOnly.encodings.rows.map(f => f.fid)).toEqual(['Region']);
+    const plain = renderSpec({ ...legacy, facets: ['unknown'] }, fields, 'Sales', 'pie');
+    expect(plain.layout.pieFacets).not.toBe(true);
+    expect(plain.encodings.columns.map(f => f.fid)).toEqual(['Segment']);
+    expect((await drawn(plain, data)).plan.tasks[0].groupBy).toEqual(['Cat']);
 });

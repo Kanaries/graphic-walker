@@ -1,3 +1,4 @@
+import { shelfFields, viewEncodingKeys } from './visSpec';
 import { fieldPath } from '../utils/datasets';
 import {
     IChart,
@@ -87,7 +88,7 @@ export type PropsMap = {
     [Methods.createDateFeatureField]: [normalKeys, number, (typeof DATE_TIME_FEATURE_LEVELS)[number], string, string, string | undefined, number | undefined];
     [Methods.changeSemanticType]: [normalKeys, number, ISemanticType];
     [Methods.setFilterAggregator]: [number, IAggregator | ''];
-    [Methods.addFoldField]: [normalKeys, number, normalKeys, number, string, number | null];
+    [Methods.addFoldField]: [normalKeys, number, normalKeys, number, string, number | null, boolean?];
     [Methods.upsertPaintField]: [IPaintMap | IPaintMapV2 | null, string];
     [Methods.addSQLComputedField]: [string, string, string, string?];
     [Methods.removeAllField]: [string];
@@ -317,7 +318,7 @@ const actions: {
             replace(f, index, (x) => ({ ...x, aggName: aggName || 'sum', enableAgg: aggName ? true : false, rule: null }))
         );
     },
-    [Methods.addFoldField]: (originalData, from, findex, to, tindex, newVarKey, limit) => {
+    [Methods.addFoldField]: (originalData, from, findex, to, tindex, newVarKey, limit, activeOnly) => {
         let data = originalData;
         const originalField = data.encodings[from][findex];
         if (!data.config.folds) {
@@ -329,6 +330,18 @@ const actions: {
             );
         }
         if (originalField.fid === MEA_VAL_ID) {
+            const geom = data.config.geoms[0];
+            const keys = viewEncodingKeys(geom, data.layout);
+            if (activeOnly && keys.includes('details') && keys.includes(to)) {
+                // Check after the drop: a single-value channel may have just replaced Measure Names.
+                const next = actions[Methods.cloneField](data, from, findex, to, tindex, newVarKey, limit);
+                const index = next.encodings.dimensions.findIndex(f => f.fid === MEA_KEY_ID);
+                if (index < 0) return next;
+                const fields = keys.flatMap(k => shelfFields(geom, k, next.encodings[k]));
+                if (!fields.some(f => f.fid === MEA_VAL_ID) || fields.some(f => f.fid === MEA_KEY_ID)) return next;
+                return actions[Methods.cloneField](next, 'dimensions', index, 'details', to === 'details' && tindex === 0 ? 1 : 0, `${newVarKey}_auto`, Infinity);
+            }
+            // A saved timeline can reference Details by index in later steps. Replay its original insertion rule.
             const meaKeyIndexes = Object.keys(data.encodings)
                 .filter((x): x is normalKeys => x !== 'filters')
                 .map((k) => [k, data.encodings[k].findIndex((f) => f.fid === MEA_KEY_ID)] as const)
@@ -589,6 +602,8 @@ export const performers: VisPerformers = {
     ...(Object.fromEntries(
         (Object.keys(Methods) as (keyof typeof Methods)[]).map((k) => [k, (data: any, ...args: any[]) => perform(data, [Methods[k], ...args] as any)])
     ) as unknown as VisPerformers),
+    addFoldField: (data, from, findex, to, tindex, newVarKey, limit) =>
+        perform(data, [Methods.addFoldField, from, findex, to, tindex, newVarKey, limit, true]),
     // The default is chosen here and recorded in the action, not in the reducer: saved timelines go through the reducer and must replay as they were.
     moveField: (data, from, findex, to, tindex, limit, aggName) => {
         const field = data.now.encodings[from][findex];

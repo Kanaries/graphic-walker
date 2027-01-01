@@ -31,7 +31,10 @@ const pairs = params.has('pairs') ? [
 const countPairs = pairs && getComputation({ customers, orders: [...pairs].reverse() });
 const compute = getComputation({
     customers,
-    orders: pairs ?? (splitBoxes ? [
+    orders: pairs ?? (params.has('explain-outlier') ? [
+        ...purchases('Figs', 'East', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 9000]),
+        { name: 'Limes', customer: 2, total: 7 },
+    ] : splitBoxes ? [
         // Two boxes with the same customer and one shared sum (60), separated only by mean(Total).
         ...purchases('Figs', 'East', [10, 20]), ...purchases('Limes', 'West', [12, 13, 15, 20]),
         ...purchases('Figs', 'West', [20, 40]), ...purchases('Limes', 'East', [30, 30, 30]),
@@ -82,6 +85,7 @@ const charts = splitBoxes ? [chart, { ...chart, visId: 'other', name: 'Other' }]
 if (params.has('vega')) chart.layout = { ...chart.layout, renderer: 'vega-lite' };
 const api = {
     queries,
+    compute,
     changes,
     addFields: () => {
         store.current!.moveField('dimensions', 0, 'rows', 0);
