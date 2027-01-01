@@ -4,7 +4,7 @@ import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
-import { fieldTime, memberLabel, periodEnd, positionValue, timeScale } from './time';
+import { memberLabel, periodEnd, positionValue, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
