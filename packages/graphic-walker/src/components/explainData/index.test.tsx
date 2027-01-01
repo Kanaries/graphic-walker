@@ -11,7 +11,7 @@ let mockSelection: Record<string, unknown>;
 jest.mock('../../store', () => ({
     useCompututaion: () => async () => [],
     useVizStore: () => ({
-        allFields: [], viewDimensions: [{ fid: 'Group' }], viewMeasures: [], viewFilters: [],
+        allFields: [], viewDimensions: [{ fid: 'Group' }, { fid: 'Band', expression: { op: 'bin' } }], viewMeasures: [], viewFilters: [],
         config: {}, showInsightBoard: true, selectedMarkObject: mockSelection,
     }),
 }));
@@ -29,7 +29,7 @@ test.each([
     ['en-US', en, 'Color'],
     ['zh-CN', zh, '颜色'],
     ['ja-JP', ja, '色'],
-] as const)('a selection without a group offers a recovery step in %s', async (lng, translation, shelf) => {
+] as const)('empty group values stay distinct from a selection without a group in %s', async (lng, translation, shelf) => {
     const i18n = createInstance();
     await i18n.init({ lng, resources: { [lng]: { translation } } });
     const render = (selection: Record<string, unknown>) => {
@@ -43,5 +43,11 @@ test.each([
     expect(message).not.toContain(translation.explain.empty);
     expect(message).not.toContain(translation.explain.detail.empty);
     // A zero, blank string or null still identifies a real group.
-    for (const Group of [0, '', null]) expect(render({ Group })).not.toContain(shelf);
+    const empty = translation.data_table.empty_value;
+    for (const [Group, label] of [[0, '0'], ['', '""'], [null, empty], [empty, JSON.stringify(empty)]] as const) {
+        const dialog = render({ Group });
+        expect(dialog).not.toContain(shelf);
+        expect(dialog).toContain(`>${renderToStaticMarkup(<>{label}</>)}<`);
+    }
+    expect(render({ Group: [1, 2], Band: [1, 2] })).toContain('>[1,2] · 1 - 2<');
 });
