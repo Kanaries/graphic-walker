@@ -50,3 +50,38 @@ test.each([['line', 'invalid', 'invalid-date'], ['point', '', 'missing'], ['poin
         expect(csv[0].split('\n')).toContain(invalid + ',10');
     }
 );
+
+test.each([false, true])('an invalid measure does not erase a valid neighbouring pane, transposed = %s', async horizontal => {
+    const shelves = (measures: typeof sales[]) => chart({
+        rows: horizontal ? [cat] : measures, columns: horizontal ? measures : [cat], dimensions: [cat], measures: [sales, cost],
+    }, { geoms: ['bar'], defaultAggregated: false });
+    const input = data.map(row => ({ ...row, Cost: 'n/a' }));
+    const { model, csv } = await drawn(shelves([sales, cost]), input);
+    expect(marks(model)).toHaveLength(input.length);
+    const axes = horizontal ? model.columns : model.rows;
+    expect(axes.leaves[0].scale!.ticks.length).toBeGreaterThan(0);
+    expect(axes.leaves[1].scale!.ticks).toEqual([]);
+    expect(model.warnings).toEqual([{
+        code: 'axis-value-omitted', axis: horizontal ? 'x' : 'y', field: 'Cost', label: 'Cost', reason: 'invalid-number', count: input.length,
+    }]);
+    expect(csv.join('\n').match(/n\/a/g)).toHaveLength(input.length);
+    await expect(drawn(shelves([cost]), input)).rejects.toThrow(/Continuous field Cost.*not a number: n\/a/);
+});
+
+test.each([false, true])('a raw line scales the measure only at known dates, transposed = %s', async horizontal => {
+    const spec = chart({
+        columns: [horizontal ? sales : date], rows: [horizontal ? date : sales], dimensions: [date], measures: [sales],
+    }, { geoms: ['line'], defaultAggregated: false });
+    const input = [
+        { Date: '2024-01-01', Sales: 1 }, { Date: 'invalid', Sales: 999 }, { Date: '2024-01-03', Sales: 3 },
+    ];
+    const { model, csv, sent } = await drawn(spec, input);
+    const pane = model.panes[0];
+    expect((horizontal ? pane.xDomain : pane.yDomain)[1]).toBe(3);
+    expect(marks(model).map(p => p.selection!.values.Sales)).toEqual([1, 3]);
+    expect(model.warnings).toEqual([{
+        code: 'axis-value-omitted', axis: horizontal ? 'y' : 'x', field: 'Date', label: 'Date', reason: 'invalid-date', count: 1,
+    }]);
+    expect(csv[0]).toMatch(/(999,invalid|invalid,999)/);
+    expect(sent).toHaveLength(1);
+});

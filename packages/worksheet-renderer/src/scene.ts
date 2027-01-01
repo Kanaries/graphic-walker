@@ -3,7 +3,7 @@ import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, s
 import { position } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
-import { branchFields, isRawNumericBar, valueAxis } from './compiler';
+import { branchFields, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, numberValue, positionValue } from './time';
@@ -200,9 +200,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value)}`;
         const lengthAxis = valueAxis(spec.mark, xField, yField);
         const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea;
-        // Follow the date axis in either orientation so a gap stays at its date.
-        // Otherwise a line runs along x unless x is the only value axis.
-        const alongY = isArea ? lengthAxis === 'x' : xContinuous && (!yContinuous || (yField?.scale === 'time' && xField?.scale !== 'time'));
+        const alongY = isArea ? lengthAxis === 'x' : lineOrderAxis(xField, yField) === 'y';
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
         const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };

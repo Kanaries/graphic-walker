@@ -55,6 +55,12 @@ export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: Fi
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
 }
 
+/** A line follows the date axis in either orientation. Otherwise order by x
+ * unless x is the only continuous axis. Domain calculation must use this too. */
+export function lineOrderAxis(x?: FieldInstance, y?: FieldInstance): 'x' | 'y' {
+    return x?.display === 'continuous' && (y?.display !== 'continuous' || (y.scale === 'time' && x.scale !== 'time')) ? 'y' : 'x';
+}
+
 /** Query tasks are deduplicated by grain, never by pane. No dependency on Vega. */
 export function compileWorksheet(spec: WorksheetSpec): Plan {
     if (spec.kind !== 'worksheet' || spec.specVersion !== 2) throw new Error('Expected WorksheetSpec version 2.');

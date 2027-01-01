@@ -1,6 +1,6 @@
 import { valueKey } from './keys';
-import { positionValue } from './time';
-import type { ColorScale, FieldInstance, Row, Value } from './types';
+import { fieldTime, numberValue } from './time';
+import { resultKey, type ColorScale, type FieldInstance, type Row, type Value } from './types';
 import { position } from './warp';
 
 /**
@@ -83,10 +83,17 @@ export function continuousColor(scale: ColorScale, value: number, theme: Theme =
     return along(cells && theme.heatmap?.length ? theme.heatmap : theme.ramp, high <= 0 ? 1 - t : t);
 }
 
+/** A raw boolean on color has two levels. It is still invalid as a numeric coordinate. */
+export function colorValue(field: FieldInstance, record: Row): number {
+    const raw = record[resultKey(field)];
+    if (field.scale === 'time') return fieldTime(field, raw);
+    return typeof raw === 'boolean' ? Number(raw) : numberValue(raw);
+}
+
 /** Fill of a record, for a categorical color field, a continuous one, or none. */
 export function fillOf(field: FieldInstance | undefined, colors: Value[], scale: ColorScale | undefined, theme: Theme = lightTheme, cells = false): (record: Row) => string {
     if (!field) return () => theme.mark;
-    if (scale) return record => continuousColor(scale, positionValue(field, record), theme, cells);
+    if (scale) return record => continuousColor(scale, colorValue(field, record), theme, cells);
     const map = new Map(colors.map((c, i) => [valueKey(c), theme.category[i % theme.category.length]]));
     return record => map.get(valueKey(record[field.field])) ?? missing;
 }
