@@ -112,3 +112,127 @@ test('areas run along members too, sideways when the measure is on columns, and 
     assert.equal(fullScene(nested).items.filter(p => p.kind === 'shape').length, 1);
     assert.throws(() => compileWorksheet({ ...base, rows: field('product'), columns: field('region'), mark: 'area' }), /Area marks need one measure axis/);
 });
+
+for (const mark of ['point', 'circle', 'line', 'tick', 'text'] as const) {
+    test(mark + ' with normalize uses cumulative endpoints and retains each original record', async () => {
+        const spec: WorksheetSpec = { ...bars, mark, stack: 'normalize' };
+        for (const vertical of [true, false]) {
+            const m = await model(vertical ? { ...spec, columns: bars.rows, rows: bars.columns } : spec, piles);
+            const leaf = (vertical ? m.rows : m.columns).leaves[0];
+            assert.deepEqual(leaf.scale?.domain, [0, 1]);
+            assert.equal(leaf.scale?.labels?.at(-1), '100%');
+            const expected = vertical
+                ? { pa: 1, pb: .75, qa: 1, qb: .8, qc: .6 }
+                : { pa: .25, pb: 1, qa: .2, qb: .4, qc: 1 };
+            const scene = fullScene(m);
+            const points = scene.items.filter(p => p.selection);
+            assert.equal(points.length, piles.length);
+            for (const point of points) {
+                const row = point.selection!.values;
+                const id = String(row.product) + String(row.segment);
+                const fraction = expected[id as keyof typeof expected];
+                const distance = metrics.scalePadStart + fraction * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
+                const pos = vertical ? m.frame.top + leaf.size - distance : m.frame.left + distance;
+                const actual = vertical ? point.y + (point.height ?? 0) / 2 - (mark === 'text' ? point.fontSize! * .36 : 0)
+                    : point.x + (point.width ?? 0) / 2;
+                assert.ok(near(actual, pos, mark === 'tick' ? .51 : .0001), id + ' ' + actual + ' expected ' + pos);
+                assert.equal(row.__ws_sum, piles.find(r => r.product === row.product && r.segment === row.segment)!.value);
+                assert.match(point.tooltip!, /Share: /);
+                assert.ok(point.tooltip!.includes('SUM: ' + row.__ws_sum));
+            }
+        }
+    });
+}
+
+test('normalized lines group repeated dates and series, with an independent denominator per date', async () => {
+    const m = await model({ ...area, mark: 'line', stack: 'normalize' }, series);
+    assert.deepEqual(m.panes[0].marks.map(t => t.end), [1 / 3, 1 / 5, 1 / 7, 1, 1, 1]);
+    const paths = fullScene(m).items.filter(p => p.kind === 'path' && !p.under);
+    assert.equal(paths.length, 2);
+    assert.ok(paths.every(p => corners(p.path!).length === 3));
+    const plain = await model({ ...area, mark: 'line', stack: true }, series);
+    assert.deepEqual(plain.panes[0].yDomain, [0, 30]);
+});
+
+test('normalizing a raw point pile preserves ties, signed values and omissions', async () => {
+    const raw = { ...instances, value: { id: 'value', field: 'value', label: 'Value', display: 'continuous' as const } };
+    const m = await model({ ...bars, instances: raw, mark: 'point', stack: 'normalize', columns: field('product'), rows: field('value') }, [
+        { product: 'p', segment: 'a', value: 10 }, { product: 'p', segment: 'a', value: -20 },
+        { product: 'p', segment: 'b', value: 6 }, { product: 'q', segment: 'b', value: 0 },
+    ]);
+    const drawn = fullScene(m).items.filter(p => p.selection);
+    assert.equal(drawn.length, 3);
+    assert.deepEqual(m.panes[0].marks.filter(t => t.record.product === 'p').map(t => t.end), [6 / 36, 16 / 36, 1]);
+});
+
+test('explicit normalization uses the first quantitative axis, never a time axis or a category', async () => {
+    const spec: WorksheetSpec = { ...bars, stack: 'normalize', mark: 'point' };
+    const both = await model({ ...spec, instances: { ...instances, other: { ...instances.sum, id: 'other', field: 'cost' } }, rows: field('other') },
+        [{ segment: 'a', value: 2, cost: 17 }, { segment: 'b', value: 8, cost: 17 }]);
+    assert.deepEqual(both.panes[0].xDomain, [0, 1]);
+    assert.deepEqual(both.panes[0].yDomain, [0, 17]);
+    assert.deepEqual(both.panes[0].marks.map(t => t.end), [.2, 1]);
+    const time = await model({ ...spec, columns: field('month') }, [{ month: '2024-01-01', product: 'p', segment: 'a' }]);
+    assert.equal(time.panes[0].marks[0].share, undefined);
+    assert.ok(time.panes[0].xDomain[0] > 100000);
+});
+
+test('non-linear axes keep original positions instead of stacking to fractions outside the range', async () => {
+    for (const type of ['log', 'sqrt', 'symlog', 'pow'] as const) {
+        for (const mark of ['point', 'line', 'circle', 'tick', 'text'] as const) {
+            const m = await model({ ...bars, mark, stack: 'normalize', rows: field('sum'), columns: field('product'),
+                scales: { rows: { type, min: 1, max: 100 } } }, piles);
+            assert.deepEqual(m.panes[0].yDomain, [1, 100]);
+            assert.ok(m.rows.leaves[0].scale!.labels!.every(label => !label.includes('%')));
+            assert.equal(fullScene(m).items.filter(p => p.selection).length, 5);
+            assert.ok(m.panes[0].marks.every(t => t.share === undefined));
+        }
+    }
+});
+
+test('text alone can order a normalized stack', async () => {
+    const m = await model({ ...bars, mark: 'text', stack: 'normalize', color: undefined, text: 'segment', rows: field('sum'), columns: field('product') }, piles);
+    const p = m.panes[0].marks.filter(t => t.record.product === 'p');
+    assert.deepEqual(p.map(t => [t.record.segment, t.end]), [['b', .75], ['a', 1]]);
+});
+
+test('a gap in a normalized line adds a zero contribution to the path without creating records', async () => {
+    const rows = series.filter(r => !(r.month === months[1] && r.segment === 'b'));
+    const m = await model({ ...area, mark: 'line', stack: 'normalize' }, rows);
+    const scene = fullScene(m);
+    assert.equal(m.panes[0].records.length, 5);
+    assert.equal(scene.items.filter(p => p.selection).length, 5);
+    const paths = scene.items.filter(p => p.kind === 'path' && !p.under).map(p => corners(p.path!));
+    assert.equal(paths.length, 2);
+    assert.deepEqual(paths.map(p => p.length), [3, 3]);
+    assert.ok(near(paths[0][1][1], m.frame.top + m.rows.size - metrics.scalePadStart));
+    assert.ok(near(paths[1][1][1], m.frame.top + metrics.scalePadEnd));
+});
+
+test('normalized line order is stable across shuffled Details and independent facets', async () => {
+    const spec: WorksheetSpec = { ...area, columns: nest(field('region'), field('month')), color: undefined,
+        detail: ['segment'], mark: 'line', stack: 'normalize', scaleScope: { rows: 'pane' } };
+    const data = ['East', 'West'].flatMap(region => months.flatMap((month, i) => {
+        const pair = ['a', 'b'].map(segment => ({ month, segment, region, value: segment === 'b' ? 10 : region === 'East' ? 30 : 10 }));
+        return i % 2 ? pair : pair.reverse();
+    }));
+    const m = await model(spec, data);
+    assert.equal(m.panes.length, 2);
+    for (const pane of m.panes) {
+        assert.deepEqual(pane.yDomain, [0, 1]);
+        for (const mark of pane.marks) {
+            assert.equal(mark.end, mark.record.segment === 'a' ? 1 : mark.record.region === 'East' ? .25 : .5);
+        }
+    }
+    assert.notEqual(m.panes[0].yAxis!.scale!.key, m.panes[1].yAxis!.scale!.key);
+});
+
+test('a zoom on raw values cannot hide the shares when switching to normalize', async () => {
+    for (const mark of ['bar', 'point', 'line', 'area'] as const) {
+        const plain = await model({ ...area, mark, stack: false }, series);
+        const shares = await model({ ...area, mark, stack: 'normalize' }, series);
+        assert.notEqual(plain.rows.leaves[0].scale!.key, shares.rows.leaves[0].scale!.key);
+        assert.equal(plain.columns.leaves[0].scale!.key, shares.columns.leaves[0].scale!.key);
+        assert.deepEqual(shares.panes[0].yDomain, [0, 1]);
+    }
+});

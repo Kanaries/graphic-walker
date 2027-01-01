@@ -5,7 +5,7 @@ import { acceptsRange, logTicks, position, warp } from './warp';
 import { memberLabel, positionValue, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
-import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
+import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
     const facets = branch.facets.map(f => ({ instanceId: f.id, value: record[f.field] as Value }));
@@ -15,7 +15,19 @@ function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDra
     return { id: JSON.stringify([branch.id, pathKey(axis, path)]), groupId, branch, path, kind: 'band' };
 }
 
-/** How marks that share a position pile up. Only bars and areas do. */
+/** Non-interval marks use the cumulative endpoint of an explicit normalized stack.
+ * With two quantitative channels the legacy encoding stacks X first. */
+export function normalizedAxis(spec: WorksheetSpec, x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
+    if (spec.stack !== 'normalize' || !['point', 'circle', 'tick', 'line', 'text'].includes(spec.mark)) return;
+    const quantitative = (f?: FieldInstance) => f?.display === 'continuous' && f.scale !== 'time';
+    const axis = quantitative(x) ? 'x' : quantitative(y) ? 'y' : undefined;
+    if (!axis) return;
+    // Vega-Lite suppresses the stack transform on non-linear value scales.
+    const type = spec.scales?.[axis === 'x' ? 'columns' : 'rows']?.type;
+    return type && type !== 'linear' ? undefined : axis;
+}
+
+/** Bars and areas represent the full interval of a stack. */
 export function stackMode(plan: Plan, x?: AxisBranch['position'], y?: AxisBranch['position']): false | 'stack' | 'normalize' | 'center' {
     const { mark, stack } = plan.spec;
     if ((mark !== 'bar' && mark !== 'area') || stack === false) return false;
@@ -38,7 +50,8 @@ const quantile = (sorted: number[], p: number) => {
 function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: Map<string, number>): PaneMark[] {
     const x = columnBranch.position;
     const y = rowBranch.position;
-    const axis = valueAxis(plan.spec.mark, x, y);
+    const endpoint = normalizedAxis(plan.spec, x, y);
+    const axis = endpoint ?? valueAxis(plan.spec.mark, x, y);
     const measure = axis === 'x' ? x : axis === 'y' ? y : undefined;
     // Bars placed along a continuous field stack per position, not per pane.
     const other = axis === 'x' ? y : x;
@@ -46,13 +59,21 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Only dimensions split a pane into series. A measure on color tints the marks without dividing them.
     const series = [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
         .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
-    const mode = stackMode(plan, x, y);
+    const mode = endpoint ? 'normalize' : stackMode(plan, x, y);
     const aggregateBar = isAggregateNumericBar(plan.spec.mark, x, y);
+    const color = plan.spec.color && plan.spec.instances[plan.spec.color].field;
+    // The first series is drawn at the top of a vertical stack or at the left
+    // of a horizontal one. Preserve input order within equal series. Quantitative
+    // visual channels can order endpoints without splitting the line itself.
+    const order = endpoint ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
+        .filter((id): id is string => Boolean(id)).map(id => resultKey(plan.spec.instances[id])) : series.map(f => f.field);
+    // Details can distinguish two lines with otherwise identical encodings.
+    // Use those series fields to break ties consistently at each position.
+    if (endpoint) for (const f of series) if (!order.includes(f.field)) order.push(f.field);
     const sorted = [...items].sort((a, b) => {
-        for (const f of series) {
-            const cmp = compareValue(a.record[f.field], b.record[f.field]);
-            // The first color in the legend sits on top of an aggregate bar. Detail keeps its own order.
-            if (cmp) return aggregateBar && mode && f.id === plan.spec.color ? -cmp : cmp;
+        for (const key of order) {
+            const cmp = compareValue(a.record[key], b.record[key]);
+            if (cmp) return endpoint === 'y' || (aggregateBar && mode && key === color) ? -cmp : cmp;
         }
         return 0;
     });
@@ -133,7 +154,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Marks pile up where they share a member, or a position along a continuous field.
     const pile = (item: CellItem) => (axis === 'x' ? item.row : item.column) + (along ? `|${positionValue(along, item.record)}` : '');
     const valueOf = (item: CellItem) => {
-        if ((rawBar || aggregateBar) && !Number.isFinite(positionValue(x!, item.record))) return NaN;
+        if ((rawBar || aggregateBar || endpoint) && along && !Number.isFinite(positionValue(along, item.record))) return NaN;
         return measure ? positionValue(measure, item.record) : 0;
     };
     if (mode === 'normalize' || mode === 'center') {
@@ -146,9 +167,14 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
             // A pile that adds up to nothing has no shares to show.
             if (!Number.isFinite(value) || (mode === 'normalize' && !(sum > 0))) return { ...place(item), start: NaN, end: NaN };
             const size = mode === 'normalize' ? Math.abs(value) / sum : Math.abs(value);
-            const start = reached.get(key) ?? (mode === 'center' ? -sum / 2 : 0);
-            reached.set(key, start + size);
-            return { ...place(item), start, end: start + size, ...(mode === 'normalize' ? { share: size } : {}) };
+            // Accumulate the unscaled values before dividing. This also makes
+            // the last endpoint exactly 1 when rounding the individual shares would not.
+            const before = reached.get(key) ?? (mode === 'center' ? -sum / 2 : 0);
+            const after = before + Math.abs(value);
+            reached.set(key, after);
+            return mode === 'normalize'
+                ? { ...place(item), start: before / sum, end: after / sum, share: size }
+                : { ...place(item), start: before, end: after };
         });
     }
     const totals = new Map<string, [number, number]>();
@@ -214,7 +240,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
         } : undefined;
         // A value axis starts from zero. A date axis has no zero worth showing, and a log axis has no zero at all.
-        const carriesValue = valueAxis(plan.spec.mark, pane.column.branch.position, pane.row.branch.position) === axis;
+        const endpoint = normalizedAxis(plan.spec, pane.column.branch.position, pane.row.branch.position);
+        const carriesValue = (endpoint ?? valueAxis(plan.spec.mark, pane.column.branch.position, pane.row.branch.position)) === axis;
         const aggregatePosition = bars && !carriesValue && f.aggregate;
         if (aggregatePosition) aggregatePositions.add(key);
         const extent = extents.get(key) ?? (time || log || aggregatePosition || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
@@ -233,7 +260,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
                 // Count real values only. The zero where a bar starts is not an omitted record.
                 if (log) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             }
-            for (const v of spans && carriesValue ? [mark.start, mark.end] : [value]) {
+            for (const v of (spans || endpoint) && carriesValue ? [mark.start, mark.end] : [value]) {
                 if (!Number.isFinite(v) || (log && v === 0)) continue;
                 const range = log && v < 0 ? log.extent : extent;
                 range[0] = Math.min(range[0], v);
@@ -242,7 +269,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         }
         if (log) logs.set(key, log);
         extents.set(key, extent);
-        if (shares && carriesValue) shared.add(key);
+        if ((shares || endpoint) && carriesValue) shared.add(key);
         if (distinct) positions.set(key, distinct);
     }
     for (const [key, log] of logs) {
@@ -307,7 +334,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const at = (scale: { domain: [number, number] }, tick: number) => position(scale.domain, tick, type) * pixels;
         let gap = axis === 'x' ? (time ? 62 : 46) : 30;
         // The range the data asks for, and in its place the one the viewer zoomed or panned to.
-        const id = `${axis}|${key}`;
+        // A zoom in values such as [10, 20] cannot be reused for shares in [0, 1].
+        const id = shared.has(key) ? `${axis}|share|${key}` : `${axis}|${key}`;
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
         if (zoomed && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
