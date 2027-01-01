@@ -39,3 +39,23 @@ test('an invalid number format falls back to precise tooltips and preserves the 
     expect(resolveFormats(formats).tooltipNumber(104 / 3)).toBe('34.6666666667');
     expect(resolveFormats(formats).share(.1234)).toBe('12.3400%');
 });
+
+test.each(['%Y', '%G'])('saved %s keeps ISO year ticks, headers, legend and tooltip aligned with their groups', async timeFormat => {
+    const year = { ...dim('Year'), semanticType: 'temporal' as const, computed: true, timeUnit: 'iso_year' as const };
+    const sales = mea('Sales');
+    const c = chart({ columns: [year], rows: [year, sales], color: [year], dimensions: [year], measures: [sales] },
+        { geoms: ['line'], timezoneDisplayOffset: -480 });
+    const rows = [2024, 2025].map(y => ({ Year: Date.UTC(y - 1, 11, 31, 16), Sales: 10 }));
+    const { plan, marks } = await drawn(c, rows);
+    const { formats } = chartFormats({ timeFormat }, 'en-US');
+    const m = buildModel(plan, new Map([[plan.tasks[0].id, marks]]), undefined, formats);
+    const items = buildScene(m, { x: 0, y: 0, width: m.width, height: m.height }).items;
+    expect(m.columns.leaves[0].scale?.domain).toEqual([Date.UTC(2024, 0, 1), Date.UTC(2024, 11, 30)]);
+    expect(m.columns.leaves[0].scale?.labels).toEqual(['2024', '2025']);
+    expect(m.legends[0].entries.map(e => e.label)).toEqual(['2024', '2025']);
+    expect(items.filter(p => p.layer === 'rowHeader' && p.tooltip?.startsWith('Year')).map(p => p.text)).toEqual(['2024', '2025']);
+    for (const row of rows) {
+        const tip = items.find(p => p.selection?.values.Year === row.Year)?.tooltip;
+        expect(tip).toContain('Year: ' + new Date(row.Year + 8 * 3600000).getUTCFullYear());
+    }
+});

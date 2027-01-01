@@ -70,7 +70,7 @@
         "range_desc": "Limit the visual output between a minimum and maximum (e.g. the smallest and largest mark size).",
         "format_desc": "Control how numbers and dates are displayed in axes, legends and tooltips using d3-format patterns. Leave a field empty to use the default formatting.",
         "numberFormat_desc": "Applied to measure values. Example: ',.2f' displays 1234.5 as 1,234.50.",
-        "timeFormat_desc": "Applied to date and time values. Example: '%Y-%m-%d' displays dates as 2024-01-30.",
+        "timeFormat_desc": "Worksheet applies one pattern to every date level. Use %Y-%m-%d for dates or %G W%V for ISO weeks. Leave blank to label each level automatically.",
         "normalizedNumberFormat_desc": "Applied to percentages when the stack mode is 'normalized'. Example: '.0%' displays 0.25 as 25%.",
         "independence_desc": "When a chart is split into several subviews (facets), all subviews share the same scales by default so they are directly comparable. Turn on a channel to let each subview compute its own scale independently.",
         "independent_channel_desc": "Each subview uses its own {{channel}} scale."

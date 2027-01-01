@@ -25,7 +25,7 @@ export interface Formats {
     locale?: string;
     /** A number in full: tooltips, labels and cells. */
     number?: (value: number) => string;
-    /** A number in a tooltip. Follows `number` when supplied, else keeps 12 significant digits. */
+    /** A number in a tooltip. Follows `number` when supplied, else keeps 12 significant digits or two decimals for large values. */
     tooltipNumber?: (value: number) => string;
     /** A number on an axis or at the end of a legend. Follows `number` when that is given, else it is abbreviated. */
     tick?: (value: number) => string;
@@ -33,6 +33,8 @@ export interface Formats {
     share?: (value: number) => string;
     /**
      * A moment, as milliseconds to be read in UTC: tooltips, labels and discrete time members.
+     * Applies to every drill level. Leave unset for separate calendar period names.
+     * An ISO year is represented by January 4 so Gregorian and ISO years agree.
      * Ticks of a time axis pick their own format unless `timeTicks` is enabled.
      */
     time?: (ms: number) => string;
@@ -91,7 +93,8 @@ function build(formats: Formats): Format {
     const small = new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 });
     const number = safe(formats.number, (value: number) => (value !== 0 && Math.abs(value) < 1 ? small : plain).format(value));
     const precise = new Intl.NumberFormat(locale, { maximumSignificantDigits: 12 });
-    const tooltipNumber = safe(formats.tooltipNumber ?? formats.number, (value: number) => (Number.isInteger(value) ? plain : precise).format(value));
+    // Eleven or more integer digits would leave less than two decimals under the significant-digit limit.
+    const tooltipNumber = safe(formats.tooltipNumber ?? formats.number, (value: number) => (Math.abs(value) >= 1e10 ? plain : precise).format(value));
     const tick = safe(formats.tick, formats.number ? number : (value: number) => compact.format(value));
     const finer: Intl.NumberFormat[] = [];
     const ticks = (values: number[]) => {

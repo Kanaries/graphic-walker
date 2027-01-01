@@ -145,3 +145,20 @@ test('opted-in formats override time ticks, drilled members, text and their tool
     assert.ok(text.items.some(p => p.layer === 'body' && p.text === '2020/12/28'));
     assert.ok(text.items.some(p => p.layer === 'rowHeader' && p.text === '2021/01/04'));
 });
+
+test('large values keep the cents even with more than twelve significant digits', () => {
+    const f = resolveFormats();
+    assert.equal(f.tooltipNumber(12345678901.23), '12,345,678,901.23');
+    assert.equal(f.tooltipNumber(-1234567890123.45), '-1,234,567,890,123.45');
+    assert.equal(f.tooltipNumber(104 / 3), '34.6666666667');
+    assert.equal(resolveFormats({ number: v => v.toFixed(1) }).tooltipNumber(12345678901.23), '12345678901.2');
+});
+
+test('a failed custom time formatter leaves period labels on ticks and tooltips', async () => {
+    const week = { ...instances.when, id: 'week', timeUnit: 'iso_week' as const };
+    const rows = [{ when: Date.UTC(2020, 11, 28), value: 1 }, { when: Date.UTC(2021, 0, 4), value: 2 }];
+    const broken: Formats = { time: () => { throw new Error('bad format'); }, timeTicks: true };
+    const line = await scene({ ...base, instances: { ...instances, week }, rows: field('sum'), columns: field('week'), mark: 'line' }, rows, broken);
+    assert.deepEqual(line.m.columns.leaves[0].scale?.labels, ['2020 W53', '2021 W01']);
+    assert.match(line.items.find(p => p.selection)!.tooltip!, /When: 2020 W53/);
+});

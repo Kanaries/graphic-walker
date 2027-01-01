@@ -103,6 +103,12 @@ export function formatPeriod(ms: number, unit: TimeUnit): string {
 }
 /** Label a timestamp already shifted into the display zone by fieldTime. */
 export function timeLabel(ms: number, unit: TimeUnit | undefined, format: Format = resolveFormats()): string {
+    if (unit === 'iso_year') {
+        // Keep the first Monday for positions. January 4 is always in the named
+        // year under both the Gregorian (%Y) and ISO (%G) calendar conventions.
+        const year = isoWeek(ms)[0];
+        return format.time(Date.UTC(year, 0, 4), String(year));
+    }
     return format.time(ms, unit ? formatPeriod(ms, unit) : undefined);
 }
 /**
@@ -130,7 +136,7 @@ export function timeScale(min: number, max: number, pixels: number, gap: number,
         const ticks: number[] = [];
         for (let i = first; i <= last; i += step) ticks.push(periodStart(i, unit));
         if (!ticks.length) ticks.push(min);
-        const labels = ticks.map(t => format.timeTicks ? format.time(t) : formatPeriod(t, unit));
+        const labels = ticks.map(t => format.timeTicks ? timeLabel(t, unit, format) : formatPeriod(t, unit));
         return { domain: min === max ? [min - day / 2, max + day / 2] : [min, max], ticks, labels };
     }
     if (min === max) { min -= day / 2; max += day / 2; }
