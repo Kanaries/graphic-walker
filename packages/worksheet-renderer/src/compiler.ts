@@ -143,7 +143,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
         // Only fields used to split boxes have to exist on each raw observation.
         if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
-            throw new Error('A box plot of individual records takes unaggregated fields on its channels.');
+            throw new WorksheetValidationError('box_raw_channels', 'A box plot of individual records takes unaggregated fields on its channels.');
         }
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
         let task = tasks.get(id);

@@ -125,6 +125,7 @@ test('calendar ticks sample whole periods, including Sunday and ISO weeks across
     assert.deepEqual(timeScale(mon, mon, 500, 62, undefined, 'iso_week').labels, ['2020 W53']);
     assert.deepEqual(timeScale(utc('2023-10-01'), utc('2024-04-01'), 500, 62, undefined, 'quarter').labels, ['2023 Q4', '2024 Q1', '2024 Q2']);
     assert.deepEqual(timeScale(utc('2024-01-01'), utc('2024-12-30'), 500, 62, undefined, 'iso_year').labels, ['2024', '2025']);
+    assert.deepEqual(timeScale(utc('2024-12-30'), utc('2024-01-01'), 500, 62, undefined, 'iso_year').labels, ['2025', '2024']);
     const many = timeScale(utc('2000-01-01'), utc('2025-01-01'), 600, 60, undefined, 'second');
     assert.equal(many.ticks.length, 10);
     assert.equal(new Set(many.labels).size, 10);

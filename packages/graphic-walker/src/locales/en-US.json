@@ -131,7 +131,7 @@
             "bar_axis": "Bar marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.",
             "area_axis": "For this area chart, put a measure on one axis and a dimension or date on the other.",
             "arc_axis": "Arc marks take dimensions on rows and columns. The measure goes on angle.",
-            "box_color": "A box plot takes a dimension on color.",
+            "box_raw_channels": "Use unaggregated fields on Color, Size and Opacity for a box plot of individual records.",
             "shape_dimension": "Shape takes a dimension.",
             "angle_numeric": "Only a numeric angle can be aggregated.",
             "size_date": "Size takes a dimension or a measure, not a date axis.",
