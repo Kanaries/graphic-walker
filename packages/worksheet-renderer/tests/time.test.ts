@@ -315,3 +315,19 @@ test('monthly stacks use the free side of each date even if a different pair is 
         }
     }
 });
+
+test('seven monthly horizontal bars keep April’s peak and stacked labels clear of their neighbours', async () => {
+    const spec: WorksheetSpec = { ...base, mark: 'bar', rows: field('date'), columns: field('sum'), text: 'sum' };
+    const data = [10, 14, 8, 20, 6, 15, 7].map((value, i) => ({ date: Date.UTC(2024, i, 1), value, segment: 'a' }));
+    for (const color of [undefined, 'segment']) {
+        const rows = color ? [...data, ...data.map(r => ({ ...r, segment: 'b', value: r.value + 3 }))] : data;
+        const items = fullScene(await model({ ...spec, color }, rows)).items;
+        const bars = items.filter(p => p.kind === 'rect' && p.selection);
+        const labels = items.filter(p => p.kind === 'text' && p.layer === 'body');
+        assert.equal(bars.length, rows.length);
+        assert.deepEqual(labels.map(p => p.text).sort(), rows.map(r => String(r.value)).sort());
+        for (const label of labels.filter(p => p.align === 'center')) {
+            assert.ok(bars.every(b => b.y + b.height! <= label.y - 10 || b.y >= label.y + 2));
+        }
+    }
+});

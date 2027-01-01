@@ -325,7 +325,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const gap = gaps.get(dateY ? y : x)?.[side];
             if (!gap || (range && !inside(range, x, y))) return false;
             const widest = sizeRange ? Math.max(thickness, ...sizeRange) : Math.max(thickness, metrics.aggregateBarWidth);
-            return gap >= widest + span + 8;
+            // Text spans [baseline - 10, baseline + 2]. A horizontal bar
+            // leaves a pixel above and below its label, including at 20px steps.
+            return gap >= widest + span + (dateY ? 2 : 8);
         };
         const cellsToPaint: { x: number; y: number; width: number; height: number; color: string;
             label: string; labelWidth: number; extra: Partial<Primitive> }[] = [];
@@ -527,8 +529,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                             !piled && { x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' },
                             piled && fits && { x: at, y: y + 4, align: 'center', fill: inkOn(color) },
                             !piled && fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) },
-                            beside && besideDate(0, thickness, 12, at, y) && { x: at, y: y - thickness / 2 - 4, align: 'center' },
-                            beside && besideDate(1, thickness, 12, at, y) && { x: at, y: y + thickness / 2 + 12, align: 'center' },
+                            beside && besideDate(0, thickness, 12, at, y) && { x: at, y: y - thickness / 2 - 3, align: 'center' },
+                            beside && besideDate(1, thickness, 12, at, y) && { x: at, y: y + thickness / 2 + 11, align: 'center' },
                         ]);
                     }
                 } else {
