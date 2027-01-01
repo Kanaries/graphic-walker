@@ -88,6 +88,9 @@ if (typeof document !== 'undefined') {
         return context.measureText(text).width;
     });
 }
+// Cap row headers at about 40% of the window. Quantize so dragging the
+// window edge doesn't rebuild the header layout on every pixel.
+const headerLimit = (width: number) => Math.max(96, Math.round(width * 0.4 / 24) * 24);
 const emptyScene = (background: string): Scene => ({ width: 1, height: 1, items: [], visiblePanes: 0, background, legend: 'none', body: { x0: 0, y0: 0, x1: 0, y1: 0 } });
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -174,7 +177,8 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
         return () => { active = false; };
     }, [scene, renderer]);
     return <div style={{ position: 'relative', width: scene.width, height: scene.height }}>
-        <div ref={host} role="graphics-document" style={zoomable ? { userSelect: 'none', WebkitUserSelect: 'none' } : undefined} aria-label={description} />
+        {/* Inline SVG and canvas baselines must not add a line gap below a fitted scene. */}
+        <div ref={host} role="graphics-document" style={{ lineHeight: 0, ...(zoomable ? { userSelect: 'none', WebkitUserSelect: 'none' } : {}) }} aria-label={description} />
         <div ref={tip} role="tooltip" style={{ position: 'absolute', left: 0, top: 0, visibility: 'hidden', maxWidth: 360, whiteSpace: 'pre-line', background: '#172033', color: '#fff', borderRadius: 6, padding: '8px 12px', fontSize: 12, lineHeight: 1.5, pointerEvents: 'none', zIndex: 1 }} />
         {error ? <div role="alert">{error}</div> : null}
     </div>;
@@ -241,23 +245,28 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     }, [queryKey, computation]);
     const scrollHost = useRef<HTMLDivElement>(null);
     // `outer` is the width of the window with a vertical scroll bar counted in, `bar` how thick a scroll bar is.
-    const [viewport, setViewport] = useState({ x: 0, y: 0, width: 800, height, outer: 800, bar: 0 });
+    const [viewport, setViewport] = useState({ x: 0, y: 0, width: 800, height, outer: 800, bar: 0, horizontal: 0 });
     // Only a fitted or stretched axis makes the layout depend on the window size.
     const fit = compiled.plan?.spec.fit;
+    const fitHeight = fit === 'height' || fit === 'both';
     const stretch = fit ? undefined : compiled.plan?.spec.stretch;
     // A stretched sheet decides for itself where scroll bars come, so it is told the window without them.
     const targetWidth = stretch ? viewport.outer : fit === 'width' || fit === 'both' ? viewport.width : 0;
     // Reserving the link bar changes tick density and the width of the y
     // labels. Keep the reservation for this host size and query so that a
     // narrower set of ticks cannot immediately switch the bar off again.
+    // Keep it across zoom and pan frames too, so a horizontal drag cannot
+    // briefly give the Y axis the space used by the legend links.
     const legendSpace = useMemo(() => ({ height: Math.min(24, Math.floor(height / 4)) }),
-        [height, viewport.outer, viewport.bar, compact, result, compiled.plan, theme.font]);
+        [height, viewport.outer, viewport.bar, compact, result, compiled.plan, theme.font, formats]);
     const [reserved, reserve] = useState<typeof legendSpace>();
     const legendBar = reserved === legendSpace ? legendSpace.height : 0;
-    const targetHeight = stretch ? height - legendBar - (compact ? 0 : 2) : fit === 'height' || fit === 'both' ? height - legendBar - 2 : 0;
-    const scrollbar = stretch ? viewport.bar : 0;
-    // Row headers get at most 40% of the window. Rounded so that dragging a window edge does not rebuild the layout on every pixel.
-    const headerWidth = Math.max(96, Math.round(viewport.width * 0.4 / 24) * 24);
+    const targetHeight = stretch ? height - legendBar - (compact ? 0 : 2) : fitHeight ? height - legendBar - 2 : 0;
+    // Fit uses the client width, so a vertical bar is already accounted for.
+    // The height target already leaves two pixels even on a borderless host.
+    const scrollbar = stretch ? viewport.bar : fitHeight ? Math.max(0, viewport.horizontal - (compact ? 2 : 0)) : 0;
+    const [header, setHeader] = useState<{ space: typeof legendSpace; width: number }>();
+    const headerWidth = Math.min(headerLimit(viewport.width), header?.space === legendSpace ? header.width : Infinity);
     // Resolve once per result and color setting, independently of layout and zoom.
     const [colorAttempt, retryColor] = useState(0);
     const colored = useMemo(() => {
@@ -283,11 +292,45 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     // With an overflowing legend, link to the first block of each channel.
     // The links navigate the same scene the viewer can scroll with the keyboard.
     const links = useMemo(() => model?.legends.filter((block, i, all) => !i || all[i - 1].channel !== block.channel), [model]);
-    const narrow = model && !legendPinned(model, viewport.width);
-    const clipped = model && model.legendHeight > height - (compact ? 0 : 2) - (model.width > viewport.width ? viewport.bar : 0);
+    const tooWide = model && model.width > viewport.width + .5;
+    const horizontal = fitHeight ? viewport.horizontal : viewport.bar;
+    const room = height - (compact ? 0 : 2) - (tooWide ? horizontal : 0);
+    // A temporary vertical bar can disappear when the fit accounts for the
+    // horizontal one. Do not latch legend links based on that narrower width.
+    const fitsHeight = fitHeight && model && model.height <= room - legendBar + .5;
+    const narrow = model && !legendPinned(model, fitsHeight ? viewport.outer : viewport.width);
+    const clipped = model && model.legendHeight > room;
     const linkHeight = links?.length && (narrow || clipped || legendBar) ? legendSpace.height : 0;
-    useEffect(() => { if (linkHeight) reserve(legendSpace); }, [linkHeight, legendSpace]);
-    const hostHeight = model ? Math.min(height - linkHeight, model.height + 18) : height;
+    // A vertical bar can shrink the rounded header cap by more than the
+    // width it costs. If that resolves an overflow seen at the full width,
+    // keep the smaller cap for this layout and reconsider the legend links.
+    const overflowed = useRef<{ space: typeof legendSpace; header: number } | undefined>(undefined);
+    const legendSize = useRef('');
+    useEffect(() => {
+        if (!fresh) return;
+        // An inline palette can change on every status notification. Only a
+        // change in the space its legend occupies invalidates a previous fit.
+        const size = `${fresh.frame.right}x${fresh.legendHeight}`;
+        const changed = legendSize.current !== size;
+        legendSize.current = size;
+        if (changed && (header?.space === legendSpace || reserved === legendSpace)) {
+            overflowed.current = undefined;
+            setHeader(undefined);
+            reserve(undefined);
+            return;
+        }
+        const actual = fresh.frame.left - fresh.frame.yAxisWidth;
+        if (fitHeight && viewport.width === viewport.outer) overflowed.current = tooWide ? { space: legendSpace, header: actual } : undefined;
+        // A shorter scale can shrink Y ticks without shrinking any headers.
+        // Only release once, and only when the headers themselves got smaller.
+        if (overflowed.current?.space === legendSpace && header?.space !== legendSpace && fitsHeight && !tooWide && actual < overflowed.current.header) {
+            overflowed.current = undefined;
+            setHeader({ space: legendSpace, width: headerWidth });
+            reserve(undefined);
+        } else if (linkHeight) reserve(legendSpace);
+    }, [fitHeight, fresh, viewport.width, viewport.outer, header, reserved, headerWidth, tooWide, fitsHeight, linkHeight, legendSpace]);
+    // A fitted host keeps its full height even with a thick custom scrollbar.
+    const hostHeight = !model || (fitHeight && model.panes.length) ? height - linkHeight : Math.min(height - linkHeight, model.height + 18);
     useEffect(() => {
         const host = scrollHost.current!;
         // The thickness of a scroll bar here, read off a box that always shows one. Zero where bars lie over the content.
@@ -296,13 +339,24 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         host.parentNode!.appendChild(probe);
         const bar = probe.offsetWidth - probe.clientWidth;
         probe.remove();
+        let outer: number;
         const read = () => setViewport(v => {
-            const next = { x: host.scrollLeft, y: host.scrollTop, width: host.clientWidth, height: host.clientHeight, outer: host.offsetWidth - host.clientLeft * 2, bar };
-            return next.x === v.x && next.y === v.y && next.width === v.width && next.height === v.height && next.outer === v.outer && next.bar === v.bar ? v : next;
+            const horizontal = Math.max(0, host.offsetHeight - host.clientHeight - host.clientTop * 2);
+            const next = { x: host.scrollLeft, y: host.scrollTop, width: host.clientWidth, height: host.clientHeight, outer, bar, horizontal };
+            return next.x === v.x && next.y === v.y && next.width === v.width && next.height === v.height && next.outer === v.outer
+                && next.bar === v.bar && next.horizontal === v.horizontal ? v : next;
         });
-        const observer = new ResizeObserver(read);
+        // A one-pixel border can be fractional at non-integer display scales.
+        // Subtract both borders before rounding to match the client width.
+        const resize = (entry?: ResizeObserverEntry) => {
+            const style = getComputedStyle(host);
+            outer = Math.round((entry?.borderBoxSize?.[0]?.inlineSize ?? host.offsetWidth)
+                - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth));
+            read();
+        };
+        const observer = new ResizeObserver(([entry]) => resize(entry));
         observer.observe(host);
-        read();
+        resize();
         let frame = 0;
         const scroll = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(read); };
         host.addEventListener('scroll', scroll, { passive: true });
@@ -485,7 +539,9 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             : <p role="alert" style={{ color: '#d92d20' }}>{error}</p>)}
         {!loading && model && !model.panes.length ? <p>{model.format.words.empty}</p> : null}
         <div ref={scrollHost} data-testid="worksheet-scroll" aria-label="Scrollable worksheet" tabIndex={0} onKeyDown={event => { if (event.key === 'Escape' && selection.size) select(new Map()); }} style={{ position: 'relative', overflow: 'auto', height: hostHeight, background: theme.paper, ...(compact ? {} : { border: `1px solid ${theme.line}`, borderRadius: 8 }) }}>
-            <div style={{ width: model?.width ?? 1, height: model?.height ?? 1, position: 'relative' }}>
+            {/* A rounded client size may exceed the CSS box by a fraction of a
+                pixel. Only the worksheet, never its sticky surface, should scroll. */}
+            <div style={{ width: tooWide ? model.width : '100%', height: model?.height ?? 1, minHeight: '100%', position: 'relative', overflow: 'clip' }}>
                 <div ref={surface} style={{ position: 'sticky', top: 0, left: 0, width: viewport.width, height: viewport.height, visibility: error ? 'hidden' : 'visible', ...(loading ? { opacity: 0.5, pointerEvents: 'none' as const } : {}) }}>
                     <VegaViewport scene={scene} renderer={renderer} zoomable={zoomable} onPainted={() => setPainted(fresh ? layout : undefined)} onClick={(item, additive, event) => {
                         const hit = item?.selection;
