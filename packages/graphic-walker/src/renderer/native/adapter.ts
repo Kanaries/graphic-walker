@@ -256,8 +256,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
         mark, color, detail, text, angle, ...channels,
-        // 'zero' is the editor's older name for a plain stack. Only bars and areas pile up.
-        stack: layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
+        // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.
+        stack: geom === 'trail' || layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
         order,
         ...(Object.keys(scales).length ? { scales } : {}),
         // The editor's limit cuts the query result, after ordering it by the sort measure when a sort is on.
