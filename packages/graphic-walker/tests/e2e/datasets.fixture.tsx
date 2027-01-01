@@ -21,9 +21,17 @@ if (boxes) fields.push({ ...name, fid: 'region', name: 'Region', dataset: 'order
 if (unlinked) delete fields[3].foreign;
 const changes: { id: string; diff: Partial<IMutField> }[] = [];
 const names = { customers: 'Customers', orders: 'Orders' };
+const customers = [{ id: 1, name: 'Alicia' }, { id: 2, name: 'Bruno' }];
+const pairs = params.has('pairs') ? [
+    ...purchases('Figs', 'East', [16]), ...purchases('Limes', 'West', [20]),
+    ...purchases('Duplicate', 'West', params.get('pairs') === 'duplicate' ? [20] : []),
+    ...purchases('Other', 'East', [20]), ...purchases('Other', 'West', [16]),
+] : undefined;
+// A SQL host need not enumerate grouped counts in the same order as its raw scan.
+const countPairs = pairs && getComputation({ customers, orders: [...pairs].reverse() });
 const compute = getComputation({
-    customers: [{ id: 1, name: 'Alicia' }, { id: 2, name: 'Bruno' }],
-    orders: splitBoxes ? [
+    customers,
+    orders: pairs ?? (splitBoxes ? [
         // Two boxes with the same customer and one shared sum (60), separated only by mean(Total).
         ...purchases('Figs', 'East', [10, 20]), ...purchases('Limes', 'West', [12, 13, 15, 20]),
         ...purchases('Figs', 'West', [20, 40]), ...purchases('Limes', 'East', [30, 30, 30]),
@@ -35,14 +43,15 @@ const compute = getComputation({
         { name: 'Figs', region: 'West', customer: 1, total: 2 },
         { name: 'Limes', region: 'East', customer: 1, total: 3 },
         { name: 'Plums', region: 'East', customer: 2, total: 40 },
-    ] : [{ name: 'Figs', customer: 1, total: 10 }, { name: 'Figs', customer: 1, total: 20 }, { name: 'Limes', customer: 2, total: 7 }],
+    ] : [{ name: 'Figs', customer: 1, total: 10 }, { name: 'Figs', customer: 1, total: 20 }, { name: 'Limes', customer: 2, total: 7 }]),
 });
 const queries: IDataQueryPayload[] = [];
 let nextGroupQuery: 'fail' | 'pause' | undefined;
 let resume: (() => void) | undefined;
 const computation = async (payload: IDataQueryPayload) => {
     queries.push(payload);
-    if (nextGroupQuery && payload.workflow.some(s => s.type === 'view' && s.query.some(q => q.op === 'aggregate' && q.groupBy.length))) {
+    if ((nextGroupQuery || countPairs) && payload.workflow.some(s => s.type === 'view' && s.query.some(q => q.op === 'aggregate' && q.groupBy.length))) {
+        if (countPairs) return countPairs(payload);
         const action = nextGroupQuery;
         nextGroupQuery = undefined;
         if (action === 'fail') throw new Error('Group query unavailable');

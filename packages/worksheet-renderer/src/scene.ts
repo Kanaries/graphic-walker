@@ -1,12 +1,12 @@
-import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
+import { continuousColor, fillOf, labelInk, lightTheme, type Theme } from './color';
 import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
 import { position, warp } from './warp';
-import { isBin, valueKey } from './keys';
+import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { boxFields, cartesianStack } from './model';
-import { fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, setFont, spansIn, textWidth } from './layout';
+import { fitMemberText, fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
@@ -212,8 +212,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     // Label boxes already written, so that a later label does not run into them.
     const written: [number, number, number, number][] = [];
-    // White on a dark fill, dark on a light one.
-    const inkOn = (fill: string) => { const [r, g, b] = rgb(fill); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55 ? '#ffffff' : '#1f2937'; };
+    const inkOn = (fill: string) => labelInk(fill, ink);
     const selecting = Boolean(state.selected?.size);
     // Labels of members squeezed below one line of text are thinned out, the members themselves stay.
     const stride = (size: number, room: number) => Math.max(1, Math.ceil(room / size));
@@ -938,7 +937,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             // A parent whose start has scrolled away keeps its label in the visible part.
             if (member && span.start % stride(first.size, 13)) continue;
             const baseline = member ? (y0 + y1) / 2 + 4 : Math.max(y0, top) + 16;
-            if (baseline > top + 6 && baseline <= (member ? axisY : Math.min(y1, axisY) - 3)) text('rowHeader', headerX + pad, baseline, fitText(label, width - pad * 2), { tooltip });
+            if (baseline > top + 6 && baseline <= (member ? axisY : Math.min(y1, axisY) - 3)) text('rowHeader', headerX + pad, baseline, fitMemberText(label, width - pad * 2, isStructured(span.part.value)), { tooltip });
         }
         headerX += width;
     });
@@ -989,9 +988,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (member && span.start % stride(first.size, rotated ? 12 : 1)) continue;
             if (rotated) {
                 const center = (x0 + x1) / 2;
-                if (center >= left && center <= bodyRight) text('columnHeader', center + 4, headerY + height - 5, fitText(label, height - 8), { angle: 270, tooltip });
+                if (center >= left && center <= bodyRight) text('columnHeader', center + 4, headerY + height - 5, fitMemberText(label, height - 8, isStructured(span.part.value)), { angle: 270, tooltip });
             } else if (v1 - v0 > 14) {
-                text('columnHeader', (v0 + v1) / 2, headerY + 16, fitText(label, v1 - v0 - 8), { align: 'center', tooltip });
+                text('columnHeader', (v0 + v1) / 2, headerY + 16, fitMemberText(label, v1 - v0 - 8, isStructured(span.part.value)), { align: 'center', tooltip });
             }
         }
         headerY += height;
@@ -1008,8 +1007,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const label = memberLabel(spec.instances[span.part.instanceId], span.part.value);
             const tooltip = `${spec.instances[span.part.instanceId].label}: ${label}`;
             // Vertical names hang from the axis line and read upwards.
-            if (rotated) text('xAxis', center + 4, axisY + 6, fitText(label, height - 8), { angle: 270, align: 'right', tooltip });
-            else text('xAxis', center, axisY + 16, fitText(label, leaf.size - 4), { align: 'center', tooltip });
+            if (rotated) text('xAxis', center + 4, axisY + 6, fitMemberText(label, height - 8, isStructured(span.part.value)), { angle: 270, align: 'right', tooltip });
+            else text('xAxis', center, axisY + 16, fitMemberText(label, leaf.size - 4, isStructured(span.part.value)), { align: 'center', tooltip });
         }
     }
     if (frame.bottom) {
@@ -1084,8 +1083,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             text('legend', x + 12, titleY + 17, fitText(block.title, inner, metrics.fontSize, 600), { fontWeight: 600, tooltip: block.title });
             block.facets.forEach((line, i) => text('legend', x + 12, titleY + 17 + (i + 1) * legendFacetHeight, fitText(line, inner), { fill: ink.muted, tooltip: line }));
             if (block.kind === 'ramp' && block.colorScale) {
-                const [low, high] = block.colorScale.domain, steps = 40;
-                for (let i = 0; i < steps; i++) rect('legend', x + 12 + i * inner / steps, y + header, inner / steps + .5, 10, continuousColor(block.colorScale, low + (high - low) * (i + .5) / steps, ink, cells));
+                const scale = block.colorScale;
+                const { domain: [low, high], stops } = scale;
+                // On an asymmetric ramp the middle color may occupy less
+                // than a regular sample. Paint its exact value at its pixel,
+                // keeping the number of rectangles bounded by the strip.
+                const steps = stops?.length ? Math.min(256, Math.max(40, Math.floor(inner))) : 40;
+                const samples = Array.from({ length: steps }, (_, i) => low + (high - low) * (i + .5) / steps);
+                // As in paint order, the last stop in a shared sample wins.
+                for (const stop of stops ?? []) {
+                    const t = (stop - low) / (high - low);
+                    if (t >= 0 && t <= 1) samples[Math.min(steps - 1, Math.floor(t * steps))] = stop;
+                }
+                samples.forEach((value, i) => rect('legend', x + 12 + i * inner / steps, y + header,
+                    inner / steps + .5, 10, continuousColor(scale, value, ink, cells)));
                 const [first, last] = block.entries;
                 text('legend', x + 12, y + facetHeight + 52, fitText(first.label, inner, 10), { fontSize: 10, fill: ink.muted, tooltip: first.label });
                 if (last) text('legend', x + 12 + inner, y + block.height - 12, fitText(last.label, inner, 10), { fontSize: 10, fill: ink.muted, align: 'right', tooltip: last.label });
@@ -1110,7 +1121,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size, fill: ink.muted });
                 } else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
                 else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(pointLegend && !ink.pointFilled ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
-                text('legend', x + 12 + gutter, middle + 4, fitText(entry.label, inner - gutter), { tooltip: entry.label });
+                text('legend', x + 12 + gutter, middle + 4, fitMemberText(entry.label, inner - gutter, !!entry.structured), { tooltip: entry.label });
             }
         }
     }

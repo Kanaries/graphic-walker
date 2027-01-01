@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ChartRequest } from './native-renderer.fixture';
+import { exportChartList } from './native-renderer.helpers';
 
 async function open(page: Page, chart: ChartRequest, query = '') {
     await page.goto('/tests/e2e/native-renderer.html' + query);
@@ -105,7 +106,7 @@ test('exporting a list keeps the grid of each chart and restores the original ta
         { name: 'Matrix', renderer: 'native', geom: 'point', rows: ['Sales', 'Cost'], columns: ['Sales', 'Cost'] },
     ]));
     await expect.poll(() => page.evaluate(() => window.gw.host.chartCount())).toBe(3);
-    const list = await page.evaluate(() => window.gw.host.exportChartList());
+    const list = await exportChartList(page);
     expect(list.map(c => [c.index, c.title, c.images])).toEqual([[0, 'Single', 1], [1, 'Repeated columns', 2], [2, 'Matrix', 4]]);
     expect(await page.evaluate(() => window.gw.host.chartIndex())).toBe(0);
 });

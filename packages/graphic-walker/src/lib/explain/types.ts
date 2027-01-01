@@ -27,7 +27,7 @@ export interface IExplainContext {
     /** active view filters */
     viewFilters: IFilterField[];
     /** the clicked mark: view-dimension fid → value */
-    selectedMark: Record<string, string | number>;
+    selectedMark: Record<string, unknown>;
     timezoneDisplayOffset?: number;
     /**
      * cap on candidate (unvisualized) dimensions scanned per run; defaults
