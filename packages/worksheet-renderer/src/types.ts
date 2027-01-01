@@ -26,13 +26,12 @@ export interface FieldInstance {
     /**
      * Milliseconds added to every time of this field before it is placed or labelled. Labels are
      * written in UTC, so a host that wants another zone passes that zone's offset here.
-     * Stored times come in three kinds that a host may need to shift differently: `epoch` for
-     * numbers, bigints, Dates and integer text with at least nine digits, `date` for text
-     * naming a day, month or year only (read as UTC), and `dateTime` for any other text,
-     * which is read in the machine's own zone unless it names one. 'local' uses the
-     * machine's offset at the given instant.
+     * Use `epoch` for numbers, bigints, Dates and integer text with at least nine digits,
+     * `date` for text naming a day, month or year only (read as UTC), and `dateTime` for
+     * other text. An optional `zoned` overrides `dateTime` for timestamps ending in Z or
+     * a numeric zone offset. 'local' uses the machine's offset at the given instant.
      */
-    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number };
+    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number; zoned?: number };
     /** Whether a linear axis for this field starts from zero. Defaults to true; a time axis never does. */
     zero?: boolean;
     aggregate?: Aggregate;

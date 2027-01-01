@@ -1,3 +1,5 @@
+import { timeValue } from '@kanaries/worksheet-renderer';
+import { newOffsetDate } from '../../lib/op/offset';
 import { chartToWorksheet } from './adapter';
 import { MEA_KEY_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
@@ -170,10 +172,15 @@ describe('chartToWorksheet', () => {
         const local = new Date().getTimezoneOffset() * 60000;
         // Display eight hours east of UTC; the field was recorded five hours west.
         const { spec } = chartToWorksheet(chart({ rows: [mea('Sales')], columns: [dim('Order Date', 'temporal', { offset: 300 })] }, { timezoneDisplayOffset: -480 }));
-        expect(spec!.instances[ids(spec!.columns)[0]].timeOffset).toEqual({ epoch: 480 * 60000, date: (480 + 300) * 60000, dateTime: (480 + 300) * 60000 - local });
+        const offset = spec!.instances[ids(spec!.columns)[0]].timeOffset;
+        expect(offset).toEqual({ epoch: 480 * 60000, zoned: 480 * 60000, date: (480 + 300) * 60000, dateTime: (480 + 300) * 60000 - local });
+        const parse = newOffsetDate(300);
+        for (const value of ['2024-02-29', '2024-02-29T23:30:00Z', '2024-02-29T23:30:00-03:30', '2024-03-01T03:00:00+0545']) {
+            expect(timeValue(value, offset)).toBe(parse(value).getTime() + 480 * 60000);
+        }
         // With nothing set, a day written as text stays that day.
         const plain = chartToWorksheet(chart({ rows: [dim('Order Date', 'temporal'), mea('Sales')], columns: [dim('Region')] })).spec!;
-        expect(plain.instances[ids(plain.rows)[0]].timeOffset).toMatchObject({ date: 0, epoch: -local });
+        expect(plain.instances[ids(plain.rows)[0]].timeOffset).toMatchObject({ date: 0, epoch: -local, zoned: -local });
         // A computed date field that is not a drill is left as a plain dimension.
         const computed = chartToWorksheet(chart({ rows: [dim('Derived', 'temporal', { computed: true }), mea('Sales')], columns: [dim('Region')] })).spec!;
         expect(computed.instances[ids(computed.rows)[0]].scale).toBeUndefined();
