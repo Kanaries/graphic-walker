@@ -55,19 +55,21 @@ export function isAggregateNumericBar(mark: WorksheetSpec['mark'], x?: FieldInst
     return mark === 'bar' && !!x?.aggregate && !!y?.aggregate && x.scale !== 'time' && y.scale !== 'time';
 }
 
-/**
- * Two raw or two aggregated numbers place vertical bars at X. With just one
- * aggregate that axis supplies the length and the other supplies the position.
- */
+/** Intervals run along a quantitative axis, preferring Y when both axes are numbers.
+ * A date locates an observation and is never a quantity to add to a stack. */
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
-    if (isRawNumericBar(mark, x, y) || isAggregateNumericBar(mark, x, y)) return 'y';
     const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
     // A box plot summarises the quantitative axis when paired with a date.
     // For two numbers or two dates, group by x and summarise y.
     if (mark === 'boxplot' && xContinuous && yContinuous) return y!.scale === 'time' && x!.scale !== 'time' ? 'x' : 'y';
-    // Without a quantitative axis, a timestamp is the position of a short
-    // bar. It cannot supply a length or be added to another timestamp.
-    if (mark === 'bar' && !(xContinuous && x!.scale !== 'time') && !(yContinuous && y!.scale !== 'time')) return;
+    // An explicitly identified dimension in an automatic chart (e.g. year)
+    // groups the values of the sole measure. Equal measure values are not a pile of years.
+    if (mark === 'bar' && x?.aggregate && y?.dimension && yContinuous) return 'x';
+    if (mark === 'bar' || mark === 'area') {
+        if (yContinuous && y!.scale !== 'time') return 'y';
+        if (xContinuous && x!.scale !== 'time') return 'x';
+        return;
+    }
     if (xContinuous && yContinuous) return y!.aggregate && !x!.aggregate ? 'y' : 'x';
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
 }
@@ -127,10 +129,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     for (const row of rows) for (const column of columns) {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
-        const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
-        const aggregateBar = isAggregateNumericBar(spec.mark, column.position, row.position);
-        if (!rawBar && !aggregateBar && (spec.mark === 'bar' || spec.mark === 'area') && ((spec.mark === 'area' && !continuous.length) || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
-            throw new WorksheetValidationError(spec.mark === 'bar' ? 'bar_axis' : 'area_axis', `${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
+        if (spec.mark === 'area' && !continuous.length) {
+            throw new WorksheetValidationError('area_axis', 'Area marks need one measure axis or a continuous date axis.');
         }
         if (spec.mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
         if (spec.mark === 'boxplot' && !continuous.length) {
@@ -142,11 +142,12 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         }
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
-        // Each source row contributes its own bar segment or observation to a box.
-        // With dimensions alone the usual group-by query returns distinct tuples.
-        // A host in raw mode requests those fields per row, as it does for points.
+        // A distinct-tuple query would collapse equal contributions to a stack.
+        // Two dimensions (including a pair of dates) still identify groups.
+        const rawInterval = (spec.mark === 'bar' || spec.mark === 'area') && continuous.length === 2
+            && continuous.some(f => isRawNumber(f) && !f!.dimension) && !used.some(f => f.aggregate);
         const rawBox = spec.mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
-        const raw = (rawBar && !used.some(f => f.aggregate)) || rawBox;
+        const raw = rawInterval || rawBox;
         // Only fields used to split boxes have to exist on each raw observation.
         if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
             throw new WorksheetValidationError('box_raw_channels', 'A box plot of individual records takes unaggregated fields on its channels.');

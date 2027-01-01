@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { compileWorksheet, executePlan } from '../src/compiler';
 import { resultTables, tableToCSV } from '../src/export';
 import { concat, field, nest, type Row, type WorksheetSpec } from '../src/types';
-import { fields, reference } from './helpers';
+import { buildModel } from '../src/model';
+import { fields, fullScene, reference } from './helpers';
 
 const instances = { ...fields(['region', 'product', 'segment'], { sum: ['value', 'sum'], count: ['value', 'count'] }),
     value: { id: 'value', field: 'value', label: 'Value', display: 'continuous' as const } };
@@ -60,4 +61,53 @@ test('sharing source rows still checks the mark and rejects aggregated mark fiel
     // A repeated bar may now combine a value axis and a categorical cell.
     assert.doesNotThrow(() => compileWorksheet(mixed));
     assert.throws(() => compileWorksheet({ ...mixed, mark: 'area' }), /need one measure axis/);
+});
+
+for (const mark of ['bar', 'area'] as const) {
+    test(`direct ${mark} queries preserve duplicate raw values on a continuous position axis`, async () => {
+        const spec: WorksheetSpec = { ...base, mark, rows: field('value'), columns: field('date'), instances: {
+            ...instances, date: { id: 'date', field: 'date', label: 'Date', display: 'continuous', scale: 'time' },
+            x: { id: 'x', field: 'x', label: 'X', display: 'continuous' },
+        } };
+        for (const [x, y] of [['date', 'value'], ['value', 'date'], ['x', 'value']]) {
+            const plan = compileWorksheet({ ...spec, columns: field(x), rows: field(y) });
+            const fields = [x, y].sort();
+            assert.deepEqual(plan.tasks[0].payload.workflow, [{ type: 'view', query: [{ op: 'raw', fields }] }]);
+            const row = { date: '2024-01-01', x: 1, value: 10 };
+            const results = await executePlan(plan, reference([row, row]));
+            assert.deepEqual(buildModel(plan, results).panes[0].marks.map(m => [m.start, m.end]), [[0, 10], [10, 20]]);
+            const [, first, second] = tableToCSV(resultTables(plan, results)[0]).split('\n');
+            assert.ok(first && second === first);
+        }
+        assert.ok(!compileWorksheet({ ...spec, color: 'sum' }).tasks[0].raw);
+        assert.ok(!compileWorksheet({ ...spec, instances: { ...spec.instances, value: { ...instances.value, dimension: true } } }).tasks[0].raw);
+    });
+}
+
+test('raw bars and categorical cells share one exported table and preserve their own geometry', async () => {
+    const spec: WorksheetSpec = { ...base, mark: 'bar', shareRawRows: true,
+        rows: concat(field('value'), field('product')), columns: field('region') };
+    const plan = compileWorksheet(spec);
+    const results = await executePlan(plan, reference(rows));
+    assert.equal(plan.tasks.length, 1);
+    assert.deepEqual(plan.tasks[0].payload.workflow, [{ type: 'view', query: [{ op: 'raw', fields: ['region', 'product', 'value'] }] }]);
+    assert.deepEqual(resultTables(plan, results).map(tableToCSV), ['region,product,Value\nEast,"a, ""large""",3\nEast,"a, ""large""",4\nWest,b,5\nWest,c,']);
+    const m = buildModel(plan, results);
+    const [values, products] = m.panes;
+    assert.equal(m.panes.length, 2);
+    assert.deepEqual(values.records, products.records);
+    assert.equal(values.records.length, rows.length);
+    const marks = fullScene(m).items.filter(p => p.selection);
+    const bars = marks.filter(p => p.selection!.paneId === values.id);
+    const cells = marks.filter(p => p.selection!.paneId === products.id);
+    assert.deepEqual(bars.map(p => p.selection!.values.value), [3, 4, 5]);
+    assert.equal(bars[0].x, bars[1].x);
+    assert.equal(bars[1].y + bars[1].height!, bars[0].y);
+    assert.deepEqual(cells.map(p => p.selection!.values.value), [3, 4, 5, null]);
+    assert.deepEqual(cells.map(p => p.selection!.values.product), rows.map(r => r.product));
+    assert.equal(cells[0].x, cells[1].x);
+    assert.equal(cells[0].y, cells[1].y);
+    assert.equal(cells[2].x, cells[3].x);
+    assert.notEqual(cells[2].y, cells[3].y);
+    assert.ok(cells.every(p => p.kind === 'rect' && p.height! > 0 && p.width! > 0));
 });
