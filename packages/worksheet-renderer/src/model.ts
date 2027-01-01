@@ -23,6 +23,7 @@ export function stackMode(plan: Plan): false | 'stack' | 'normalize' | 'center' 
 }
 
 interface CellItem { record: Row; row: string; column: string }
+interface BoxSlots { fields: FieldInstance[]; positions: Map<string, number> }
 /** Value at share p of an ascending list, interpolated between neighbours. */
 const quantile = (sorted: number[], p: number) => {
     const at = (sorted.length - 1) * p, i = Math.floor(at);
@@ -53,7 +54,7 @@ function compareSeries(fields: FieldInstance[], a: Row, b: Row) {
 // Orders the records of one pane by series and gives each its interval on the measure axis.
 // Stacking accumulates per member, positive and negative values apart.
 // A shared slot map keeps categorical boxes in the same position across members.
-function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: Map<string, number>): PaneMark[] {
+function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: BoxSlots): PaneMark[] {
     const x = columnBranch.position;
     const y = rowBranch.position;
     const axis = valueAxis(plan.spec.mark, x, y);
@@ -61,7 +62,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Bars placed along a continuous field stack per position, not per pane.
     const other = axis === 'x' ? y : x;
     const along = other?.display === 'continuous' ? other : undefined;
-    const series = plan.spec.mark === 'boxplot' ? boxChannels(plan.spec)
+    const series = plan.spec.mark === 'boxplot' ? slots?.fields ?? boxChannels(plan.spec)
         : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
             .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
     const sorted = [...items].sort((a, b) => compareSeries(series, a.record, b.record));
@@ -113,11 +114,10 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
             let index = 0;
             for (const [key, box] of groups) {
                 const values = box.map(item => positionValue(measure!, item.record));
-                const finite = values.filter(Number.isFinite).sort((a, b) => a - b);
-                if (!finite.length) continue;
+                const finite = [...values].sort((a, b) => a - b);
                 const q1 = quantile(finite, .25), median = quantile(finite, .5), q3 = quantile(finite, .75), reach = 1.5 * (q3 - q1);
                 const low = finite.find(v => v >= q1 - reach)!, high = finite.filter(v => v <= q3 + reach).pop()!;
-                const slot: [number, number] | undefined = slots ? [slots.get(key)!, slots.size] : groups.size > 1 ? [index++, groups.size] : undefined;
+                const slot: [number, number] | undefined = slots ? [slots.positions.get(key)!, slots.positions.size] : groups.size > 1 ? [index++, groups.size] : undefined;
                 const record = { ...Object.fromEntries(kept.map(k => [k, box[0].record[k]])), [resultKey(measure!)]: median };
                 marks.push({ ...place(box[0]), record, start: low, end: high, box: { low, q1, median, q3, high, count: finite.length }, slot });
                 box.forEach((item, i) => {
@@ -396,7 +396,11 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const columnDrafts = new Map<string, LeafDraft>();
     const cells = new Map<string, { row: string; column: string; items: CellItem[] }>();
     for (const binding of plan.bindings) {
+        const x = binding.column.position, y = binding.row.position;
+        const observation = spec.mark === 'boxplot' ? (valueAxis(spec.mark, x, y) === 'x' ? x : y) : undefined;
         for (const record of results.get(binding.taskId) ?? []) {
+            // Filter before collecting either local or shared slots. An empty distribution takes no space.
+            if (observation && !Number.isFinite(positionValue(observation, record))) continue;
             const row = draft('row', binding.row, record);
             const column = draft('column', binding.column, record);
             if (!rowDrafts.has(row.id)) rowDrafts.set(row.id, row);
@@ -458,10 +462,10 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     });
     // Keep categorical groups aligned in legend order across sparse panes. When a
     // channel already heads the members it must not reserve extra width in each step.
-    const groups = spec.mark === 'boxplot' ? boxChannels(spec) : [];
-    const shared = groups.length && groups.every(f => f.display === 'discrete'
-        && ![...plan.rows, ...plan.columns].some(branch => branchFields(branch).some(axis => axis.field === f.field)))
-        ? new Map<string, Row>() : undefined;
+    const onAxis = (f: FieldInstance) => !f.aggregate && [plan.rows, plan.columns].some(axis =>
+        axis.every(branch => branchFields(branch).some(member => member.display === 'discrete' && member.field === f.field)));
+    const groups = spec.mark === 'boxplot' ? boxChannels(spec).filter(f => !onAxis(f)) : [];
+    const shared = groups.length && groups.every(f => f.display === 'discrete') ? new Map<string, Row>() : undefined;
     for (const cell of cells.values()) for (const { record } of cell.items) {
         if (shared) shared.set(boxKey(groups, record), record);
         for (const span of spans) {
@@ -485,14 +489,27 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
-    const slots = shared ? new Map([...shared].sort((a, b) => compareSeries(groups, a[1], b[1])).map(([key], index) => [key, index])) : undefined;
+    const slots = shared ? {
+        fields: groups,
+        positions: new Map([...shared].sort((a, b) => compareSeries(groups, a[1], b[1])).map(([key], index) => [key, index])),
+    } : undefined;
+    let boxSlotCount = 0;
     for (const [id, cell] of cells) {
         const row = rowGroups.get(cell.row)!;
         const column = columnGroups.get(cell.column)!;
         const marks = paneMarks(cell.items, row.branch, column.branch, plan, rowIndex, columnIndex, slots);
+        if (spec.mark === 'boxplot') for (const mark of marks) boxSlotCount = Math.max(boxSlotCount, mark.slot?.[1] ?? 1);
         const pane: Pane = { id, row, column, records: marks.map(mark => mark.record), marks, xDomain: [0, 1], yDomain: [0, 1] };
         panes.push(pane);
         paneIndex.set(id, pane);
+    }
+    if (boxSlotCount > 1) {
+        // Give dense groups room in the default layout. Explicit band sizes and fit requests still win.
+        const flat = columns.leaves[0]?.kind === 'continuous';
+        const axis = flat ? rows : columns;
+        const slot = spec.size ? metrics.sizedBoxSlotMin : metrics.boxSlotMin;
+        const minimum = Math.ceil(boxSlotCount * slot / metrics.barFill);
+        if ((flat ? spec.band?.height : spec.band?.width) === undefined && axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
     }
     const scaleColumns = assignScales(columns, 'x', panes, plan, format, zoom), scaleRows = assignScales(rows, 'y', panes, plan, format, zoom);
     const scales = () => { scaleColumns(); scaleRows(); };
@@ -608,5 +625,5 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
     }
     return { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
-        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format };
+        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format, boxSlotCount };
 }

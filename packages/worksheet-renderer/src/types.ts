@@ -348,6 +348,8 @@ export interface WorksheetModel {
     height: number;
     colors: Value[];
     colorScale?: ColorScale;
+    /** Largest number of side-by-side boxes at a member. Size uses one width scale across members. */
+    boxSlotCount?: number;
 }
 export const field = (instanceId: string): AxisExpr => ({ kind: 'field', instanceId });
 export const nest = (...items: AxisExpr[]): AxisExpr => ({ kind: 'nest', items });

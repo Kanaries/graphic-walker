@@ -312,8 +312,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const flat = lengthAxis === 'x';
                 const step = flat ? rowLeaf.size : columnLeaf.size;
                 const [index, count] = mark.slot ?? [0, 1];
-                const room = step * metrics.barFill / count;
-                const available = count > 1 ? room - Math.min(1, room / 4) : room;
+                // Size must mean the same thickness at sparse and crowded members.
+                // Use the same step for each box but center only the slots present here.
+                const slots = sizeScale && model.boxSlotCount ? model.boxSlotCount : count;
+                const room = step * metrics.barFill / slots;
+                const available = slots > 1 ? room - Math.min(1, room / 4) : room;
                 const thickness = sized && sizeRange ? Math.min(available, Math.max(1, inRange(sizeRange, sizeLevel)))
                     : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1);
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
@@ -334,7 +337,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (flat) bar(start, center - across / 2, length, across, color, { ...extra, tooltip });
                     else bar(center - across / 2, start, across, length, color, { ...extra, tooltip });
                 };
-                stretch(box.low, box.high, 1, color);
+                stretch(box.low, box.high, Math.min(1, thickness / 2), color);
                 stretch(box.low, box.low, thickness / 2, color);
                 stretch(box.high, box.high, thickness / 2, color);
                 // A box too short to hold a median line, as when it has a single record, is drawn as a dash.

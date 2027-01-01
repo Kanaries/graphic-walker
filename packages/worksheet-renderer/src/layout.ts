@@ -31,6 +31,9 @@ export const metrics = {
     fontSize: 11,
     /** Share of a member step covered by a bar. */
     barFill: 0.7,
+    /** Space for a box and its gap. Even a box at the lowest size level must be wider than its whisker. */
+    boxSlotMin: 3,
+    sizedBoxSlotMin: 6,
 };
 
 export interface LeafSizes { band: number; continuous: number }
