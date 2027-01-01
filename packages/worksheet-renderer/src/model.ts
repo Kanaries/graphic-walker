@@ -264,10 +264,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     };
     const local = scope === 'pane';
     const slot = axis === 'x' ? 'xAxis' : 'yAxis';
-    const targets: { leaf: AxisLeaf; key: string; pane?: Pane }[] = [];
-    if (!local) for (const leaf of layout.leaves) {
-        if (leaf.kind === 'continuous') targets.push({ leaf, key: keyOf(leaf) });
-    }
+    type Target = { leaf: AxisLeaf; key: string; pane?: Pane };
+    const targets: Target[] = [];
+    const byLeaf = new Map<AxisLeaf, Target[]>();
     const extents = new Map<string, [number, number]>();
     // A log axis can show one sign. Keep the negative extent separately until every
     // pane sharing this scale has contributed, so the choice is independent of row order.
@@ -275,7 +274,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     const positions = new Map<string, Set<number>>();
     const narrowWidths = new Map<string, number>();
     const boxes = plan.spec.mark === 'boxplot';
-    const shared = new Set<string>();
+    const percentages = new Set<string>();
     // A time axis uses display timestamps as bounds and always has linear spacing.
     const options = plan.spec.scales?.[axis === 'x' ? 'columns' : 'rows'];
     for (const pane of panes) {
@@ -283,23 +282,32 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const f = group.branch.position;
         if (!f || f.display !== 'continuous') continue;
         const leaf = layout.leaves[group.start];
-        const key = local ? pane.id : keyOf(leaf);
-        if (local) targets.push({ leaf, key, pane });
         const time = f.scale === 'time';
         const counts = countsFor(omissions, f);
         const bin = f.scale === 'bin';
-        const log = !time && options?.type === 'log' ? logs.get(key) ?? {
-            field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
-        } : undefined;
         // A value axis starts from zero. A date axis has no zero worth showing, and a log axis has no zero at all.
         const x = pane.column.branch.position, y = pane.row.branch.position;
         const spec = viewSpec(plan.spec, pane.row.branch, pane.column.branch);
         const bars = spec.mark === 'bar';
         // Bars, areas and boxes contribute their intervals, other marks their values.
         const spans = bars || spec.mark === 'area' || boxes;
-        const shares = stackMode(spec, x, y) === 'normalize';
         const endpoint = normalizedAxis(spec, x, y);
         const carriesValue = (endpoint ?? valueAxis(spec.mark, x, y)) === axis;
+        // One repeated field can position bars in raw units and points in shares.
+        // Use the same unit-aware key for the data extent, ticks and zoom.
+        const base = local ? pane.id : keyOf(leaf);
+        const share = carriesValue && (!!endpoint || stackMode(spec, x, y) === 'normalize');
+        const key = share ? `share|${base}` : base;
+        if (share) percentages.add(key);
+        if (local) targets.push({ leaf, key, pane });
+        else if (spec.stack === 'normalize') {
+            const group = byLeaf.get(leaf) ?? [];
+            group.push({ leaf, key, pane });
+            byLeaf.set(leaf, group);
+        }
+        const log = !time && options?.type === 'log' ? logs.get(key) ?? {
+            field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
+        } : undefined;
         // A known position preserves a line gap or the spacing of an interval with no length.
         const keepPosition = spec.mark === 'line' && !endpoint ? lineOrderAxis(x, y) === axis
             : spec.mark === 'trail' ? axis === 'x' : (bars || spec.mark === 'area' || endpoint) && !carriesValue;
@@ -355,8 +363,16 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         }
         if (log) logs.set(key, log);
         extents.set(key, extent);
-        if ((shares || endpoint) && carriesValue) shared.add(key);
         if (distinct) positions.set(key, distinct);
+    }
+    if (!local) for (const leaf of layout.leaves) {
+        if (leaf.kind !== 'continuous') continue;
+        const key = keyOf(leaf), share = `share|${key}`;
+        if (extents.has(key) && percentages.has(share)) {
+            // Only a mixed axis needs separate tick strips. Facets with matching
+            // units still share the requested extent and respond to the same zoom.
+            for (const target of byLeaf.get(leaf) ?? []) targets.push(target);
+        } else targets.push({ leaf, key: percentages.has(share) ? share : key });
     }
     const hasValue = [...omissions.values()].some(counts => counts.hasValue);
     for (const { field, label, time, missing, invalid, example } of omissions.values()) {
@@ -446,14 +462,14 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (empty) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
             const scale = time ? timeScale(min, max, pixels, gap, format, leaf.branch.position!.timeUnit) : tickScale(min, max, pixels, gap, least);
             if (type === 'log') scale.ticks = logTicks(min, max, Math.max(2, Math.floor(pixels / gap))) ?? scale.ticks;
-            if (!time) scale.labels = shared.has(key) ? scale.ticks.map(format.share) : format.ticks(scale.ticks);
+            if (!time) scale.labels = percentages.has(key) ? scale.ticks.map(format.share) : format.ticks(scale.ticks);
             return scale;
         };
         const at = (scale: { domain: [number, number] }, tick: number) => position(scale.domain, tick, type) * pixels;
         let gap = axis === 'x' ? (time ? 62 : 46) : 30;
         // The range the data asks for, and in its place the one the viewer zoomed or panned to.
         // A zoom in values such as [10, 20] cannot be reused for shares in [0, 1].
-        const id = shared.has(key) ? `${axis}|share|${key}` : `${axis}|${key}`;
+        const id = `${axis}|${key}`;
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
         if (zoomed && zoomed.every(valid) && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
