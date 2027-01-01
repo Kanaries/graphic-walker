@@ -103,8 +103,12 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
     const painted = useRef(onPainted);
     painted.current = onPainted;
     const [error, setError] = useState('');
+    const description = `Worksheet chart, ${scene.visiblePanes} visible ${scene.visiblePanes === 1 ? 'pane' : 'panes'}.`;
     useEffect(() => {
-        const view = new View(parse(vegaSpec(emptyScene(scene.background))), { renderer }).initialize(host.current!);
+        // Vega writes the host's ARIA attributes during initialize, even if the
+        // pane count stayed the same across a change of renderer.
+        const view = new View(parse(vegaSpec(emptyScene(scene.background), renderer)), { renderer })
+            .description(description).initialize(host.current!);
         instance.current = view;
         tap.current = undefined;
         // On canvas, pointerout clears the hovered mark before a touch's
@@ -161,8 +165,8 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
         if (tap.current) tap.current = null;
         if (tip.current) tip.current.style.visibility = 'hidden';
         if (view) {
-            view.width(scene.width).height(scene.height).background(scene.background);
-            for (const [name, values] of sceneData(scene)) view.data(name, values);
+            view.description(description).width(scene.width).height(scene.height).background(scene.background);
+            for (const [name, values] of sceneData(scene, renderer)) view.data(name, values);
             // The callback of the render this scene came from, so a host learns which sheet is now on screen.
             const notify = painted.current;
             void view.runAsync().then(() => { if (active) { setError(''); notify?.(); } }, reason => { if (active) setError(message(reason)); });
@@ -170,7 +174,7 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
         return () => { active = false; };
     }, [scene, renderer]);
     return <div style={{ position: 'relative', width: scene.width, height: scene.height }}>
-        <div ref={host} role="img" style={zoomable ? { userSelect: 'none', WebkitUserSelect: 'none' } : undefined} aria-label={`Worksheet chart, ${scene.visiblePanes} visible panes.`} />
+        <div ref={host} role="graphics-document" style={zoomable ? { userSelect: 'none', WebkitUserSelect: 'none' } : undefined} aria-label={description} />
         <div ref={tip} role="tooltip" style={{ position: 'absolute', left: 0, top: 0, visibility: 'hidden', maxWidth: 360, whiteSpace: 'pre-line', background: '#172033', color: '#fff', borderRadius: 6, padding: '8px 12px', fontSize: 12, lineHeight: 1.5, pointerEvents: 'none', zIndex: 1 }} />
         {error ? <div role="alert">{error}</div> : null}
     </div>;
