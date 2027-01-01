@@ -200,7 +200,7 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
                                                 extra={toolbar?.extra}
                                             />
                                             <CodeExport />
-                                            <ExplainData themeKey={appliedThemeKey} />
+                                            <ExplainData themeKey={appliedThemeKey} datasetNames={props.datasetNames} />
                                             {vizStore.showDataBoard && <DataBoard hideProfiling={hideProfiling} />}
                                             <VisualConfig onCloseAutoFocus={event => {
                                                 const restore = returnToChart.current;

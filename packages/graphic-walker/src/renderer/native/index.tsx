@@ -174,11 +174,11 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, chann
     const renderer = useSvg ? 'svg' : 'canvas';
     return (
         <div ref={frame} style={{ position: 'relative', height: '100%', display: 'flex', flexDirection: 'column', padding: showActions ? `${padding}px 44px ${padding}px ${padding}px` : padding, color: theme.text, overflow: 'hidden', boxSizing: 'border-box' }}>
-            {showActions && spec && <WorksheetActions key={chart.visId} sheet={sheet} spec={spec} renderer={renderer} />}
+            {showActions && spec && <WorksheetActions key={'actions:' + chart.visId} sheet={sheet} spec={spec} renderer={renderer} />}
             {warnings.length > 0 && <ChartWarnings onReturnFocus={focusSheet} pending={querying && omitted.length > 0} warnings={warnings} onOpenChartSettings={onOpenChartSettings} />}
             <div ref={host} style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
                 <div ref={ruler} aria-hidden style={{ float: 'left', width: 0, height: '100%' }} />
-                {spec ? <Worksheet ref={sheet} spec={spec} renderer={renderer} computation={run} colorScale={scale} channelScales={resolve} height={height} exportSize={exportSize.width ? exportSize : undefined} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
+                {spec ? <Worksheet key={'sheet:' + chart.visId} ref={sheet} spec={spec} renderer={renderer} computation={run} colorScale={scale} channelScales={resolve} height={height} exportSize={exportSize.width ? exportSize : undefined} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
                     renderColorError={(reason, retry) => <ChartNotice notice={{ state: 'failed', reason }} onRetry={retry} />}
                     onError={(message) => { if (message) onError(message); }}
                     onWarningsChange={(warnings) => {
@@ -207,7 +207,7 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, chann
                     }}
                     // What identifies the mark: its dimension values, as stored. Measures are left out, as an aggregated value is not a filter on rows.
                     onMarkClick={(selection, event, query) => onMarkClick?.(
-                        markFields(selection.predicates, spec.fold), event, query && { request: requestFor(query.payload), box: query.box }
+                        markFields(selection.predicates, spec.fold), event, query && { request: requestFor(query.payload), box: query.box, path: query.path }
                     )}
                 /> : null}
             </div>

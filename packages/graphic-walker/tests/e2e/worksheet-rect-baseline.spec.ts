@@ -179,3 +179,37 @@ for (const transpose of [false, true]) {
         await expect.poll(() => page.evaluate(() => window.gw.selected())).toMatchObject({ Month: Date.UTC(2024, 1, 1) });
     });
 }
+
+for (const useSvg of [true, false]) {
+    test(`a transparent inner rectangle gives the painted one the pointer, svg = ${useSvg}`, async ({ page }) => {
+        await page.goto('/tests/e2e/native-renderer.html');
+        await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await page.evaluate(() => window.gw.load([{
+            name: 'Cost by region', renderer: 'native', geom: 'rect', columns: ['Cost'], rows: ['Category'], color: ['Region'], useSvg: true,
+        }]));
+        const view = page.getByTestId('worksheet-scroll');
+        const svg = view.locator('svg');
+        const marks = svg.locator('.mark-rect').nth(1).locator('path');
+        await expect(marks).toHaveCount(4);
+        // Category A has East = 14 inside West = 17. A host may omit East
+        // from its domain, or it may give the member a zero-alpha fill.
+        const inner = await marks.evaluateAll(nodes => {
+            const boxes = nodes.map(n => (n as SVGGraphicsElement).getBBox());
+            const y = Math.min(...boxes.map(b => b.y));
+            const a = boxes.filter(b => b.y === y).sort((a, b) => a.width - b.width)[0];
+            return { x: a.x + a.width / 2, y: a.y + a.height / 2 };
+        });
+        await page.evaluate(svg => window.gw.setColorScale(svg
+            ? { domain: ['West'], range: ['#068557'] }
+            : { domain: ['East', 'West'], range: ['#ff000000', '#068557'] }), useSvg);
+        await expect(svg.locator('.mark-rect').nth(1).locator('path[fill="#068557"]')).toHaveCount(2);
+        if (!useSvg) await page.evaluate(() => window.gw.setDisplay('useSvg', false));
+        const plot = view.locator(useSvg ? 'svg' : 'canvas');
+        await expect(plot).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        await plot.hover({ position: inner });
+        await expect(view.getByRole('tooltip')).toContainText('sum(Cost): 17');
+        await plot.click({ position: inner });
+        await expect.poll(() => page.evaluate(() => window.gw.selected())).toMatchObject({ Category: 'A', Region: 'West' });
+    });
+}
