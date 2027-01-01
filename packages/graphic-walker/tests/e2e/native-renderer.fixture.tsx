@@ -33,6 +33,7 @@ export interface ChartRequest {
 export interface RendererFixture {
     load(charts: ChartRequest[]): void;
     remount(defaultRenderer: NonNullable<IChart['layout']['renderer']>): void;
+    setViewerSize(override?: IChart['layout']['size'], height?: number): void;
     /** The charts as the editor would save them. */
     saved(): IChart[];
     setRenderer(renderer: NonNullable<IChart['layout']['renderer']>): void;
@@ -212,9 +213,22 @@ const host = () => {
 };
 const told = (result: IChartExportResult) => ({ title: result.title, chartType: result.chartType, images: result.charts.length, data: result.charts[0]?.data ?? '' });
 
+let viewerSize: { overrideSize?: IChart['layout']['size']; containerStyle?: React.CSSProperties } = {};
 window.gw = {
-    load: (charts) => store().importCode(charts.map(chartOf)),
+    load: (charts) => {
+        const specs = charts.map(chartOf);
+        if (params.has('viewer-filters')) {
+            for (const chart of specs) chart.encodings.filters = dimensions.slice(0, 3).map(field => ({
+                ...field, rule: { type: 'one of', value: Array.from(new Set(data.map(row => row[field.fid]))) },
+            }));
+        }
+        store().importCode(specs);
+    },
     remount: (defaultRenderer) => mount(defaultRenderer),
+    setViewerSize: (overrideSize, height) => {
+        viewerSize = { overrideSize, containerStyle: height === undefined ? undefined : { height } };
+        mount();
+    },
     saved: () => JSON.parse(JSON.stringify(store().exportCode())),
     setRenderer: (renderer) => store().setVisualLayout('renderer', renderer),
     setDisplay: (option, on) => store().setVisualLayout(option, on),
@@ -266,9 +280,10 @@ const root = createRoot(document.getElementById('root')!);
 function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelScales['color'], appearance: 'light' | 'dark' = 'light', scales?: IChannelScales) {
     root.render(
         pure ? (
-            <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} />
+            <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} overrideSize={viewerSize.overrideSize} />
         ) : (
             <Component
+                {...viewerSize}
                 key={defaultRenderer}
                 keepAlive={params.has('keepAlive') ? 'renderer-host' : undefined}
                 ref={hostRef}

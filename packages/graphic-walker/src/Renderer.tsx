@@ -25,7 +25,7 @@ import { ErrorContext } from './utils/reportError';
 import { ErrorBoundary } from 'react-error-boundary';
 import Errorpanel from './components/errorpanel';
 import { useCurrentMediaTheme } from './utils/media';
-import { classNames, cn, getFilterMeaAggKey, parseErrorMessage } from './utils';
+import { classNames, getFilterMeaAggKey, parseErrorMessage } from './utils';
 import { SimpleOneOfSelector, SimpleRange, SimpleSearcher, SimpleTemporalRange } from './fields/filterField/simple';
 import { toWorkflow } from './utils/workflow';
 import { useResizeDetector } from 'react-resize-detector';
@@ -104,8 +104,9 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
         [reportError, computation, computationTimeout]
     );
     const [portal, setPortal] = useState<HTMLDivElement | null>(null);
-    // Give the worksheet a definite height to observe, minus the filter
-    // controls. An auto-height wrapper would just measure the sheet itself.
+    // Let the sheet observe the space below the filters. A grid row can
+    // stretch an unsized chart without shrinking a host-specified height.
+    // When filters take the available space, scroll to the remaining chart.
     const { layout, config } = vizStore;
     const fullSheet = (props.overrideSize ?? layout.size).mode === 'full'
         && (layout.renderer ?? 'native') === 'native' && config.geoms[0] !== 'table' && config.coordSystem !== 'geographic';
@@ -120,10 +121,12 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
                     portalContainerContext={portal}
                 >
                     <div className={`${darkMode === 'dark' ? 'dark' : ''} App font-sans bg-background text-foreground m-0 p-0`}>
-                        <div className={classNames('flex flex-col space-y-2 bg-background text-foreground', fullSheet ? 'h-full' : undefined)}>
+                        <div className={classNames('bg-background text-foreground', fullSheet
+                            ? 'grid h-full grid-cols-1 grid-rows-[auto_minmax(160px,1fr)] gap-y-2 overflow-auto'
+                            : 'flex flex-col space-y-2')}>
                             <Errorpanel />
                             <FilterSection />
-                            <div className={fullSheet ? cn('h-full min-h-0', props.containerClassName) : props.containerClassName} style={props.containerStyle}>
+                            <div className={props.containerClassName} style={props.containerStyle}>
                                 {computation && (
                                     <ReactiveRenderer
                                         vizThemeConfig={currentTheme}
