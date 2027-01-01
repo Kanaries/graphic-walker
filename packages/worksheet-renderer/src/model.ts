@@ -1,11 +1,11 @@
 import { compareValue, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
-import { logTicks, position } from './warp';
+import { acceptsRange, logTicks, position } from './warp';
 import { memberLabel, positionValue, timeScale } from './time';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
-import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec } from './types';
+import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
     const facets = branch.facets.map(f => ({ instanceId: f.id, value: record[f.field] as Value }));
@@ -172,7 +172,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
 // range uses the full facet intersection as its identity, including for zoom.
 // The ranges are read from the records once. What comes back places the ticks for the sizes the
 // slots have at that moment, and is called again whenever the slots are resized.
-function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, zoom?: Zoom): () => void {
+function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], zoom?: Zoom): () => void {
     const set = plan.spec.scaleScope;
     const scope = (typeof set === 'object' ? set[axis === 'x' ? 'columns' : 'rows'] : set) ?? 'shared';
     const keyOf = (leaf: AxisLeaf) => {
@@ -186,6 +186,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         if (leaf.kind === 'continuous') targets.push({ leaf, key: keyOf(leaf) });
     }
     const extents = new Map<string, [number, number]>();
+    // A log axis can show one sign. Keep the negative extent separately until every
+    // pane sharing this scale has contributed, so the choice is independent of row order.
+    const logs = new Map<string, { field: string; label: string; extent: [number, number]; zero: number; negative: number; positive: number }>();
     const positions = new Map<string, Set<number>>();
     // Bars and areas run from where their pile has reached to where they end, boxes from whisker to
     // whisker. Their axis covers those intervals, not the values of single records.
@@ -203,7 +206,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const key = local ? pane.id : keyOf(leaf);
         if (local) targets.push({ leaf, key, pane });
         const time = f.scale === 'time';
-        const log = !time && options?.type === 'log';
+        const log = !time && options?.type === 'log' ? logs.get(key) ?? {
+            field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
+        } : undefined;
         // A value axis starts from zero. A date axis has no zero worth showing, and a log axis has no zero at all.
         const extent = extents.get(key) ?? (time || log || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
         const carriesValue = valueAxis(plan.spec.mark, pane.column.branch.position, pane.row.branch.position) === axis;
@@ -217,33 +222,59 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
                 throw new Error(time ? `Time field ${f.label} returned a value that is not a date: ${String(raw)}`
                     : `Continuous field ${f.label} returned a value that is not a number: ${String(raw)}`);
             }
-            if (Number.isFinite(value)) distinct?.add(value);
+            if (Number.isFinite(value)) {
+                distinct?.add(value);
+                // Count real values only. The zero where a bar starts is not an omitted record.
+                if (log) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
+            }
             for (const v of spans && carriesValue ? [mark.start, mark.end] : [value]) {
-                if (Number.isFinite(v) && !(log && v <= 0)) { extent[0] = Math.min(extent[0], v); extent[1] = Math.max(extent[1], v); }
+                if (!Number.isFinite(v) || (log && v === 0)) continue;
+                const range = log && v < 0 ? log.extent : extent;
+                range[0] = Math.min(range[0], v);
+                range[1] = Math.max(range[1], v);
             }
         }
+        if (log) logs.set(key, log);
         extents.set(key, extent);
         if (shares && carriesValue) shared.add(key);
         if (distinct) positions.set(key, distinct);
+    }
+    for (const [key, log] of logs) {
+        // A maximum at or below zero excludes positives. A negative minimum alone
+        // does not: mixed data and other measures sharing the shelf still prefer positives.
+        const noPositive = extents.get(key)![1] === -Infinity;
+        const negative = (options?.max !== undefined && options.max <= 0)
+            || (noPositive && log.extent[1] !== -Infinity && (options?.min === undefined || options.min < 0));
+        if (negative) extents.set(key, log.extent[1] === -Infinity ? [-1, 0] : log.extent);
+        for (const reason of ['zero', negative ? 'positive' : 'negative'] as const) {
+            if (log[reason]) warnings.push({ code: 'log-axis-omitted', axis, field: log.field, label: log.label, reason, count: log[reason] });
+        }
     }
     return () => { for (const { leaf, key, pane } of targets) {
         const time = leaf.branch.position!.scale === 'time';
         let [min, max] = extents.get(key) ?? [0, 1];
         if (min > max) [min, max] = time ? [0, 86_400_000] : [0, 1];
+        const type = time ? undefined : options?.type;
+        const negative = type === 'log' && min < 0;
+        const nearest = negative ? -max : min;
         // Bars along this axis need half a step of room at both ends, or the outer ones are cut in half.
-        const sorted = [...positions.get(key) ?? []].sort((a, b) => a - b);
+        const sorted = [...positions.get(key) ?? []].filter(v => type !== 'log' || (negative ? v < 0 : v > 0)).sort((a, b) => a - b);
         const step = sorted.length > 1 ? Math.min(...sorted.slice(1).map((v, i) => v - sorted[i])) : undefined;
         if (step) { min -= step / 2; max += step / 2; }
-        const type = time ? undefined : options?.type;
         // Ends of the range set by hand win over the data.
         const fixed = !time && (options?.min !== undefined || options?.max !== undefined);
         if (!time && options?.min !== undefined) min = options.min;
         if (!time && options?.max !== undefined) max = options.max;
         if (type === 'log') {
-            // Only positive values have a place. A range that reaches zero starts three powers of ten below its end.
+            // Apply the same padding to both signs, working in increasing magnitudes.
+            if (negative) [min, max] = [-max, -min];
+            if (min > 0 && min >= max && (negative ? options?.max : options?.min) !== undefined) max = min * 10;
             if (!(max > 0)) max = 1;
-            if (!(min > 0) || min >= max) min = min === max && min > 0 ? min / 10 : max / 1000;
-            if (min === max) max = min * 10;
+            // When a bound crosses zero, leave room for at least three decades
+            // without clipping a real value even closer to zero.
+            if (!(min > 0)) min = nearest > 0 ? Math.min(nearest, max / 1000) : max / 1000;
+            else if (min >= max) min = min === max ? max / 10 : max / 1000;
+            if (negative) [min, max] = [-max, -min];
         } else if (!time && min >= max && fixed) max = min + 1;
         const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
@@ -259,7 +290,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const id = `${axis}|${key}`;
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
-        if (zoomed && zoomed[0] < zoomed[1] && zoomed.every(Number.isFinite)) [min, max] = zoomed;
+        if (zoomed && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
         let scale = make(gap);
         // Labels along a horizontal axis must not run into each other. A format that writes long labels gets fewer ticks.
         for (let round = 0; axis === 'x' && round < 3 && scale.ticks.length > 1; round++) {
@@ -511,7 +542,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const minimum = Math.ceil(boxSlotCount * slot / metrics.barFill);
         if ((flat ? spec.band?.height : spec.band?.width) === undefined && axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
     }
-    const scaleColumns = assignScales(columns, 'x', panes, plan, format, zoom), scaleRows = assignScales(rows, 'y', panes, plan, format, zoom);
+    const warnings: WorksheetWarning[] = [];
+    const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, zoom), scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, zoom);
     const scales = () => { scaleColumns(); scaleRows(); };
     scales();
     // A color range comes from the complete result, like an axis range.
@@ -625,5 +657,5 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
     }
     return { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
-        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format, boxSlotCount };
+        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format, boxSlotCount, ...(warnings.length ? { warnings } : {}) };
 }

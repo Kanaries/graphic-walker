@@ -36,6 +36,13 @@ export const metrics = {
     sizedBoxSlotMin: 6,
 };
 
+// A negative log range has a data value at both ends. Split the existing padding
+// evenly so the lowest tick and its point clear the frozen headers.
+const normalInsets = { start: metrics.scalePadStart, end: metrics.scalePadEnd };
+const half = (normalInsets.start + normalInsets.end) / 2;
+const logInsets = { start: half, end: half };
+export const scaleInsets = (leaf: AxisLeaf) => leaf.scale?.type === 'log' && leaf.scale.domain[0] < 0 ? logInsets : normalInsets;
+
 export interface LeafSizes { band: number; continuous: number }
 export function leafSizes(spec: WorksheetSpec): { row: LeafSizes; column: LeafSizes } {
     // A pie fills a cell of its own, so every position is as large as an axis slot.
