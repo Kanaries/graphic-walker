@@ -1,7 +1,7 @@
 import { angleDomain, logBin, polarBound, polarOrder, positionedAngle } from './angle';
 import { isBin, valueKey } from './keys';
 import { positionValue } from './time';
-import { resultKey, type FieldInstance, type Pane, type PaneMark, type WorksheetSpec, type WorksheetWarning } from './types';
+import { resultKey, type AxisLayout, type FieldInstance, type Pane, type PaneMark, type WorksheetSpec, type WorksheetWarning } from './types';
 import { position } from './warp';
 
 type Coordinate = 'theta' | 'radius';
@@ -14,7 +14,7 @@ function valid(field: FieldInstance, mark: PaneMark) {
     if (field.scale === 'bin') return isBin(raw);
     if (field.scale === 'time') return Number.isFinite(positionValue(field, mark.record));
     if (field.display === 'discrete') return true;
-    return (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) && Number.isFinite(positionValue(field, mark.record));
+    return (typeof raw === 'number' || typeof raw === 'bigint' || (typeof raw === 'string' && raw.trim() !== '')) && Number.isFinite(positionValue(field, mark.record));
 }
 
 function coordinate(spec: WorksheetSpec, axis: Coordinate) {
@@ -118,7 +118,7 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
 
 /** Resolve the two polar coordinates together. A record lacking either value
  * must not affect the other channel's domain, stack or categorical bands. */
-export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: WorksheetWarning[]) {
+export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: WorksheetWarning[], rows: AxisLayout, columns: AxisLayout) {
     const angle = spec.angle ? spec.instances[spec.angle] : undefined;
     const radius = spec.radius ? spec.instances[spec.radius] : undefined;
     const all: PaneMark[] = [];
@@ -189,6 +189,29 @@ export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: Workshee
                     place(m, start, end);
                 }
             } else quantities(marks, channel, spec, place);
+        }
+    }
+
+    // A final bin can extend beyond the domain of its lower bounds. A manual
+    // domain can also leave an outer radius above one. Fit every ring using
+    // the same factor as its peers, so adjacent bands keep their thickness
+    // and shared facets remain comparable. Use the final layout, never the
+    // scrolled window, and leave room for the one-pixel outline.
+    const geometry = sectorGeometry(spec);
+    const radial = channels.find(c => c.axis === 'radius');
+    for (const marks of radial?.sets ?? [all]) {
+        let fit = 1;
+        for (const mark of marks) {
+            if (!Number.isFinite(mark.start)) continue;
+            const half = Math.min(columns.leaves[mark.column].size, rows.leaves[mark.row].size) / 2;
+            const sector = geometry(mark, Math.max(4, half - 10));
+            if (!Number.isFinite(sector.outer) || !Number.isFinite(sector.inner)) continue;
+            mark.sector = sector;
+            if (sector.outer > half - .5) fit = Math.min(fit, Math.max(0, half - .5) / sector.outer);
+        }
+        if (fit < 1) for (const { sector } of marks) if (sector) {
+            sector.inner *= fit;
+            sector.outer *= fit;
         }
     }
 }
