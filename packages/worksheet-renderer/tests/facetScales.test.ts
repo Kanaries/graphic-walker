@@ -39,7 +39,11 @@ for (const axis of ['x', 'y'] as const) test('a separate ' + axis + ' scale per 
     const labels = scene.items.filter(p => p.text === '0');
     assert.equal(labels.length, 2);
     assert.equal(labels.filter(p => p.layer === 'body').length, 1);
-    assert.ok(labels.every(p => p[axis] === start + (vertical ? 3.5 : 0)));
+    if (vertical) {
+        // The tick stays on zero while the text clears the frozen strip.
+        assert.equal(scene.items.filter(p => p.y === start && p.width === 4 && p.height === 1).length, 2);
+        assert.ok(labels.every(p => p.y === start - 2 && p.y + 3 < scene.body.y1));
+    } else assert.ok(labels.every(p => p.x === start));
     const svg = await sceneToSVG(scene);
     assert.equal(svg.match(/>SALES<\/text>/g)?.length, 2);
     const viewport = { x: 0, y: 0, width: m.width, height: m.height };

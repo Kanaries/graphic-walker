@@ -418,3 +418,19 @@ describe('classic Vega paths', () => {
         expect(detailPlan(c, { [field.fid]: 'A', [COUNT_FIELD_ID]: 1 }, compute).kind).toBe('rows');
     });
 });
+
+test('a legacy box retains dates that its browser normalized before plotting', async () => {
+    const date: IViewField = { ...dim('date'), semanticType: 'temporal' };
+    const c = chart({ ...base, dimensions: [category, date], rows: [date] },
+        { geoms: ['boxplot'] }, { renderer: 'vega-lite' });
+    const data = [
+        { category: 'A', date: '2024-02-31', sales: 17 },
+        { category: 'A', date: 'invalid', sales: 18 },
+        { category: 'A', date: '2024-03-01', sales: 19 },
+    ];
+    const plan = detailPlan(c, { category: 'A' }, host(data));
+    if (plan.kind !== 'groups') throw Error(plan.kind);
+    const groups = await plan.load();
+    const rows = (await Promise.all(groups.map(g => g.computation(raw)))).flat();
+    expect(rows).toEqual(data.filter(row => Number.isFinite(Date.parse(row.date))));
+});

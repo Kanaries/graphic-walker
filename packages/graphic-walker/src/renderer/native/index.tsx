@@ -146,8 +146,8 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, chann
     const renderer = useSvg ? 'svg' : 'canvas';
     return (
         <div ref={host} style={{ position: 'relative', height: '100%', padding: showActions ? '8px 44px 8px 8px' : 8, color: theme.text, overflow: 'hidden', boxSizing: 'border-box' }}>
-            {showActions && spec && <WorksheetActions key={chart.visId} sheet={sheet} spec={spec} renderer={renderer} />}
-            {spec ? <Worksheet ref={sheet} spec={spec} renderer={renderer} computation={run} colorScale={scale} channelScales={resolve} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
+            {showActions && spec && <WorksheetActions key={'actions:' + chart.visId} sheet={sheet} spec={spec} renderer={renderer} />}
+            {spec ? <Worksheet key={'sheet:' + chart.visId} ref={sheet} spec={spec} renderer={renderer} computation={run} colorScale={scale} channelScales={resolve} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
                 renderColorError={(reason, retry) => <ChartNotice notice={{ state: 'failed', reason }} onRetry={retry} />}
                 onError={(message) => { if (message) onError(message); }}
                 onWarningsChange={(warnings) => {
@@ -171,7 +171,7 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, chann
                 onStatusChange={(status) => onStatusChange?.(status === 'querying' ? 'computing' : status === 'drawing' ? 'rendering' : status)}
                 // What identifies the mark: its dimension values, as stored. Measures are left out, as an aggregated value is not a filter on rows.
                 onMarkClick={(selection, event, query) => onMarkClick?.(
-                    markFields(selection.predicates, spec.fold), event, query && { request: requestFor(query.payload), box: query.box }
+                    markFields(selection.predicates, spec.fold), event, query && { request: requestFor(query.payload), box: query.box, path: query.path }
                 )}
             /> : null}
         </div>
