@@ -465,6 +465,8 @@ export interface IVisualLayout {
     renderer?: 'vega-lite' | 'observable-plot' | 'native';
     /** Give each combination of dimensions on Details its own native line, area or trail. */
     splitPathsByDetails?: boolean;
+    /** Extend native rectangles to the axis baseline. Turn off to draw compact cells at their coordinates. */
+    rectFromBaseline?: boolean;
 }
 
 export interface IVisualConfigNew {

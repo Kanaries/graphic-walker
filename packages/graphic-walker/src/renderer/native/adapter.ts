@@ -107,6 +107,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const all = shelves.flatMap(shelf => shown.has(shelf) ? encodings[shelf] : []);
     // A box shows where the records lie, so its axis does not reach back to zero.
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
+    const rectFromBaseline = geom === 'rect' && layout.rectFromBaseline !== false;
 
     // Timestamps follow the chart's display offset. Text also takes into account the zone
     // it was recorded in and, for text parsed as a local time, the machine's own zone.
@@ -162,7 +163,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'bin', zero: false });
         }
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
-            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'linear', zero: false, ...time, ...(geom === 'boxplot' || (geom === 'auto' && aggregated && !time) ? { dimension: true } : {}) });
+            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'linear', zero: rectFromBaseline && !time && zero, ...time, ...(geom === 'boxplot' || (geom === 'auto' && aggregated && !time) ? { dimension: true } : {}) });
         }
         // As a header a stored date is written as a date, a drilled one as its period.
         return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', ...time });
@@ -172,6 +173,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         expr: AxisExpr;
         measures: number;
         positions: (IViewField | undefined)[];
+        /** A continuous number or date can give a rectangle its length. A bin already has both edges. */
+        spans: boolean;
         values: FieldInstance[];
         sorted: { id: string; direction: 'ascending' | 'descending' }[];
     }
@@ -179,12 +182,14 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const dimensions = fields.filter((f) => !isMeasure(f));
         const measures = geom === 'arc' ? [] : fields.filter(isMeasure);
         if (geom === 'arc' && fields.some(isMeasure)) notes.push(`Measures on the ${name} shelf are not part of a pie. The angle shelf sizes the slices.`);
+        let spans = measures.length > 0;
         const items: AxisExpr[] = [];
         const sorted: Shelf['sorted'] = [];
         for (const [index, f] of dimensions.entries()) {
             const last = index === dimensions.length - 1 && measures.length === 0;
             const made = instance(`${name}${index}`, f, last ? 'terminal' : 'header');
             if ('error' in made) return made;
+            if (last) spans = made.display === 'continuous' && made.scale !== 'bin';
             // A continuous axis keeps its scale order, but its sort still decides which records survive a limit.
             if ((f.sort === 'ascending' || f.sort === 'descending') && (made.display === 'discrete' || config.limit > 0)) {
                 sorted.push({ id: made.id, direction: f.sort });
@@ -201,7 +206,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (axes.length) items.push(axes.length === 1 ? axes[0] : { kind: 'concat', items: axes });
         // Each measure has its own view. Without measures only the last dimension chooses the mark.
         const positions = measures.length ? measures : [dimensions[dimensions.length - 1]];
-        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, positions, values, sorted };
+        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, positions, spans, values, sorted };
     }
 
     const rows = shelf('row', encodings.rows);
@@ -268,7 +273,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         : [];
     const tooltip = path ? [...pathTooltip] : [];
     const seriesDetails = tooltip.length ? detail.filter(id => !tooltip.includes(id)) : detail;
-    const unsized = (mark === 'area' && !noAxes) || mark === 'arc';
+    // A rectangle can shrink along a category or bin, but never shorten either
+    // value interval to encode an unrelated measure.
+    const unsized = (mark === 'area' && !noAxes) || mark === 'arc' || (rectFromBaseline && rows.spans && columns.spans);
     // Worksheet circles have always supported filled Shape symbols, including
     // saved charts whose legacy Vega-Lite counterpart only draws circles.
     for (const channel of ['size', 'opacity', 'shape'] as const) {
@@ -447,7 +454,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         rows: rows.expr, columns: columns.expr,
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
-        mark, ...(views && { views }), color, detail: seriesDetails, text, angle, radius, ...channels,
+        mark, ...(views && { views }), ...(rectFromBaseline && { rectFromBaseline }), color, detail: seriesDetails, text, angle, radius, ...channels,
         ...(tooltip.length ? { tooltip } : {}),
         categoryOrder: 'lexical',
         ...(fold ? { fold } : {}),
