@@ -205,3 +205,14 @@ test('a bin crossing zero cannot force a positive log domain when only negative 
         assert.equal(Math.sign(alone.panes[0].xDomain![0]), Math.sign(lo + hi));
     }
 });
+
+test('missing bin bounds from a computation service leave an empty view and exportable records', async () => {
+    for (const mark of ['point', 'bar', 'rect', 'boxplot'] as const) {
+        const rows = [[null, null], [null, 20], [30, null]].map(bin => ({ bin, value: 2 }));
+        const plan = compileWorksheet({ ...base, mark });
+        const m = buildModel(plan, await executePlan(plan, async () => rows));
+        assert.equal(marks(m).length, 0);
+        assert.deepEqual(m.warnings, [{ code: 'axis-value-omitted', axis: 'x', field: 'bin', label: 'Bin', reason: 'missing', count: 3 }]);
+        if (mark !== 'boxplot') assert.deepEqual(m.panes[0].records.map(r => r.bin), rows.map(r => r.bin));
+    }
+});
