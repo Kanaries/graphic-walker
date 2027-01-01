@@ -1,3 +1,4 @@
+import { rankingValue } from './time';
 import { resultKey, type Aggregate, type MeasureFold, type QueryTask, type Row } from './types';
 
 /**
@@ -51,6 +52,15 @@ export function planFold(task: QueryTask, fold: MeasureFold, ranking: boolean) {
     task.fold = { key: fold.key, values: outputs, sources, rankTotal: ranking && !hasName };
 }
 
+// Preserve exact integer totals across the safe-integer boundary. A fractional
+// series still needs floating-point addition, even alongside a bigint.
+function addRank(a: number | bigint, b: number | bigint): number | bigint {
+    const sum = Number(a) + Number(b);
+    if (typeof a === 'number' && typeof b === 'number' && Number.isSafeInteger(sum)) return sum;
+    const integer = (n: number | bigint) => typeof n === 'bigint' || Number.isSafeInteger(n);
+    return integer(a) && integer(b) ? BigInt(a) + BigInt(b) : sum;
+}
+
 export function applyFold(task: QueryTask, rows: Row[]): Row[] {
     const { sources, values, key, rankTotal } = task.fold!;
     const keep = [...task.groupBy, ...task.measures.map(resultKey)].filter(k => k !== key && !values.includes(k));
@@ -60,10 +70,11 @@ export function applyFold(task: QueryTask, rows: Row[]): Row[] {
         if (rankTotal) {
             // A member on another shelf ranks by the sum of its non-missing series.
             for (const [i, output] of values.entries()) {
-                let total: number | null = null;
+                let total: number | bigint | null = null;
                 for (const source of sources) {
-                    const value = row[source.keys[i]];
-                    if (value != null && Number.isFinite(Number(value))) total = (total ?? 0) + Number(value);
+                    const value = rankingValue(row[source.keys[i]]);
+                    if (value === undefined) continue;
+                    total = total === null ? value : addRank(total, value);
                 }
                 base[output] = total;
             }
