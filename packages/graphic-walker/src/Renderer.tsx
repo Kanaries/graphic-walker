@@ -19,15 +19,13 @@ import { GWGlobalConfig } from './vis/theme';
 import ReactiveRenderer from './renderer/index';
 import { ComputationContext, VizStoreWrapper, useCompututaion, useVizStore, withErrorReport, withTimeout } from './store';
 import { mergeLocaleRes, setLocaleLanguage } from './locales/i18n';
-import { renderSpec } from './store/visualSpecStore';
+import { useSpecProps } from './store/useSpecProps';
 import { useDataSource } from './utils/useDataSource';
 import { ErrorContext } from './utils/reportError';
 import { ErrorBoundary } from 'react-error-boundary';
 import Errorpanel from './components/errorpanel';
 import { useCurrentMediaTheme } from './utils/media';
 import { classNames, getFilterMeaAggKey, parseErrorMessage } from './utils';
-import { VegaliteMapper } from './lib/vl2gw';
-import { newChart } from './models/visSpecHistory';
 import { SimpleOneOfSelector, SimpleRange, SimpleSearcher, SimpleTemporalRange } from './fields/filterField/simple';
 import { toWorkflow } from './utils/workflow';
 import { useResizeDetector } from 'react-resize-detector';
@@ -58,9 +56,6 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
         vizThemeConfig,
         geographicData,
         computationTimeout = 60000,
-        spec,
-        vlSpec,
-        chart,
         onError,
     } = props;
 
@@ -90,31 +85,7 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
         }
     }, [vizStore, geographicData]);
 
-    useEffect(() => {
-        if (spec) {
-            vizStore.replaceNow(renderSpec(spec, vizStore.meta, vizStore.currentVis.name ?? 'Chart 1', vizStore.currentVis.visId));
-        }
-    }, [spec, vizStore]);
-
-    useEffect(() => {
-        if (chart) {
-            vizStore.importCode(chart);
-        }
-    }, [chart, vizStore]);
-
-    useEffect(() => {
-        if (vlSpec) {
-            const emptyChart = newChart(vizStore.meta, '');
-            vizStore.replaceNow(
-                VegaliteMapper(
-                    spec,
-                    [...emptyChart.encodings.dimensions, ...emptyChart.encodings.measures],
-                    vizStore.currentVis.name ?? 'Chart 1',
-                    vizStore.currentVis.visId
-                )
-            );
-        }
-    }, [vlSpec, vizStore]);
+    useSpecProps(vizStore, props);
 
     const reportError = useCallback(
         (msg: string, code?: number) => {
