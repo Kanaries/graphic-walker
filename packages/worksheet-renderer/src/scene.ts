@@ -112,7 +112,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // Exact timestamps and aggregate positions use narrow bars. Other continuous fields reserve a share of
     // the smallest gap between positions so every pane on the same scale gets the same width.
     const barAt = (leaf: AxisLeaf, slots = 1) => {
-        if (spec.mark === 'bar' && (leaf.branch.position?.aggregate || leaf.branch.position?.scale === 'time')) return metrics.aggregateBarWidth;
+        const field = leaf.branch.position;
+        // Leave room for in-bar labels when an aggregated series has a measured time step.
+        if (spec.mark === 'bar' && (field?.aggregate || (field?.scale === 'time' && !(spec.text && leaf.scale?.step)))) return metrics.aggregateBarWidth;
         const { step, domain, type } = leaf.scale!;
         const pixels = Math.max(1, leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
         if (!step) return spec.mark === 'boxplot' ? Math.min(12, pixels * metrics.barFill / slots) : 12;
@@ -241,7 +243,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
         const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
         const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
-        const dateBar = spec.mark === 'bar' && (xContinuous && xField?.scale === 'time' || yContinuous && yField?.scale === 'time');
+        const dateX = xContinuous && xField?.scale === 'time', dateY = yContinuous && yField?.scale === 'time';
+        const dateBar = spec.mark === 'bar' && (dateX || dateY);
+        const unit = dateBar && dateX !== dateY ? (dateX ? xField : yField)?.timeUnit : undefined;
         const clip: Box | undefined = aggregateBar || dateBar || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
         // A pane that ranges over its own values on a channel reads its marks against that range.
         const own = pane.domains;
@@ -307,6 +311,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue)) || (yContinuous && !placed(rowLeaf, yValue));
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
+            // A drilled date spans one calendar period, even if the next period is
+            // absent or has a different length. This also covers a lone date axis.
+            let band: number | undefined;
+            if (unit) {
+                const end = periodEnd(dateX ? xValue : yValue, unit);
+                if (Number.isFinite(end)) {
+                    const far = dateX ? px(columnLeaf, end) : py(rowLeaf, end);
+                    const near = dateX ? x : y;
+                    band = Math.max(1, Math.abs(far - near) - 1);
+                    if (dateX) x = (near + far) / 2;
+                    else y = (near + far) / 2;
+                }
+            }
             let bx = x, by = y;
             if (isArea && lengthAxis) {
                 // The edges are where the mark's interval starts and ends, which under a stack is not its own value.
@@ -439,8 +456,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // Size controls the date thickness, otherwise the first category
                 // axis. An omitted axis always fills the available space.
                 const extent = (step: number, member: boolean, time: boolean, resize: boolean) => {
-                    if (time) return sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
-                        : metrics.aggregateBarWidth * (sized ? thicknessShare(sizeLevel) : 1);
+                    if (time) return sized && sizeRange ? Math.min(band ?? Infinity, Math.max(1, inRange(sizeRange, sizeLevel)))
+                        : (band ?? metrics.aggregateBarWidth) * (sized ? thicknessShare(sizeLevel) : 1);
                     if (!member) return step;
                     if (!resize || !sized) return step * .9;
                     if (!sizeRange) return step * .9 * thicknessShare(sizeLevel);
@@ -454,23 +471,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
                 // A thickness set in px may not spill over the member's own step.
                 const thick = (full: number, step: number) => sized && sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * slim;
-                // A drilled date represents a period. Use its calendar boundary, even if
-                // adjacent periods are missing or have different lengths.
-                const across = lengthAxis === 'x' ? yField : xField;
-                const unit = across?.display === 'continuous' && across.scale === 'time' ? across.timeUnit : undefined;
-                let periodWidth: number | undefined;
-                if (unit) {
-                    const horizontal = lengthAxis === 'x';
-                    const end = periodEnd(horizontal ? yValue : xValue, unit);
-                    if (Number.isFinite(end)) {
-                        const far = horizontal ? py(rowLeaf, end) : px(columnLeaf, end);
-                        const near = horizontal ? y : x;
-                        const span = Math.max(1, Math.abs(far - near) - 1);
-                        periodWidth = thick(span, span);
-                        if (horizontal) y = (near + far) / 2;
-                        else x = (near + far) / 2;
-                    }
-                }
+                const periodWidth = band === undefined ? undefined : thick(band, band);
                 // The far end of the bar is rounded where the theme asks for it.
                 const round = ink.barRadius ?? 0;
                 // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a

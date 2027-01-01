@@ -62,6 +62,9 @@ export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: Fi
     // A box plot summarises the quantitative axis when paired with a date.
     // For two numbers or two dates, group by x and summarise y.
     if (mark === 'boxplot' && xContinuous && yContinuous) return y!.scale === 'time' && x!.scale !== 'time' ? 'x' : 'y';
+    // An explicitly identified dimension in an automatic chart (e.g. year)
+    // groups the values of the sole measure. Equal measure values are not a pile of years.
+    if (mark === 'bar' && x?.aggregate && y?.dimension && yContinuous) return 'x';
     if (mark === 'bar' || mark === 'area') {
         if (yContinuous && y!.scale !== 'time') return 'y';
         if (xContinuous && x!.scale !== 'time') return 'x';
