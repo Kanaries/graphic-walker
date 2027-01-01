@@ -180,13 +180,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, ...polarFields, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
     const tooltipFields = (spec.tooltip ?? []).map(id => spec.instances[id]);
-    // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
     const isTrail = spec.mark === 'trail';
-    // A vertex symbol can change along a line or trail. Trail width can vary too.
-    const seriesChannels = new Set([spec.color, spec.opacity, ...(spec.detail ?? []), spec.text,
-        isTrail ? undefined : spec.size, isTrail || spec.mark === 'line' ? undefined : spec.shape]);
-    const seriesFields = encodingFields.filter(f => seriesChannels.has(f.id) && f !== textField &&
-        (groupsMarks(f) || (isTrail && f === colorField && !f.aggregate)));
+    // A trail can vary in width, but a single filled path has one color and opacity.
+    // Group both channels by their returned values, including aggregate aliases.
+    const seriesFields = encodingFields.filter(f => isTrail
+        ? f.id === spec.color || f.id === spec.opacity || (groupsMarks(f) && spec.detail?.includes(f.id))
+        : groupsMarks(f) && f !== textField && (spec.mark !== 'line' || f.id !== spec.shape ||
+            f.id === spec.color || f.id === spec.size || f.id === spec.opacity || spec.detail?.includes(f.id)));
     const lineWidth = (level: number) => sizeRange ? Math.max(.5, inRange(sizeRange, level)) : 1 + 5 * level;
     const trailWidth = (t: number, scale = sizeScale) => {
         if (!Number.isFinite(t)) return 2;
@@ -409,7 +409,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (levels && !missing && !levels.has(order)) {
                         levels.set(order, isArea ? { x: bx, y: by } : endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
                     }
-                    const key = JSON.stringify(seriesFields.map(f => valueKey(record[f.field])));
+                    const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
                     const line = lines.get(key) ?? { selected: false, points: [] };
                     line.points.push({ order, x, y, bx, by, missing, color, size: sizeLevel, alpha });
                     line.selected ||= selected;
