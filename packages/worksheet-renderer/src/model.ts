@@ -540,7 +540,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         }
     }
     const members = [...colors.values()].sort(compareValue);
-    const palette = color?.display === 'discrete' ? members : [];
+    const mapping = plan.colorMapping;
+    const palette = color?.display === 'discrete' ? mapping?.domain ?? members : [];
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
@@ -566,11 +567,21 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const scales = () => { scaleColumns(); scaleRows(); };
     scales();
     // A color range comes from the complete result, like an axis range.
-    const colorRange = color?.display === 'continuous' ? continuousRange(color, extent, spec.scales?.color) : undefined;
+    const colorOptions = mapping ? { min: mapping.min, max: mapping.max, ...spec.scales?.color } : spec.scales?.color;
+    const colorRange = (field: FieldInstance, values: [number, number]) => {
+        // Explicit descending domains run the ramp in the opposite direction.
+        if (mapping && colorOptions?.min !== undefined && colorOptions.max !== undefined && colorOptions.min > colorOptions.max) {
+            const range = continuousRange(field, values, { ...colorOptions, min: colorOptions.max, max: colorOptions.min });
+            range.domain?.reverse();
+            return range;
+        }
+        return continuousRange(field, values, colorOptions);
+    };
+    const global = color?.display === 'continuous' ? colorRange(color, extent) : undefined;
     // A dimension always runs from low to high. Only a measure diverges around zero.
-    const colorScale: ColorScale | undefined = color && colorRange?.domain
-        ? { field: color, domain: colorRange.domain, type: colorRange.type,
-            diverging: !color.dimension && color.scale !== 'time' && !colorRange.fixed && !colorRange.type && extent[0] < 0 && extent[1] > 0 } : undefined;
+    const colorScale: ColorScale | undefined = color && global?.domain
+        ? { field: color, domain: global.domain, type: global.type, ...(mapping?.interpolate ? { interpolate: mapping.interpolate } : {}),
+            diverging: !mapping?.interpolate && !color.dimension && color.scale !== 'time' && !global.fixed && !global.type && extent[0] < 0 && extent[1] > 0 } : undefined;
     // Channels set to range independently: every pane gets the extent of its own records.
     for (const channel of ['color', 'size', 'opacity'] as const) {
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
@@ -581,7 +592,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
                 const value = channel === 'color' ? colorValue(field, record) : positionValue(field, record);
                 if (Number.isFinite(value)) { own[0] = Math.min(own[0], value); own[1] = Math.max(own[1], value); }
             }
-            const range = continuousRange(field, own, spec.scales[channel]).domain;
+            const range = (channel === 'color' ? colorRange(field, own) : continuousRange(field, own, spec.scales[channel])).domain;
             if (range) (pane.domains ??= {})[channel] = range;
         }
     }

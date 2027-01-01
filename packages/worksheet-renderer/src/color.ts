@@ -1,7 +1,21 @@
 import { valueKey } from './keys';
 import { fieldTime, numberValue } from './time';
-import { resultKey, type ColorScale, type FieldInstance, type Row, type Value } from './types';
+import { resultKey, type ColorScale, type ColorSource, type FieldInstance, type Plan, type Row, type Value } from './types';
 import { position } from './warp';
+
+/**
+ * Resolve the host's color scale against the returned rows, before panes sort or
+ * repeat them. Ranking queries never draw marks and must not contribute values.
+ */
+export function withColorScale(plan: Plan, results: Map<string, Row[]>, source?: ColorSource): Plan {
+    const { spec } = plan;
+    if (!source || !spec.color) return plan;
+    const key = resultKey(spec.instances[spec.color]);
+    const mapping = typeof source === 'function'
+        ? source([...new Set(plan.bindings.map(binding => binding.taskId))].flatMap(id => (results.get(id) ?? []).map(row => row[key])))
+        : source;
+    return mapping ? { ...plan, colorMapping: mapping } : plan;
+}
 
 /**
  * Every color the sheet paints. The first six are the surface, text and rules; the rest
@@ -74,6 +88,10 @@ function along(stops: string[], t: number): string {
 export function continuousColor(scale: ColorScale, value: number, theme: Theme = lightTheme, cells = false): string {
     if (!Number.isFinite(value)) return missing;
     const [low, high] = scale.domain;
+    if (scale.interpolate) {
+        const t = low === high ? .5 : position(scale.domain, value, scale.type);
+        return Number.isFinite(t) ? scale.interpolate(t) : missing;
+    }
     if (scale.diverging) {
         const reach = Math.max(Math.abs(low), Math.abs(high));
         return along(theme.diverging, .5 + value / reach / 2);
@@ -98,5 +116,6 @@ export function fillOf(field: FieldInstance | undefined, colors: Value[], scale:
     if (!field) return () => theme.mark;
     if (scale) return record => continuousColor(scale, colorValue(field, record), theme, cells);
     const map = new Map(colors.map((c, i) => [valueKey(c), theme.category[i % theme.category.length]]));
-    return record => map.get(valueKey(record[field.field])) ?? missing;
+    // An explicit domain can omit a member. It has no assigned color.
+    return record => map.get(valueKey(record[field.field])) ?? (field.display === 'discrete' ? 'transparent' : missing);
 }

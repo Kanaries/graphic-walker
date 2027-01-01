@@ -71,7 +71,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const { spec } = model.plan;
     const { rows, columns, frame } = model;
     const { left, top } = frame;
-    const ink = state.theme ?? lightTheme;
+    const theme = state.theme ?? lightTheme;
+    const palette = model.plan.colorMapping?.range;
+    const ink = palette?.length ? { ...theme, category: palette } : theme;
     setFont(ink.font);
     const { format } = model, { words } = format;
     const memberLabel = (field: FieldInstance | undefined, value: Value) => labelMember(field, value, format);

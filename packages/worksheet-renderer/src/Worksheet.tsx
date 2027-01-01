@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { parse, View } from 'vega';
-import { continuousColor, darkTheme, lightTheme, type Theme } from './color';
+import { continuousColor, darkTheme, lightTheme, withColorScale, type Theme } from './color';
 import { compileWorksheet, executePlan } from './compiler';
 import { valueKey } from './keys';
 import { defaultFont, setTextMeasure } from './layout';
@@ -10,7 +10,7 @@ import { axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
 import { sceneData, sceneToPNG, sceneToSVG, vegaSpec } from './vegaBackend';
 import { resultTables, type ResultTable } from './export';
-import type { Computation, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
+import type { ColorSource, Computation, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
 export interface WorksheetHandle {
     /** The whole sheet, not only the part in the window, with headers, axes and legend. */
@@ -35,6 +35,8 @@ const maxCanvasSide = 16_000, maxCanvasArea = 64_000_000;
 export interface WorksheetProps {
     spec: WorksheetSpec;
     computation: Computation;
+    /** A palette or a function of the color field's values in query order. */
+    colorScale?: ColorSource;
     /**
      * Upper bound of the scroll window. A shorter worksheet takes only the height it needs. A sheet
      * that is fitted or stretched in height takes all of it.
@@ -135,7 +137,7 @@ function VegaViewport({ scene, onClick, onPainted }: { scene: Scene; onClick: (i
     </div>;
 }
 
-export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, computation, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
+export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, computation, colorScale, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
     const theme = useMemo<Theme>(() => themeProp === 'light' ? lightTheme : themeProp === 'dark' ? darkTheme : themeProp,
         [typeof themeProp === 'string' ? themeProp : JSON.stringify(themeProp)]);
     const compiled = useMemo(() => {
@@ -183,11 +185,17 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const scrollbar = stretch ? viewport.bar : 0;
     // Row headers get at most 40% of the window. Rounded so that dragging a window edge does not rebuild the layout on every pixel.
     const headerWidth = Math.max(96, Math.round(viewport.width * 0.4 / 24) * 24);
-    const built = useMemo(() => {
+    // Resolve once per result and color setting, independently of layout and zoom.
+    const colored = useMemo(() => {
         if (!compiled.plan || result?.key !== queryKey || !result.data) return undefined;
-        try { return { model: buildModel(compiled.plan, result.data, { width: targetWidth, height: targetHeight, headerWidth, font: theme.font, scrollbar }, formats, zoom), error: '' }; }
+        try { return { plan: withColorScale(compiled.plan, result.data, colorScale), error: '' }; }
+        catch (error) { return { plan: undefined, error: message(error) }; }
+    }, [compiled.plan, result, queryKey, colorScale]);
+    const built = useMemo(() => {
+        if (!colored?.plan || !result?.data) return undefined;
+        try { return { model: buildModel(colored.plan, result.data, { width: targetWidth, height: targetHeight, headerWidth, font: theme.font, scrollbar }, formats, zoom), error: '' }; }
         catch (error) { return { model: undefined, error: message(error) }; }
-    }, [compiled.plan, result, queryKey, targetWidth, targetHeight, scrollbar, headerWidth, formats, zoom, theme.font]);
+    }, [colored, result, targetWidth, targetHeight, scrollbar, headerWidth, formats, zoom, theme.font]);
     const fresh = built?.model;
     // While the next result is on its way the last sheet stays up, so a change of fields does not blank the chart.
     const last = useRef(fresh);
@@ -249,7 +257,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             },
         };
     }, [model, loading, theme, compiled.plan, result, queryKey]);
-    const error = compiled.error || built?.error || (result?.key === queryKey ? result.error : '');
+    const error = compiled.error || colored?.error || built?.error || (result?.key === queryKey ? result.error : '');
     const [painted, setPainted] = useState<typeof fresh>();
     // A sheet whose queries have changed is waiting from that very render on, before the new ones are sent.
     // A host that looks right after it changed the sheet is not told that the sheet is ready.
@@ -350,6 +358,8 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             element.removeEventListener('dblclick', reset);
         };
     }, [zoomable]);
+    const palette = model?.plan.colorMapping?.range;
+    const category = palette?.length ? palette : theme.category;
     const colorLegend = model?.legends.find(block => block.channel === 'color');
     const report = useRef(onError);
     report.current = onError;
@@ -366,7 +376,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             <strong>{colorLegend.title}</strong>
             {model.colorScale
                 ? <><span>{colorLegend.entries[0].label}</span><span style={{ width: 72, height: 8, borderRadius: 2, background: `linear-gradient(to right, ${[0, .25, .5, .75, 1].map(t => continuousColor(model.colorScale!, model.colorScale!.domain[0] + (model.colorScale!.domain[1] - model.colorScale!.domain[0]) * t, theme, model.plan.spec.mark === 'rect')).join(', ')})` }} />{colorLegend.entries[1] && <span>{colorLegend.entries[1].label}</span>}</>
-                : <>{model.colors.slice(0, 12).map((c, i) => <span key={valueKey(c)}><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: theme.category[i % theme.category.length], marginRight: 4 }} />{colorLegend.entries[i].label}</span>)}{model.colors.length > 12 ? <span>{model.format.words.more(model.colors.length - 12)}</span> : null}</>}
+                : <>{model.colors.slice(0, 12).map((c, i) => <span key={valueKey(c)}><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: category[i % category.length], marginRight: 4 }} />{colorLegend.entries[i].label}</span>)}{model.colors.length > 12 ? <span>{model.format.words.more(model.colors.length - 12)}</span> : null}</>}
         </div> : null}
         {error ? <p role="alert" style={{ color: '#d92d20' }}>{error}</p> : null}
         {!loading && model && !model.panes.length ? <p>{model.format.words.empty}</p> : null}

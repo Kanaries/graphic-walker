@@ -460,6 +460,7 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
             fields={fields}
             computation={computation}
             colors={colors}
+            colorScale={props.scales?.color}
             locale={i18n.language}
             fill={size.mode !== 'auto'}
             onError={onError}
