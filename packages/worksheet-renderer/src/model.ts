@@ -553,9 +553,10 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
             ? ordered ??= [...panes].sort((a, b) => a.row.index - b.row.index || a.column.index - b.column.index)
             : [undefined];
         for (const pane of scopes) {
-            const list = (entries: LegendBlock['entries']) => {
+            const list = (entries: LegendBlock['entries'], sizeScale?: ChannelScale) => {
                 const step = channel === 'size' ? 22 : 18;
                 if (entries.length) add(pane, { channel, title, kind: 'list', entries, step, height: legendTitleHeight + entries.length * step + 6,
+                    ...(sizeScale && { sizeScale }),
                     ...(channel === 'color' && pane?.palette ? { palette: pane.palette } : {}) });
             };
             if (channel === 'color') {
@@ -581,7 +582,7 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
                     label: channel === 'shape' && field.display === 'continuous' && field.scale !== 'time' && typeof value === 'number'
                         ? format.tooltipNumber(value) : memberLabel(field, value, format),
                     level: channel === 'shape' ? i : memberLevel(scale, i),
-                })));
+                })), channel === 'size' ? scale : undefined);
             } else if (scale?.domain && channel !== 'shape' && (!pane || pane.domains?.[channel])) {
                 const [low, high] = scale.domain;
                 const samples = field.timeUnit ? periodSamples(low, high, field.timeUnit) : low === high ? [low] : [low, low / 2 + high / 2, high];
@@ -934,7 +935,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         }
     }
     const { legends, legendHeight } = buildLegends(plan, panes, palette, colorScale, channels, format);
-    const right = legendWidth(legends);
+    const fullWidth = legendWidth(legends);
+    const right = Math.min(metrics.legendMaxWidth, fullWidth);
     // Reserve space between facets for their own tick labels. The first Y and last X
     // axes use the fixed strips on the edges, so these gaps never duplicate the frame.
     const localY = panes.some(pane => pane.yAxis) && columns.groups.length > 1;
@@ -1026,5 +1028,5 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
     }
     return { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
-        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, legendHeight, format, boxSlotCount, boxSlots: slots, ...(warnings.length ? { warnings } : {}) };
+        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, legendHeight, legendWidth: fullWidth, format, boxSlotCount, boxSlots: slots, ...(warnings.length ? { warnings } : {}) };
 }

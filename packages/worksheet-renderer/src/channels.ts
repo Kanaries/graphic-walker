@@ -27,6 +27,8 @@ export interface LegendBlock {
     offset: number;
     /** The exact ramp used for this block's marks. */
     colorScale?: ColorScale;
+    /** Discrete trail widths depend on the local number of size members. */
+    sizeScale?: ChannelScale;
     /** One color per member when a scheme is sampled independently. */
     palette?: string[];
     /** 'ramp' is a continuous color band from the first entry to the last; 'list' has one row per entry. */

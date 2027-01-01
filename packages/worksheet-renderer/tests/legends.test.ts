@@ -2,11 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { opacityAt, pointArea, shapes } from '../src/channels';
 import { darkTheme, lightTheme } from '../src/color';
+import { buildModel } from '../src/model';
+import { compileWorksheet, executePlan } from '../src/compiler';
+import { worksheetImageScene, worksheetImageSize } from '../src/imageExport';
+import { metrics, textWidth } from '../src/layout';
 import { axesAt } from '../src/zoom';
 import { buildScene, type Scene } from '../src/scene';
 import { sceneToSVG } from '../src/vegaBackend';
 import { field, nest, concat, type WorksheetSpec } from '../src/types';
-import { fields, fullScene, model } from './helpers';
+import { fields, fullScene, model, reference } from './helpers';
 
 const instances = fields(['region', 'product', 'segment'], { sales: ['sales', 'sum'], cost: ['cost', 'sum'], qty: ['qty', 'sum'] });
 const base: WorksheetSpec = { kind: 'worksheet', specVersion: 2, instances, mark: 'point', columns: field('sales'), rows: field('cost') };
@@ -53,9 +57,9 @@ test('a large legend materializes only visible entries and preserves the final l
     const m = await model(spec, data);
     assert.ok(m.height > 64000);
     const last = buildScene(m, { x: m.width - 140, y: m.height - 52, width: 140, height: 52 });
-    assert.ok(labels(last).length <= 3 && labels(last).includes(long));
+    assert.ok(labels(last).length <= 3 && last.items.some(item => item.tooltip === long && item.text?.endsWith('…')));
     assert.equal(marks(last).length, 0);
-    const small = fullScene(await model(spec, [many[0], data.at(-1)!]));
+    const small = worksheetImageScene(await model(spec, [many[0], data.at(-1)!]), lightTheme);
     assert.ok((await sceneToSVG(small)).includes(long));
 });
 
@@ -142,4 +146,41 @@ test('independent calendar legends keep real timestamps on every channel and do 
 test('native worksheets retain natural order for category labels without a host preference', async () => {
     const m = await model({ ...base, color: 'product' }, many);
     assert.deepEqual(m.legends[0].entries.map(e => e.label), many.map(row => row.product));
+});
+
+test('screen legends stay bounded while tooltip and image retain long member, field and facet labels', async () => {
+    const title = 'Survey question '.repeat(6).trim();
+    const product = 'Product name '.repeat(9).trim();
+    const region = 'New region '.repeat(10).trim();
+    const plan = compileWorksheet({
+        ...base, columns: nest(field('region'), field('sales')), color: 'product', fit: 'both',
+        instances: { ...instances, product: { ...instances.product, label: title } }, scales: { color: independent },
+    });
+    const results = await executePlan(plan, reference([{ ...many[0], region, product }]));
+    const m = buildModel(plan, results, { width: 800, height: 300 });
+    assert.ok(m.frame.right <= metrics.legendMaxWidth);
+    assert.ok(m.columns.size > 500);
+    const screen = fullScene(m).items.filter(p => p.layer === 'legend' && p.text);
+    assert.equal(screen.length, 3);
+    for (const item of screen) {
+        assert.ok(item.text!.endsWith('…'));
+        assert.ok(item.x + textWidth(item.text!) <= m.width);
+    }
+    assert.deepEqual(screen.map(p => p.tooltip), [title, 'region = ' + region, product]);
+    const image = worksheetImageScene(m, lightTheme);
+    assert.deepEqual(labels(image), [title, 'region = ' + region, product]);
+    assert.equal(worksheetImageSize(m, lightTheme).width, image.width);
+    assert.equal(image.body.x1, fullScene(m).body.x1);
+    assert.ok(image.width > m.width);
+});
+
+test('each independent trail legend uses its own member count', async () => {
+    const spec: WorksheetSpec = {
+        ...base, mark: 'trail', columns: nest(field('region'), field('sales')),
+        size: 'product', scales: { size: independent },
+    };
+    const m = await model(spec, ['East', 'West'].flatMap(region => (region === 'East' ? ['A'] : ['A', 'B', 'C', 'D'])
+        .map((product, i) => ({ region, product, sales: i + 1, cost: i + 2 }))));
+    const samples = fullScene(m).items.filter(p => p.layer === 'legend' && p.kind === 'rect' && p.width === 18);
+    assert.deepEqual(samples.map(p => p.height), [2.5, 1, 2, 3, 4]);
 });
