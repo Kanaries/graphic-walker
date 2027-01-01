@@ -313,7 +313,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (range && !clipRect(range, x, y, Math.max(width, 1e-6), Math.max(height, 1e-6))) return;
             const cut = clip ? clipRect(clip, x, y, width, height) : [x, y, width, height] as const;
             // A bar cut short has lost its rounded end.
-            if (cut) rect('body', cut[0], cut[1], cut[2], cut[3], fill, extra.radius && (cut[2] !== width || cut[3] !== height) ? { ...extra, radius: undefined } : extra);
+            if (cut) rect('body', cut[0], cut[1], cut[2], cut[3], fill, extra.radius && (cut[2] < width - 1e-6 || cut[3] < height - 1e-6) ? { ...extra, radius: undefined } : extra);
         };
         // Marks drawn at one point are either in or out; bars, boxes, ticks and cells are cut to what is inside.
         const pointLike = spec.mark !== 'bar' && spec.mark !== 'boxplot' && spec.mark !== 'tick' && spec.mark !== 'rect';
