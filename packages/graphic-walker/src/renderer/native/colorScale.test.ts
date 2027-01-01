@@ -174,3 +174,26 @@ test('two brushes with the same name make one legend swatch using the first brus
     expect(swatches).toEqual(['#02abce']);
     expect(model.colors).toEqual(['Cool']);
 });
+
+test('numeric color ramps honor an off-center domain in either direction', async () => {
+    const rows = [-10, -5, 0, 45, 50, 100].map((Cost, i) => ({ Cost, Sales: 10, Cat: 'c' + i }));
+    const range = ['#011029', '#673399', '#ccd666'];
+    // JavaScript hosts can also supply a numeric array longer than a pair.
+    const domain = [-10, 0, 100] as unknown as [number, number];
+    const { colors, model, scene } = await draw(bars(cost), { domain, range }, 'light', rows);
+    expect(model.colorScale?.stops).toEqual([0]);
+    expect(colors).toEqual(['rgb(1, 16, 41)', 'rgb(36, 39, 100)', 'rgb(103, 51, 153)', 'rgb(221, 84, 102)', 'rgb(225, 95, 96)', 'rgb(204, 214, 102)']);
+    expect(await sceneToSVG(scene)).toContain('rgb(103, 51, 153)');
+    const descending = await draw(bars(cost), () => ({ domain: ['100', '0', '-10'], range: [...range].reverse() }), 'light', rows);
+    expect(descending.colors).toEqual(colors);
+    const scheme = await draw(bars(cost), { domain, scheme: 'viridis' }, 'light', rows);
+    expect(scheme.colors[2]).toBe('rgb(33, 145, 141)');
+    const multiple = await draw(bars(cost), { domain: ['-10', '-5', '0', '100'], scheme: 'viridis' }, 'light', rows);
+    expect(multiple.colors).toEqual(['rgb(65, 68, 135)', 'rgb(42, 120, 142)', 'rgb(34, 168, 132)', 'rgb(63, 188, 115)', 'rgb(68, 190, 113)', 'rgb(122, 209, 81)']);
+});
+
+test.each([[100, 0], [100, 1], [-1, -10], [-10, -1]])('the theme ramp follows explicit domain [%i, %i] without reversing negative measures', async (a, b) => {
+    const rows = [a, b].map((Cost, i) => ({ Cost, Sales: 10, Cat: 'c' + i }));
+    const { colors } = await draw(bars(cost), { domain: [a, b] }, 'light', rows);
+    expect(colors).toEqual(['rgb(205,222,242)', 'rgb(28,74,150)']);
+});

@@ -323,6 +323,8 @@ export interface ColorMapping {
     range?: string[];
     min?: number;
     max?: number;
+    /** Interior values of a numeric domain, such as the center of a diverging scale. */
+    stops?: number[];
     interpolate?: (fraction: number) => string;
 }
 export type ColorSource = ColorMapping | ((values: Value[]) => ColorMapping | undefined);
@@ -331,6 +333,9 @@ export interface ColorScale {
     domain: [number, number];
     diverging: boolean;
     type?: import('./warp').ScaleType;
+    /** A host-specified domain runs in its declared order, even for negative measures. */
+    ordered?: boolean;
+    stops?: number[];
     interpolate?: ColorMapping['interpolate'];
 }
 /** Fixed chrome around the scrolling body, in CSS px. */

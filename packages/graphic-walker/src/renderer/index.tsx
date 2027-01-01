@@ -327,14 +327,11 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
         };
     }, [props.vizThemeConfig, mediaTheme, primaryColor, colorPalette, background]);
     // A chart that failed while it was queried or drawn shows the error until someone tries again, or until
-    // its fields, filters, mark type, aggregation or data source change. A host's color
-    // callback can fail too and may depend on the theme.
+    // its fields, filters, mark type, aggregation or data source change. Changing
+    // a palette cannot retry a failed query.
     const { encodings, config } = chart;
     const shape = useMemo(() => JSON.stringify([encodings, config]), [encodings, config]);
-    // A new callback may throw synchronously on an existing result. Associate
-    // the notice with that render's inputs so no reset effect erases the error.
-    const colorScale = props.scales?.color;
-    const inputs = useMemo(() => [shape, props.computationFunction, colorScale, mediaTheme] as const, [shape, props.computationFunction, colorScale, mediaTheme]);
+    const inputs = useMemo(() => [shape, props.computationFunction] as const, [shape, props.computationFunction]);
     const [failed, setFailed] = useState<{ inputs: typeof inputs; reason: string }>();
     const onError = useCallback((reason: string) => setFailed({ inputs, reason }), [inputs]);
     const retry = useCallback(() => setFailed(undefined), []);
@@ -464,7 +461,7 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
             fields={fields}
             computation={computation}
             colors={colors}
-            colorScale={colorScale}
+            colorScale={props.scales?.color}
             locale={i18n.language}
             fill={size.mode !== 'auto'}
             onError={onError}

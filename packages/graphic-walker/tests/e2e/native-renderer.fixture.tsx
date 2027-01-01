@@ -33,6 +33,7 @@ export interface RendererFixture {
     selection(): unknown;
     host: {
         status(): string;
+        onStatusChange: IGWHandler['onRenderStatusChange'];
         chartCount(): number;
         chartIndex(): number;
         openChart(index: number): void;
@@ -118,6 +119,7 @@ window.gw = {
     selection: () => store().selectedMarkObject,
     host: {
         status: () => host().renderStatus,
+        onStatusChange: listener => host().onRenderStatusChange(listener),
         chartCount: () => host().chartCount,
         chartIndex: () => host().chartIndex,
         openChart: (index) => host().openChart(index),

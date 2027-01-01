@@ -52,6 +52,10 @@ function mapping(scale: IColorScale, field: FieldInstance, values: Value[]): Col
     const result: ColorMapping = discrete
         ? { domain: domain ? [...new Set<Value>(domain)] : undefined }
         : { min: bound(scale.domainMin ?? domain?.[0], temporal), max: bound(scale.domainMax ?? domain?.[domain.length - 1], temporal) };
+    if (!discrete && !temporal && domain && domain.length > 2) {
+        const stops = domain.slice(1, -1).map(Number);
+        if (stops.every(Number.isFinite)) result.stops = stops;
+    }
     const colors = scale.range;
     let range = colors?.length && colors.every((color): color is string => typeof color === 'string') ? colors : undefined;
     if (!range && scale.scheme) {
@@ -59,10 +63,10 @@ function mapping(scale: IColorScale, field: FieldInstance, values: Value[]): Col
         const scheme = vega.scheme(name);
         if (typeof scheme === 'function') {
             const interpolate = (t: number) => scheme(extent[0] + (extent[1] - extent[0]) * t);
-            if (!discrete && !temporal) return { ...result, interpolate };
-            // Vega samples continuous schemes at interior positions for ordinal
-            // and calendar scales. One sample per member, two for a date range.
-            const count = discrete ? (result.domain?.length ?? new Set(values).size) : 2;
+            // Vega interpolates schemes directly on sequential and diverging
+            // scales. Other scales use one interior sample per range entry.
+            const count = discrete ? (result.domain?.length ?? new Set(values).size) : temporal ? 2 : domain?.length ?? 2;
+            if (!discrete && !temporal && count <= 3) return { ...result, interpolate };
             range = Array.from({ length: count }, (_, i) => interpolate((i + 1) / (count + 1)));
         } else if (Array.isArray(scheme)) range = scheme;
     }

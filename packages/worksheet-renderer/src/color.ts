@@ -81,6 +81,18 @@ function along(stops: string[], t: number): string {
     return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * (at - i))).join(',')})`;
 }
 
+// Each interval between explicit domain stops takes an equal share of
+// the gradient. This also places a scheme's midpoint at the requested value.
+function gradientPosition({ domain, type, stops }: ColorScale, value: number): number {
+    if (!stops?.length) return position(domain, value, type);
+    const [low, high] = domain;
+    let index = 0;
+    while (index < stops.length && (low < high ? value > stops[index] : value < stops[index])) index++;
+    const start = index ? stops[index - 1] : low;
+    const end = index < stops.length ? stops[index] : high;
+    return (index + position([start, end], value, type)) / (stops.length + 1);
+}
+
 /**
  * Color of a value on a continuous scale. A range on one side of zero runs along the ramp,
  * further from zero meaning further along it. A range that crosses zero runs along the
@@ -92,18 +104,18 @@ export function continuousColor(scale: ColorScale, value: number, theme: Theme =
     if (!Number.isFinite(value)) return missing;
     const [low, high] = scale.domain;
     if (scale.interpolate) {
-        const t = low === high ? .5 : position(scale.domain, value, scale.type);
+        const t = low === high ? .5 : gradientPosition(scale, value);
         return Number.isFinite(t) ? scale.interpolate(t) : missing;
     }
     if (scale.diverging) {
         const reach = Math.max(Math.abs(low), Math.abs(high));
         return along(theme.diverging, .5 + value / reach / 2);
     }
-    const ordered = scale.field.dimension || scale.field.scale === 'time';
-    const t = high === low ? (ordered ? .5 : 1) : position(scale.domain, value, scale.type);
+    const ordered = scale.ordered || scale.field.dimension || scale.field.scale === 'time';
+    const t = high === low ? (ordered ? .5 : 1) : gradientPosition(scale, value);
     // A value with no place on the scale, such as zero on a log scale, has no color either.
     if (Number.isNaN(t)) return missing;
-    const reverse = high <= 0 && !ordered;
+    const reverse = low <= high && high <= 0 && !ordered;
     return along(cells && theme.heatmap?.length ? theme.heatmap : theme.ramp, reverse ? 1 - t : t);
 }
 

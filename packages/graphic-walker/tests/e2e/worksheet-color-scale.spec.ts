@@ -115,3 +115,80 @@ test('a failed callback recovers automatically after replacement or a theme chan
     await expectColors(page, ['#fe0310', '#0322fe']);
     await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
 });
+
+// A host may reflect render status in its own UI and construct a fresh scale
+// on every render. Stop a failing implementation before it can loop forever.
+async function mirrorStatus(page: Page, kind: 'object' | 'callback' | 'throw') {
+    await page.evaluate(mode => {
+        const changes: string[] = [];
+        const update = () => {
+            const scale = { range: ['#a01233', '#108944'] };
+            window.gw.setColorScale(mode === 'object' ? scale : () => {
+                if (mode === 'throw') throw new Error('Bad palette');
+                return scale;
+            });
+        };
+        const dispose = window.gw.host.onStatusChange(status => {
+            changes.push(status);
+            document.body.dataset.statusChanges = changes.join(',');
+            if (changes.length >= 12) dispose();
+            else update();
+        });
+        update();
+    }, kind);
+}
+async function changesAfterPaint(page: Page) {
+    return page.evaluate(async () => {
+        for (let i = 0; i < 12; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+        return document.body.dataset.statusChanges?.split(',') ?? [];
+    });
+}
+for (const kind of ['object', 'callback'] as const) test('an inline ' + kind + ' settles when the host rerenders on a status change', async ({ page }) => {
+    await open(page);
+    const initial = await page.evaluate(() => window.gw.queries().length);
+    await mirrorStatus(page, kind);
+    await expectColors(page, ['#a01233', '#108944']);
+    expect((await changesAfterPaint(page)).length).toBeLessThanOrEqual(2);
+    expect(await page.evaluate(() => window.gw.queries().length)).toBe(initial);
+});
+
+test('an inline palette cannot retry a failed query', async ({ page }) => {
+    await open(page);
+    const initial = await page.evaluate(() => window.gw.queries().length);
+    await mirrorStatus(page, 'callback');
+    await page.evaluate(() => {
+        window.gw.failQueries(true);
+        window.gw.load([{ name: 'Offline', renderer: 'native', geom: 'bar', rows: ['Cost'], columns: ['Region'], color: ['Region'] }]);
+    });
+    await expect(page.getByTestId('chart-notice-reason')).toHaveText('The data source is offline.');
+    expect((await changesAfterPaint(page)).length).toBeLessThanOrEqual(5);
+    expect(await page.evaluate(() => window.gw.queries().length)).toBe(initial + 1);
+});
+
+test('an invalid inline callback stops at a single error without retrying the data source', async ({ page }) => {
+    await open(page);
+    const initial = await page.evaluate(() => window.gw.queries().length);
+    await mirrorStatus(page, 'throw');
+    await expect(page.getByTestId('chart-notice-reason')).toHaveText('Bad palette');
+    expect((await changesAfterPaint(page)).length).toBeLessThanOrEqual(2);
+    expect(await page.evaluate(() => window.gw.queries().length)).toBe(initial);
+});
+
+test('retrying a palette only re-evaluates the callback on cached data', async ({ page }) => {
+    await open(page);
+    const initial = await page.evaluate(() => window.gw.queries().length);
+    await page.evaluate(() => {
+        let ready = false;
+        window.gw.setColorScale(() => {
+            if (!ready) {
+                ready = true;
+                throw new Error('Loading palette');
+            }
+            return { range: ['#a01233', '#108944'] };
+        });
+    });
+    await expect(page.getByTestId('chart-notice-reason')).toHaveText('Loading palette');
+    await page.getByTestId('chart-notice-retry').click();
+    await expectColors(page, ['#a01233', '#108944']);
+    expect(await page.evaluate(() => window.gw.queries().length)).toBe(initial);
+});

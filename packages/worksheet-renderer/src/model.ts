@@ -578,9 +578,19 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         return continuousRange(field, values, colorOptions);
     };
     const global = color?.display === 'continuous' ? colorRange(color, extent) : undefined;
+    // Keep interior color stops only for a monotonic domain, including
+    // after a chart setting replaces one of the host's endpoints.
+    const orderedStops = (domain: [number, number]) => {
+        if (!mapping?.stops?.length) return;
+        const [first, last] = domain;
+        const before = (a: number, b: number) => first < last ? a < b : a > b;
+        return mapping.stops.every((x, i, all) => before(i ? all[i - 1] : first, x) && before(x, last)) ? mapping.stops : undefined;
+    };
     // A dimension always runs from low to high. Only a measure diverges around zero.
     const colorScale: ColorScale | undefined = color && global?.domain
-        ? { field: color, domain: global.domain, type: global.type, ...(mapping?.interpolate ? { interpolate: mapping.interpolate } : {}),
+        ? { field: color, domain: global.domain, type: global.type, stops: orderedStops(global.domain),
+            ordered: mapping?.min !== undefined || mapping?.max !== undefined,
+            ...(mapping?.interpolate ? { interpolate: mapping.interpolate } : {}),
             diverging: !mapping?.interpolate && !color.dimension && color.scale !== 'time' && !global.fixed && !global.type && extent[0] < 0 && extent[1] > 0 } : undefined;
     // Channels set to range independently: every pane gets the extent of its own records.
     for (const channel of ['color', 'size', 'opacity'] as const) {
