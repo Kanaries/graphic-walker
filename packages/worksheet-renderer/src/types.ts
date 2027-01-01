@@ -58,7 +58,7 @@ export interface ScaleOptions {
     independent?: boolean;
 }
 /** Axis output pixels are measured from the pane's left or top edge. An omitted
- * endpoint follows the pane size, with Y running from bottom to top by default. */
+ * endpoint follows the pane size. Only continuous Y runs from bottom to top. */
 export interface AxisScaleOptions extends Omit<ScaleOptions, 'range'> {
     range?: [number?, number?];
 }
@@ -333,6 +333,10 @@ export interface AxisGroup {
     end: number;
     offset: number;
     size: number;
+    /** Local category output coordinates. Bands increase from the top or left. */
+    bandRange?: AxisScaleOptions['range'];
+    /** Screen order runs opposite to the logical member order. */
+    reversed?: boolean;
 }
 export interface HeaderSpan {
     key: string;
@@ -473,9 +477,10 @@ export type WorksheetWarning = {
     /** Source field id and the label of this axis, including its aggregation. */
     field: string;
     label: string;
-    /** How many mark values or empty slots are affected. */
+    /** How many marks, slots or facet ranges were affected. */
     count: number;
 } & (
+    | { code: 'axis-range-fallback'; reason: 'collapsed' | 'oversized' }
     | { code: 'axis-slots-export'; reason: 'png' | 'svg' | 'png-svg' }
     | { code: 'axis-slots-omitted'; reason: 'domain-size' }
     | { code: 'log-axis-omitted'; reason: 'zero' | 'negative' | 'positive' }

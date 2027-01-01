@@ -82,11 +82,15 @@ export function chartChannelScales(chart: IChart, sources: Sources | undefined, 
                                         : a < b ? 'ascending' : 'descending' };
                                 }
                             } else if (domain?.length) order = { ...order, [field.id]: [...new Set<Value>(domain)] };
+                            if (output && spec.mark !== 'arc') axisScales[field.id] = { range: [low, high] };
                             continue;
                         }
                         // A host domain also reserves unobserved members. Leave the saved
                         // sort intact for the query limit and for any unlisted categories.
-                        if (domain?.length) axisScales[field.id] = { members: [...domain] };
+                        const options: AxisScaleOptions = {};
+                        if (domain?.length) options.members = [...domain];
+                        if (output) options.range = [low, high];
+                        if (options.members || options.range) axisScales[field.id] = options;
                     } else {
                         const options: AxisScaleOptions = { ...scales[name], ...limits };
                         if (output) options.range = [low, high];

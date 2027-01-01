@@ -3,7 +3,7 @@ import { polarOrder } from './angle';
 import { placeArcs } from './polar';
 import { compareCategory, compareValue, isBin, isStructured, orderedMembers, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
-import { axisOutput, buildAxis, imageLimits, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
+import { axisOutput, bandStep, placeBands, buildAxis, imageLimits, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, valueAt, warp } from './warp';
 import { memberLabel, periodBounds, periodEnd, periodSamples, positionValue, rankingValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
@@ -841,7 +841,7 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
     const inner = columns.levels.length - 1;
     const innerWidth = inner >= 0 ? widest(columns, inner) : 0;
     const member = columns.leaves.find(leaf => leaf.kind === 'band' && leaf.path.length === inner + 1);
-    const rotateColumnLabels = Boolean(member) && innerWidth + 8 > member!.size;
+    const rotateColumnLabels = Boolean(member) && innerWidth + 8 > bandStep(columns, member!);
     const columnHeaderHeights = columns.levels.map((_, level) => rotateColumnLabels && level === inner ? Math.ceil(Math.min(innerWidth, metrics.rotatedLabelMax)) + 10 : metrics.headerHeight);
     const columnCaptionHeight = columns.levels.length ? metrics.captionHeight : 0;
     // With a value axis on the rows, the member names of the innermost column field read better under the marks.
@@ -1264,8 +1264,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         const bars = () => {
             // Tick widths and therefore all gaps between facets can change after a resize.
             const least = {
-                width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : wide ? leastSize(columns, floors.column) : columns.size,
-                height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : tall ? leastSize(rows, floors.row) : rows.size,
+                width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : leastSize(columns, wide ? floors.column : undefined),
+                height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : leastSize(rows, tall ? floors.row : undefined),
             };
             let changed = false;
             for (let pass = 0; pass < 2; pass++) {
@@ -1300,6 +1300,9 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         // The last frame is kept and the slots are fitted to it exactly.
         if (!settled) place();
     }
+    const frameWidth = frame.left + frame.right, frameHeight = frame.top + frame.bottom;
+    placeBands(columns, plan, panes, warnings, frameWidth, Math.max(legendHeight, frameHeight + rows.size));
+    placeBands(rows, plan, panes, warnings, frameHeight, frameWidth + columns.size);
     // The default end of a custom radial range depends on the final cell size.
     if (spec.mark === 'arc') placeArcs(spec, panes, warnings, rows, columns, hiddenArcs);
     for (const pane of panes) {

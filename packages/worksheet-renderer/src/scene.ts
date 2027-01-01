@@ -6,9 +6,11 @@ import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { boxFields, cartesianStack } from './model';
-import { fitMemberText, fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
+import { bandIndex, fitMemberText, fitText, headerBounds, visibleRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodBounds, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
+
+const cellSide = (leaf: AxisLeaf, group: AxisGroup) => leaf.size - (group.bandRange ? Math.min(1, leaf.size / 2) : 1);
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
 export interface Viewport { x: number; y: number; width: number; height: number }
@@ -130,8 +132,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // Screen rectangle of the body. The bottom axis sits under the last row, or on the window edge when the sheet is taller.
     const axisY = Math.max(top, Math.min(viewport.height - frame.bottom, top + rows.size - scrollTop));
     const bodyRight = Math.max(left, Math.min(viewport.width - right, left + columns.size - viewport.x));
-    const [c0, c1] = leafRange(columns, viewport.x, viewport.x + bodyRight - left);
-    const [r0, r1] = leafRange(rows, scrollTop, scrollTop + axisY - top);
+    const visibleColumns = visibleRange(columns, viewport.x, viewport.x + bodyRight - left);
+    const visibleRows = visibleRange(rows, scrollTop, scrollTop + axisY - top);
+    const { start: c0, end: c1, leading: firstColumn } = visibleColumns;
+    const { start: r0, end: r1, trailing: lastRow } = visibleRows;
     const sx = (logical: number) => left + logical - viewport.x;
     const sy = (logical: number) => top + logical - scrollTop;
     const rect = (layer: Layer, x: number, y: number, width: number, height: number, fill: string, extra: Partial<Primitive> = {}) => {
@@ -311,17 +315,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
 
     const stackColumns = spec.stack !== false && (spec.mark === 'bar' || spec.views) ? model.plan.columns : undefined;
     const paneAt = (row: AxisGroup, column: AxisGroup) => model.paneIndex.get(JSON.stringify([row.id, column.id]));
-    // Keep the axes of partially scrolled facets readable in the fixed strips.
-    const firstColumn = c0 < c1 ? columns.groups[columns.leaves[c0].group] : undefined;
-    const lastRow = r0 < r1 ? rows.groups[rows.leaves[r1 - 1].group] : undefined;
 
     // ---- body
     rect('body', left, top, bodyRight - left, axisY - top, ink.paper, { under: true });
     let visiblePanes = 0;
-    if (r1 > r0 && c1 > c0) {
-        for (let r = rows.leaves[r0].group; r <= rows.leaves[r1 - 1].group; r++) {
-            for (let c = columns.leaves[c0].group; c <= columns.leaves[c1 - 1].group; c++) drawPane(rows.groups[r], columns.groups[c]);
-        }
+    for (let r = visibleRows.first; r < visibleRows.last; r++) {
+        for (let c = visibleColumns.first; c < visibleColumns.last; c++) drawPane(rows.groups[r], columns.groups[c]);
     }
     // A grid line is one px wide. A dashed one is a stroked path, as a rect has no dashes.
     function gridLine(x0: number, y0: number, x1: number, y1: number, zero: boolean) {
@@ -363,7 +362,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         }
         if (!pane) return;
         visiblePanes++;
-        drawMarks(pane);
+        if (row.start < r1 && row.end > r0 && column.start < c1 && column.end > c0) drawMarks(pane);
     }
     function drawMarks(pane: Pane) {
         const spec = viewSpec(model.plan.spec, pane.row.branch, pane.column.branch);
@@ -606,7 +605,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             let vertex: Vertex | undefined;
             if (joined) {
                 // Follow the data order even when a continuous axis runs backwards.
-                const order = alongY ? (yContinuous ? (isArea || dateY || binY ? yValue : -yValue) : mark.row) : (xContinuous ? xValue : mark.column);
+                const order = alongY ? (yContinuous ? (isArea || dateY || binY ? yValue : -yValue) : bandIndex(pane.row, mark.row)) : (xContinuous ? xValue : bandIndex(pane.column, mark.column));
                 if (Number.isFinite(order)) {
                     if (levels && !missing && !levels.has(order)) {
                         levels.set(order, isArea ? { x: bx, y: by } : lengthAxis === 'x' ? { x: px(columnLeaf, mark.start), y } : { x, y: py(rowLeaf, mark.start) });
@@ -865,8 +864,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // Size shrinks cells about their center. A continuous interval
                 // must still reach its value, even if the other axis is sized.
                 const share = sized ? 0.3 + 0.7 * sizeLevel : 1;
-                const width = xSpan?.size ?? (xBin?.width ?? (xContinuous ? 10 : columnLeaf.size - 1)) * share;
-                const height = ySpan?.size ?? (yBin?.width ?? (yContinuous ? 10 : rowLeaf.size - 1)) * share;
+                // A one-pixel gap can erase a whole category in a short output range.
+                const width = xSpan?.size ?? (xBin?.width ?? (xContinuous ? 10 : cellSide(columnLeaf, pane.column))) * share;
+                const height = ySpan?.size ?? (yBin?.width ?? (yContinuous ? 10 : cellSide(rowLeaf, pane.row))) * share;
                 // Draw the smaller of two nested rectangles last so both can
                 // be picked. Keep query and selection order unchanged.
                 const paint = xSpan || ySpan ? { ...extra, zindex: -width * height } : extra;
@@ -1093,14 +1093,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     let headerX = 0;
     rows.levels.forEach((spans, level) => {
         const width = frame.rowHeaderWidths[level];
-        for (const span of spansIn(spans, r0, r1)) {
-            const first = rows.leaves[span.start], last = rows.leaves[span.end - 1];
-            const y0 = sy(first.offset), y1 = sy(last.offset + last.size);
+        for (const span of spansIn(spans, visibleRows.headerStart, visibleRows.headerEnd)) {
+            const { first, member, start, end } = headerBounds(rows, span, level);
+            const y0 = sy(start), y1 = sy(end);
             const label = memberLabel(spec.instances[span.part.instanceId], span.part.value);
             const tooltip = `${spec.instances[span.part.instanceId].label}: ${label}`;
             // Dividers separate groups, not the members inside a pane.
-            const member = first.kind === 'band' && level === first.path.length - 1;
-            if (!member && y0 >= top && first.offset > 0) rect('rowHeader', headerX, y0, left - headerX, 1, ink.line);
+            if (!member && y0 >= top && start > 0) rect('rowHeader', headerX, y0, left - headerX, 1, ink.line);
             // A parent whose start has scrolled away keeps its label in the visible part.
             if (member && span.start % stride(first.size, 13)) continue;
             const baseline = member ? (y0 + y1) / 2 + 4 : Math.max(y0, top) + 16;
@@ -1144,13 +1143,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const height = frame.columnHeaderHeights[level];
         const rotated = frame.rotateColumnLabels && level === columns.levels.length - 1;
         if (frame.bottomHeaderHeight && level === columns.levels.length - 1) return bottomHeaders(spans, height, rotated);
-        for (const span of spansIn(spans, c0, c1)) {
-            const first = columns.leaves[span.start], last = columns.leaves[span.end - 1];
-            const x0 = sx(first.offset), x1 = sx(last.offset + last.size);
+        for (const span of spansIn(spans, visibleColumns.headerStart, visibleColumns.headerEnd)) {
+            const { first, member, start, end } = headerBounds(columns, span, level);
+            const x0 = sx(start), x1 = sx(end);
             const label = memberLabel(spec.instances[span.part.instanceId], span.part.value);
             const tooltip = `${spec.instances[span.part.instanceId].label}: ${label}`;
-            const member = first.kind === 'band' && level === first.path.length - 1;
-            if (!member && x0 >= left && first.offset > 0) rect('columnHeader', x0, headerY, 1, top - headerY, ink.line);
+            if (!member && x0 >= left && start > 0) rect('columnHeader', x0, headerY, 1, top - headerY, ink.line);
             const v0 = Math.max(x0, left), v1 = Math.min(x1, bodyRight);
             if (member && span.start % stride(first.size, rotated ? 12 : 1)) continue;
             if (rotated) {
@@ -1182,7 +1180,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         rect('xAxis', left, axisY, viewport.width - left, frame.bottom, ink.paper);
         rect('xAxis', left, axisY, bodyRight - left, 1, ink.line);
         // Group dividers run on through the strip.
-        if (frame.bottomHeaderHeight && c1 > c0) for (let g = columns.leaves[c0].group; g <= columns.leaves[c1 - 1].group; g++) {
+        if (frame.bottomHeaderHeight) for (let g = visibleColumns.first; g < visibleColumns.last; g++) {
             const x = sx(columns.groups[g].offset);
             if (x >= left && columns.groups[g].offset > 0) rect('xAxis', x, axisY, 1, frame.bottom, ink.line);
         }

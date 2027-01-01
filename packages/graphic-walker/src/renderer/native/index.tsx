@@ -152,7 +152,9 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, chann
                 onError={(message) => { if (message) onError(message); }}
                 onWarningsChange={(warnings) => {
                     for (const warning of warnings) {
-                        if (warning.code === 'axis-slots-export') {
+                        if (warning.code === 'axis-range-fallback') {
+                            console.info(`[worksheet renderer] The ${warning.axis} axis range for ${warning.label} was ${warning.reason}. Used the natural category spacing in ${warning.count} pane(s).`);
+                        } else if (warning.code === 'axis-slots-export') {
                             const format = warning.reason === 'png-svg' ? 'PNG and SVG' : warning.reason.toUpperCase();
                             console.info(`[worksheet renderer] The ${warning.axis} axis for ${warning.label} includes ${warning.count} empty slots and exceeds the ${format} export limit. Shorten the domain or filter the parent categories.`);
                         } else if (warning.code === 'axis-slots-omitted') {

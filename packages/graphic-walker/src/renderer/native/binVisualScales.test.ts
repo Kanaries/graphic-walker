@@ -173,3 +173,24 @@ test.each([false, true])('Auto sizes each repeated measure with its actual mark,
         expect(defaultAggregated ? compact.width : Math.max(compact.width!, compact.height!)).toBe(19);
     }
 });
+
+for (const axis of ['column', 'row'] as const) {
+    test.each(['host', 'saved'])('%s ' + axis + ' range cannot move hidden contributions into the neighboring pie', async origin => {
+        const shelves = axis === 'column' ? { columns: [cat], rows: [] } : { rows: [cat], columns: [] };
+        const c = chart({ ...fields, ...shelves, theta: [cost], size: [] }, { geoms: ['arc'] }, {
+            pieFacets: true, stack: 'normalize', ...(origin === 'saved' && { scale: { [axis]: { rangeMin: 300, rangeMax: 0 } } }),
+        });
+        const input = [{ Cat: 'A', Sales: 0, Cost: 1 }, { Cat: 'A', Sales: null, Cost: 100 }, { Cat: 'B', Sales: 10, Cost: 2 }];
+        const { plan, results } = await drawn(c, input);
+        const host: IChannelScales = origin === 'host' ? { [axis]: { range: [300, 0] } } : {};
+        const next = withChannelScales(plan, results, chartChannelScales(c, host, 'light'));
+        const model = buildModel(next, results);
+        const slices = model.panes.flatMap(p => p.marks);
+        expect(slices).toHaveLength(2);
+        expect(slices.find(m => m.record.Cat === 'A')!.angleShare).toBeCloseTo(1 / 101, 10);
+        expect(slices.find(m => m.record.Cat === 'B')!.angleShare).toBeCloseTo(1, 10);
+        const facets = axis === 'column' ? model.columns : model.rows;
+        expect(facets.leaves.map(l => l.path[0].value)).toEqual(['A', 'B']);
+        expect(marks(model)).toHaveLength(2);
+    });
+}
