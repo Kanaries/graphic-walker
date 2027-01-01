@@ -74,6 +74,33 @@ test('a host can shift explicitly zoned dates separately from local date-time te
     assert.ok(Number.isNaN(timeValue('2024-02-31T00:00:00+02:00', offset)));
 });
 
+test('fixed source wall clocks do not acquire the host spring-forward gap', () => {
+    const savedZone = process.env.TZ;
+    const offset = { epoch: 0, date: 300 * 60000, dateTime: 300 * 60000, zoned: 0, adjustLocalDateTime: true };
+    try {
+        for (const zone of ['UTC', 'America/Los_Angeles', 'Europe/Berlin']) {
+            process.env.TZ = zone;
+            for (const [gap, next, expected] of [
+                ['2024-03-10T02:30:00', '2024-03-10T03:30:00', Date.UTC(2024, 2, 10, 7, 30)],
+                ['2024-03-31T02:30:00', '2024-03-31T03:30:00', Date.UTC(2024, 2, 31, 7, 30)],
+            ] as const) {
+                assert.equal(timeValue(gap, offset), expected, zone + ' ' + gap);
+                assert.equal(timeValue(next, offset), expected + 3600000, zone + ' ' + next);
+                assert.equal(timeValue(gap + '-05:00', offset), expected);
+                assert.equal(timeValue(gap.replace('T', ' '), offset), expected);
+                assert.equal(timeValue(' ' + gap.replace('T', ' ') + ' ', offset), expected);
+                assert.equal(timeValue(gap.replace('T', ' ') + ' ', offset), expected);
+            }
+            assert.equal(timeValue('2024-03-10', offset), Date.UTC(2024, 2, 10, 5));
+            assert.equal(timeValue(Date.UTC(2024, 2, 10, 7, 30), offset), Date.UTC(2024, 2, 10, 7, 30));
+            assert.ok(Number.isNaN(timeValue('2024-02-31T02:30:00', offset)));
+        }
+    } finally {
+        if (savedZone === undefined) delete process.env.TZ;
+        else process.env.TZ = savedZone;
+    }
+});
+
 test('dates outside the calendar range stay invalid before and after a timezone shift', () => {
     const last = BigInt('8640000000000000');
     for (const sign of [1, -1]) {
