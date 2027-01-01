@@ -36,7 +36,7 @@ const AestheticFields: React.FC = (props) => {
                 if (field.analyticType === 'measure') return true;
                 const expression = field.expression ?? currentEncodings.dimensions.find(f => f.fid === field.fid)?.expression;
                 if (expression?.op === 'bin') return false;
-                return field.semanticType === 'quantitative' || (field.semanticType === 'temporal' && (!field.computed || field.timeUnit));
+                return field.semanticType === 'quantitative' || (field.semanticType === 'temporal' && !field.computed && !field.timeUnit);
             });
         });
     const canSplit = (layout.renderer ?? 'native') === 'native' &&
