@@ -317,7 +317,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const set = layout.scale?.[from];
         const channel = to !== 'rows' && to !== 'columns';
         const options: ScaleOptions = {};
-        if (set?.type && set.type !== 'linear' && set.type !== 'pow') options.type = set.type;
+        if (set?.type && set.type !== 'linear' && (!channel || set.type !== 'pow')) options.type = set.type;
         if (isNumber(set?.domainMin)) options.min = set!.domainMin;
         if (isNumber(set?.domainMax)) options.max = set!.domainMax;
         if (channel && to !== 'color' && isNumber(set?.rangeMin) && isNumber(set?.rangeMax)) options.range = [set!.rangeMin!, set!.rangeMax!];
@@ -348,8 +348,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         ...(repeated ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
         mark, color, detail, text, angle, ...channels,
         ...(fold ? { fold } : {}),
-        // 'zero' is the editor's older name for a plain stack. Only bars and areas pile up.
-        stack: layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
+        // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.
+        stack: geom === 'trail' || layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
         order,
         ...(Object.keys(scales).length ? { scales } : {}),
         // The editor's limit cuts the query result, after sorting by all active measures when a sort is on.
