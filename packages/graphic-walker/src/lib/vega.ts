@@ -1,5 +1,6 @@
 import { GLOBAL_CONFIG } from '../config';
 import { IChannelScales, IRow, IStackMode, IViewField, VegaGlobalConfig } from '../interfaces';
+import { viewEncodingKeys } from '../models/visSpec';
 import { selectionProjection, projectSelection } from '../vis/spec/selection';
 import { NULL_FIELD } from '../vis/spec/field';
 import { getSingleView, resolveScales } from '../vis/spec/view';
@@ -72,7 +73,15 @@ export function toVegaSpec({
 
     const rowFacetField = rowLeftFacetFields.length > 0 ? rowLeftFacetFields[rowLeftFacetFields.length - 1] : NULL_FIELD;
     const colFacetField = colLeftFacetFields.length > 0 ? colLeftFacetFields[colLeftFacetFields.length - 1] : NULL_FIELD;
-    const geomFieldIds = [...rows, ...columns, color, opacity, size, ...details]
+    // A chart can keep fields on shelves hidden by the current mark type.
+    // Only add keys that participate in the query, never an aggregated measure as a row filter.
+    const active = viewEncodingKeys(geomType);
+    const channels = { shape, text, theta, radius };
+    const extra = (Object.keys(channels) as (keyof typeof channels)[])
+        .filter(key => active.includes(key))
+        .map(key => channels[key])
+        .filter(field => !defaultAggregated || field?.analyticType === 'dimension');
+    const geomFieldIds = [...rows, ...columns, color, opacity, size, ...details, ...extra]
         .filter((f): f is IViewField => !!f && f.aggName !== 'expr')
         .map(f => f.fid);
     const selectable = includeSelection && geomType !== 'boxplot';
