@@ -206,7 +206,6 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const stride = (size: number, room: number) => Math.max(1, Math.ceil(room / size));
 
     const stackColumns = spec.stack !== false && (spec.mark === 'bar' || spec.views) ? model.plan.columns : undefined;
-    const pointLegend = spec.mark === 'point' || !!pointView;
     const paneAt = (row: AxisGroup, column: AxisGroup) => model.paneIndex.get(JSON.stringify([row.id, column.id]));
     // Keep the axes of partially scrolled facets readable in the fixed strips.
     const firstColumn = c0 < c1 ? columns.groups[columns.leaves[c0].group] : undefined;
@@ -902,6 +901,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const first = lowerBound(model.legends.length, i => model.legends[i].offset + model.legends[i].height <= scroll);
         for (let b = first; b < model.legends.length; b++) {
             const block = model.legends[b];
+            const pointLegend = block.mark ? block.mark === 'point' : spec.mark === 'point' || !!pointView;
             const y = block.offset - scroll;
             if (y >= viewport.height) break;
             const facetHeight = block.facets.length * legendFacetHeight;

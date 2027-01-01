@@ -539,7 +539,8 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
     const add = (pane: Pane | undefined, block: Omit<LegendBlock, 'facets' | 'offset'>) => {
         const lines = pane ? facets(pane) : [];
         block.height += legendFacetHeight * lines.length;
-        blocks.push({ ...block, offset: height, facets: lines });
+        const view = pane && spec.views?.[pane.row.branch.order]?.[pane.column.branch.order];
+        blocks.push({ ...block, ...(view && { mark: view.mark }), offset: height, facets: lines });
         height += block.height;
     };
     const labels = (field: FieldInstance, values: number[]) => field.scale === 'time' ? values.map(v => timeLabel(v, field.timeUnit, format)) : format.ticks(values);
