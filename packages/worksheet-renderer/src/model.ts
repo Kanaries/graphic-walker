@@ -339,7 +339,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const distinct = (boxes || (bars && !bin && !period && !narrow && !dateSpan)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
-            if (bin && !isBin(raw)) continue;
+            // A missing interval has no drawable coordinate on either axis.
+            // Keep the source row for exports without stretching its partner.
+            if ((bin && !isBin(raw)) || (other?.scale === 'bin' && !isBin(mark.record[other.field]))) continue;
             // Summary timestamps have already been shifted to the display time zone.
             const value = mark.box && carriesValue ? mark.box.median : positionValue(f, mark.record);
             if (!Number.isFinite(value)) {

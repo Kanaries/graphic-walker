@@ -262,3 +262,26 @@ test('drilled year boundaries keep years below 100 in order and zoom can omit al
     assert.deepEqual(zoom.ticks, [utc('2024-08-05')]);
     assert.deepEqual(zoom.labels, ['2024 Q3']);
 });
+
+for (const horizontal of [false, true]) {
+    test(`raw date labels stay next to their own segment at both domain edges, horizontal = ${horizontal}`, async () => {
+        const raw: WorksheetSpec = {
+            ...base, mark: 'bar', pane: { width: 420, height: 420 }, text: 'amount',
+            rows: field(horizontal ? 'date' : 'amount'), columns: field(horizontal ? 'amount' : 'date'),
+            instances: { ...instances, amount: { id: 'amount', field: 'value', label: 'Value', display: 'continuous' } },
+        };
+        const data = [0, 3, 5].flatMap(i => ['a', 'b'].map((segment, j) => ({ date: i * day, segment, value: 10 + i + j })));
+        for (const color of ['segment', undefined]) {
+            const items = fullScene(await model({ ...raw, color }, data)).items;
+            const bars = items.filter(p => p.selection && p.kind === 'rect');
+            const labels = items.filter(p => p.kind === 'text' && p.layer === 'body');
+            assert.equal(bars.length, 6);
+            assert.equal(labels.length, 6);
+            for (const bar of bars) {
+                const label = labels.find(p => p.text === String(bar.selection!.values.value))!;
+                assert.ok(label);
+                assert.ok(horizontal ? near(label.x, bar.x + bar.width! / 2) : near(label.y - 4, bar.y + bar.height! / 2));
+            }
+        }
+    });
+}
