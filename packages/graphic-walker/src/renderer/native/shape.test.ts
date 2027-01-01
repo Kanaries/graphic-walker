@@ -234,3 +234,35 @@ test.each(['rect', 'point', 'area', 'arc'])('a computed member on %s is evaluate
     }
     expect(JSON.stringify(c)).toEqual(before);
 });
+
+describe.each(['point', 'rect', 'area', 'arc'])('%s dates on symbols and tooltips', geom => {
+    const channel = geom === 'point' || geom === 'rect' ? 'shape' : 'size';
+    const coordinates = geom === 'arc' ? { color: [dim('Cat')], theta: [mea('Sales')] } : axes;
+    const date = { ...mea('Recorded', 'max'), semanticType: 'temporal' as const, offset: 0 };
+    const config = { geoms: [geom], timezoneDisplayOffset: 480 };
+
+    test.each(['epoch', 'ISO'])('formats %s dates in the legend and tooltip and keeps their original values in CSV', async kind => {
+        const stamp = (day: string) => kind === 'epoch' ? Date.parse(day) : day;
+        const recorded = ['2024-01-02', '2024-05-01', '2024-03-01'];
+        const orders = recorded.map((day, i) => ({ Cat: i < 2 ? 'A' : 'B', Sales: i + 1, Recorded: stamp(day) }));
+        const { marks, model, csv } = await scene(chart({ ...coordinates, [channel]: [date] }, config), orders);
+        const text = (day: string) => model.format.time(Date.parse(day) - new Date(day).getTimezoneOffset() * 60000);
+        expect(marks).toHaveLength(2);
+        for (const mark of marks) {
+            const day = recorded[mark.selection!.values.Cat === 'A' ? 1 : 2];
+            expect(mark.tooltip).toContain('max(Recorded): ' + text(day));
+            expect(csv[0]).toContain(String(stamp(day)));
+        }
+        if (geom === 'point') {
+            expect(model.legends.find(l => l.channel === 'shape')!.entries.map(e => e.label)).toEqual([text(recorded[2]), text(recorded[1])]);
+        }
+        const raw = await scene(chart({ ...coordinates, [channel]: [date] }, { ...config, defaultAggregated: false }), orders);
+        expect(raw.marks.map(m => m.tooltip)).toEqual(expect.arrayContaining([expect.stringContaining('Recorded: Jan 1, 2024, 16:00')]));
+    });
+
+    test('a count of dates remains numeric', async () => {
+        const c = chart({ ...coordinates, [channel]: [{ ...date, aggName: 'count' }] }, config);
+        const { marks } = await scene(c, data.map(row => ({ ...row, Recorded: Date.UTC(2024, 0, 1) })));
+        expect(marks.find(mark => mark.selection!.values.Cat === 'A')!.tooltip).toContain('count(Recorded): 3');
+    });
+});
