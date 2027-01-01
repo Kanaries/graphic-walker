@@ -286,8 +286,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
-        const retained = channel === 'size' ? unsized
-            : channel === 'shape' && !hasSymbols;
+        const retained = channel === 'size' ? unsized : channel === 'shape' && !hasSymbols;
+        if (channel === 'shape' && hasSymbols && views) {
+            for (const kind of new Set(views.flat().map(view => view.mark))) {
+                if (!symbols(kind)) notes.push(`Shape is not drawn on ${kind} marks.`);
+            }
+        }
         if (retained) {
             notes.push(`${channel === 'size' ? 'Size' : 'Shape'} is not drawn on ${mark} marks.`);
             // The query drops an unpaired virtual field. A stale pill here must

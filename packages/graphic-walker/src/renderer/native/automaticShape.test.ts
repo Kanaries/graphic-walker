@@ -2,7 +2,7 @@ import { lightTheme } from '../../../../worksheet-renderer/src/color';
 import { worksheetImageGrid } from '../../../../worksheet-renderer/src/imageExport';
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
 import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
-import { markFields } from './adapter';
+import { chartToWorksheet, markFields } from './adapter';
 import { chart, dim, drawn, mea } from './testing';
 
 const region = dim('Region'), sales = mea('Sales'), cost = mea('Cost');
@@ -22,6 +22,7 @@ test.each([true, false])('a Shape on a mixed point and bar view identifies each 
     const stored = chart({ columns: [region], rows, shape: [dim('Cat')], color: [region], size: [cost] }, auto, {
         resolve: { color: true, shape: true, size: true }, scale: { size: { rangeMin: 3 } },
     });
+    expect(chartToWorksheet(stored).notes.filter(note => note.startsWith('Shape'))).toEqual(['Shape is not drawn on bar marks.']);
     const { model, results, sent, csv } = await drawn(stored, data);
     const items = scene(model);
     const bars = items.filter(i => i.selection && i.kind === 'rect');
