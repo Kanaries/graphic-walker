@@ -1,0 +1,34 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { compileWorksheet, executePlan } from '../src/compiler';
+import { buildModel } from '../src/model';
+import { field, nest, type WorksheetSpec } from '../src/types';
+import { fields, model, reference } from './helpers';
+
+const start = Date.UTC(2024, 0, 1);
+const day = 86_400_000;
+const spec: WorksheetSpec = {
+    kind: 'worksheet', specVersion: 2, mark: 'point',
+    rows: nest(field('region'), field('sales')), columns: field('date'),
+    instances: { ...fields(['region'], { sales: ['sales', 'sum'] }),
+        date: { id: 'date', field: 'date', label: 'Date', display: 'continuous', scale: 'time' } },
+};
+const rows = [{ region: 'A', sales: 1, date: start + day * 2 }, { region: 'B', sales: 3, date: start + day * 6 }];
+
+test('a shared time bound leaves each independent facet its own data extent and zoom', async () => {
+    const plan = compileWorksheet({ ...spec, scaleScope: { columns: 'pane' }, scales: { columns: { min: start } } });
+    const results = await executePlan(plan, reference(rows));
+    const m = buildModel(plan, results);
+    assert.deepEqual(m.panes.map(p => p.xDomain), rows.map(r => [start, r.date]));
+    const key = m.panes[0].xAxis!.scale!.key!;
+    const zoom = buildModel(plan, results, undefined, undefined, { [key]: [start, start + day] });
+    assert.deepEqual(zoom.panes[0].xDomain, [start, start + day]);
+    assert.deepEqual(zoom.panes[0].xAxis!.scale!.full, m.panes[0].xDomain);
+    assert.deepEqual(zoom.panes[1].xDomain, m.panes[1].xDomain);
+});
+
+test('reversed and unrepresentable dates cannot generate a misleading time axis', async () => {
+    for (const columns of [{ min: start, max: start - day }, { min: 1e30 }, { max: -1e30 }]) {
+        await assert.rejects(model({ ...spec, scales: { columns } }, rows), /time axis/);
+    }
+});

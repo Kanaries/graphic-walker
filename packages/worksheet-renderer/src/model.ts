@@ -257,9 +257,18 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const step = sorted.length > 1 ? Math.min(...sorted.slice(1).map((v, i) => v - sorted[i])) : undefined;
         if (step) { min -= step / 2; max += step / 2; }
         // Ends of the range set by hand win over the data.
-        const fixed = !time && (options?.min !== undefined || options?.max !== undefined);
-        if (!time && options?.min !== undefined) min = options.min;
-        if (!time && options?.max !== undefined) max = options.max;
+        const fixed = options?.min !== undefined || options?.max !== undefined;
+        if (options?.min !== undefined) min = options.min;
+        if (options?.max !== undefined) max = options.max;
+        if (time && fixed) {
+            // Bounds are already in the display time zone used by the axis. When a
+            // single edge excludes every point, leave a day on its unbound side.
+            if (min >= max && options.min === undefined) min = max - 86_400_000;
+            if (min >= max && options.max === undefined) max = min + 86_400_000;
+            if (min > max || !Number.isFinite(new Date(min).getTime()) || !Number.isFinite(new Date(max).getTime())) {
+                throw new Error('A time axis needs an ordered range of valid timestamps.');
+            }
+        }
         if (type === 'log') {
             // Apply the same padding to both signs, working in increasing magnitudes.
             if (negative) [min, max] = [-max, -min];

@@ -156,7 +156,10 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const select = (next: ReadonlyMap<string, Selection>) => { setSelection(next); notify.current?.([...next.values()]); };
     // Axis ranges the viewer zoomed or panned to. They belong to one set of queries and go when it changes.
     const [zoom, setZoom] = useState<Zoom>({});
-    useEffect(() => setZoom({}), [queryKey]);
+    // Editing a fixed axis range does not change the query. Discard a previous
+    // interaction range so it cannot hide the new bounds.
+    const axisSettings = JSON.stringify([spec.scales?.rows, spec.scales?.columns]);
+    useEffect(() => setZoom({}), [queryKey, axisSettings]);
     useEffect(() => { if (!zoomable) setZoom({}); }, [zoomable]);
     useEffect(() => {
         const plan = latestPlan.current;
