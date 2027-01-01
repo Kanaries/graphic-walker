@@ -99,12 +99,17 @@ const spacings: { unit: Unit; count: number; size: number }[] = [
 const two = (n: number) => String(n).padStart(2, '0');
 // Date.UTC treats years 0 through 99 as offsets from 1900.
 const calendarDay = (year: number, month: number, date: number) => new Date(0).setUTCFullYear(year, month, date);
+// The earliest representable year starts in April. Use the equivalent year
+// in a Gregorian 400-year cycle so January 1 is always a valid Date.
+function daysSinceJanuary(date: Date) {
+    const year = 2000 + date.getUTCFullYear() % 400;
+    return (calendarDay(year, date.getUTCMonth(), date.getUTCDate()) - calendarDay(year, 0, 1)) / day;
+}
 // ISO 8601 week: weeks start on Monday and week 1 holds the year's first Thursday.
 function isoWeek(ms: number): [number, number] {
     const date = new Date(ms);
-    const thursday = calendarDay(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 3 - (date.getUTCDay() + 6) % 7);
-    const year = new Date(thursday).getUTCFullYear();
-    return [year, 1 + Math.round((thursday - calendarDay(year, 0, 4)) / (7 * day))];
+    const thursday = new Date(calendarDay(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 3 - (date.getUTCDay() + 6) % 7));
+    return [thursday.getUTCFullYear(), 1 + Math.floor(daysSinceJanuary(thursday) / 7)];
 }
 function isoYearStart(year: number) {
     const jan4 = calendarDay(year, 0, 4);
@@ -143,6 +148,15 @@ export function periodSamples(low: number, high: number, unit: TimeUnit): number
     return [low, periodStart(Math.floor((a + b) / 2), unit), high];
 }
 
+/** Both edges in display time. At the limits of Date, one boundary of
+ * a month or year may fall outside the representable calendar. */
+export function periodBounds(ms: number, unit: TimeUnit): [number, number] {
+    const index = periodIndex(ms, unit);
+    if (!Number.isFinite(index)) return [ms, ms];
+    const start = periodStart(index, unit), end = periodStart(index + 1, unit);
+    return [Number.isFinite(start) ? Math.max(-dateLimit, start) : -dateLimit, Number.isFinite(end) ? Math.min(dateLimit, end) : dateLimit];
+}
+
 export function periodEnd(ms: number, unit: TimeUnit): number {
     return periodStart(periodIndex(ms, unit) + 1, unit);
 }
@@ -157,7 +171,7 @@ export function formatPeriod(ms: number, unit: TimeUnit): string {
         case 'month': return `${year}-${two(date.getUTCMonth() + 1)}`;
         case 'week': {
             // Sunday starts week 01. Days preceding the first Sunday belong to week 00.
-            const days = (calendarDay(year, date.getUTCMonth(), date.getUTCDate()) - calendarDay(year, 0, 1)) / day;
+            const days = daysSinceJanuary(date);
             return `${year} W${two(Math.floor((days + 7 - date.getUTCDay()) / 7))}`;
         }
         case 'day': return ymd;
@@ -173,7 +187,8 @@ export function timeLabel(ms: number, unit: TimeUnit | undefined, format: Format
         // Keep the first Monday for positions. January 4 is always in the named
         // year under both the Gregorian (%Y) and ISO (%G) calendar conventions.
         const year = isoWeek(ms)[0];
-        return format.time(calendarDay(year, 0, 4), String(year));
+        const jan4 = calendarDay(year, 0, 4);
+        return Number.isFinite(jan4) ? format.time(jan4, String(year)) : String(year);
     }
     return format.time(ms, unit ? formatPeriod(ms, unit) : undefined);
 }
@@ -203,7 +218,8 @@ export function timeScale(min: number, max: number, pixels: number, gap: number,
     const wanted = Math.max(2, Math.floor(pixels / gap));
     if (unit) {
         let first = periodIndex(min, unit);
-        if (periodStart(first, unit) < min) first++;
+        const start = periodStart(first, unit);
+        if (!Number.isFinite(start) || start < min) first++;
         const last = periodIndex(max, unit);
         const step = Math.max(1, Math.ceil((last - first) / (wanted - 1)));
         const ticks: number[] = [];

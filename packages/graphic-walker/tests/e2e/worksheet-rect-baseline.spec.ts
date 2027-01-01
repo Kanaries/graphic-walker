@@ -126,3 +126,56 @@ test('a date and a measure both span their scales through zoom, reset and revers
     expect(reversed[0].height / reversed[6].height).toBeCloseTo(7 / 10);
     expect(reversed[1].width / reversed[6].width).toBeCloseTo(30 / 182);
 });
+
+for (const transpose of [false, true]) {
+    test(`drilled month rectangles keep their calendar edges through zoom and export, transpose = ${transpose}`, async ({ page }) => {
+        await page.goto('/tests/e2e/native-renderer.html?dates&calendar-rect');
+        await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await page.evaluate(transpose => window.gw.load([{
+            name: 'Monthly sales', renderer: 'native', geom: 'rect', useSvg: true, aggregate: true, interactiveScale: true,
+            columns: [transpose ? 'Sales' : 'Month'], rows: [transpose ? 'Month' : 'Sales'],
+        }]), transpose);
+        const view = page.getByTestId('worksheet-scroll'), svg = view.locator('svg');
+        const paths = svg.locator('.mark-rect').nth(1).locator('path');
+        await expect(paths).toHaveCount(7);
+        const plot = () => paths.evaluateAll((nodes, vertical) => nodes.map(n => {
+            const { x, y, width, height } = (n as SVGGraphicsElement).getBBox();
+            return { start: vertical ? y : x, size: vertical ? height : width, x: x + width / 2, y: y + height / 2 };
+        }).sort((a, b) => b.start - a.start), transpose);
+        const natural = await plot();
+        const total = natural.reduce((sum, d) => sum + d.size, 0);
+        expect(natural[transpose ? 1 : 5].size / total).toBeCloseTo(29 / 213, 5);
+        await page.evaluate(transpose => window.gw.setScale({
+            [transpose ? 'row' : 'column']: { rangeMin: 223, rangeMax: 10 },
+        }), transpose);
+        await expect.poll(async () => (await plot()).map(p => p.size)).toEqual([31, 29, 31, 30, 31, 30, 31]);
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        const before = await plot();
+        for (let i = 1; i < before.length; i++) expect(before[i].start + before[i].size).toBeCloseTo(before[i - 1].start);
+        const { x, y } = before[1];
+        await svg.hover({ position: { x, y } });
+        await expect(view.getByRole('tooltip')).toContainText('Month: 2024-02');
+        const exported = await page.evaluate(async () => {
+            const { data } = await window.gw.host.exportChart();
+            const doc = new DOMParser().parseFromString(data, 'image/svg+xml');
+            return Array.from(doc.querySelectorAll('.mark-rect')[1].querySelectorAll('path'), d => d.getAttribute('d'));
+        });
+        expect(exported).toEqual(await paths.evaluateAll(nodes => nodes.map(n => n.getAttribute('d'))));
+        const area = (await svg.boundingBox())!;
+        const pointer = { clientX: area.x + x, clientY: area.y + y };
+        await svg.dispatchEvent('wheel', { ...pointer, deltaY: -240, deltaMode: 0 });
+        await expect.poll(plot).not.toEqual(before);
+        await svg.dispatchEvent('dblclick', pointer);
+        await expect.poll(plot).toEqual(before);
+        await page.evaluate(() => window.gw.setDisplay('useSvg', false));
+        const canvas = view.locator('canvas');
+        await expect(canvas).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        const png = await page.evaluate(async () => (await window.gw.host.exportResult('data-url')).charts[0].data);
+        expect(png).toMatch(/^data:image\/png;base64,/);
+        await canvas.hover({ position: { x, y } });
+        await expect(view.getByRole('tooltip')).toContainText('sum(Sales): 20');
+        await canvas.click({ position: { x, y } });
+        await expect.poll(() => page.evaluate(() => window.gw.selected())).toMatchObject({ Month: Date.UTC(2024, 1, 1) });
+    });
+}

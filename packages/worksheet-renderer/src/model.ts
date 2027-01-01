@@ -6,7 +6,7 @@ import { compareCategory, compareValue, isBin, isStructured, pathKey, typed, val
 import { resolveFormats, type Format, type Formats } from './formats';
 import { axisOutput, buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, valueAt, warp } from './warp';
-import { memberLabel, periodEnd, periodSamples, positionValue, rankingValue, timeLabel, timeScale } from './time';
+import { memberLabel, periodBounds, periodEnd, periodSamples, positionValue, rankingValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { legendFacetHeight, legendTitleHeight, levelOf, memberLevel, paneChannel, paneColor, type ChannelScale, type LegendBlock } from './channels';
 import { groupsMarks, resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type MarkQuery, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Selection, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
@@ -372,6 +372,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // A date positioning individual bars needs room for their thickness.
         // Keep the half-step spacing of a date series with aggregated values.
         const period = bars && time && !dateSpan ? f.timeUnit : undefined;
+        // A drilled rectangle has its own two edges on either shelf, even
+        // when the other shelf also contains a date or a numeric bin.
+        const calendar = spec.mark === 'rect' && spec.rectFromBaseline && time ? f.timeUnit : undefined;
         const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !dateSpan && (pixelRange || !other?.aggregate)));
         if (narrow) {
             const range = spec.size && spec.scales?.size?.range;
@@ -424,7 +427,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             } else if (bin && log && (raw[0] === 0 || raw[1] === 0)) {
                 edges = [raw[0] || raw[1] / 10, raw[1] || raw[0] / 10];
             }
-            for (const v of bin ? edges : (spans || stack) && carriesValue ? [mark.start, mark.end] : [value]) {
+            const values = calendar ? periodBounds(value, calendar) : bin ? edges : (spans || stack) && carriesValue ? [mark.start, mark.end] : [value];
+            for (const v of values) {
                 if (!Number.isFinite(v) || (log && v === 0)) continue;
                 populated = true;
                 const range = log && v < 0 ? log.extent : extent;

@@ -105,3 +105,39 @@ test('categorical heat maps remain unchanged and an omitted axis keeps its full 
     for (const m of rectangles(model)) expect(m.width).toBeCloseTo(model.columns.size - 1);
     expect(rectangles(model)[0].height).toBeCloseTo(span(model.rows) / 3);
 });
+
+describe.each([false, true])('drilled calendar rectangles, transposed = %s', transpose => {
+    const month: typeof cat = {
+        ...date, fid: 'Month', name: 'Month', computed: true, timeUnit: 'month',
+        expression: { op: 'dateTimeDrill', as: 'Month', params: [
+            { type: 'field', value: 'Date' }, { type: 'value', value: 'month' }, { type: 'offset', value: 0 },
+        ] },
+    };
+    const axes = { columns: [transpose ? sales : month], rows: [transpose ? month : sales], dimensions: [date, month], measures: [sales] };
+    const scale = { [transpose ? 'row' : 'column']: { rangeMin: 131, rangeMax: 10 } };
+    test.each([0, -480, 330])('display zone %i preserves grouping keys, missing March and leap February', async timezoneDisplayOffset => {
+        const records = [0, 1, 3].map((i, index) => ({ Date: Date.UTC(2024, i, 10, 12), Sales: index + 1 }));
+        const options = { ...config, timezoneDisplayOffset };
+        const { model, plan, csv, sent } = await drawn(chart(axes, options, { scale }), records);
+        const layout = transpose ? model.rows : model.columns;
+        expect(layout.leaves[0].scale!.domain).toEqual([Date.UTC(2024, 0, 1), Date.UTC(2024, 4, 1)]);
+        expect(plan.tasks[0].groupBy).toEqual(['Month']);
+        const items = rectangles(model);
+        expect(items).toHaveLength(3);
+        expect(items.map(item => transpose ? item.height : item.width)).toEqual([31, 29, 30]);
+        expect(items.map(item => transpose ? item.y - model.frame.top : item.x - model.frame.left)).toEqual([100.5, 71.5, 10.5]);
+        const period = Date.UTC(2024, 1, 1) + timezoneDisplayOffset * 60000;
+        expect(items[1].selection!.values.Month).toEqual(period);
+        expect(items[1].tooltip).toContain('Month: 2024-02');
+        expect(csv[0]).toContain(String(period));
+        const compact = await drawn(chart(axes, options, { scale, rectFromBaseline: false }), records);
+        expect(compact.sent).toEqual(sent);
+        expect(compact.csv).toEqual(csv);
+        const squares = rectangles(compact.model);
+        expect(squares).toHaveLength(3);
+        for (const item of squares) {
+            expect(item.width).toBeCloseTo(10, 10);
+            expect(item.height).toBeCloseTo(10, 10);
+        }
+    });
+});

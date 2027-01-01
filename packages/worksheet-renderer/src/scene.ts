@@ -8,7 +8,7 @@ import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { boxFields, cartesianStack } from './model';
 import { fitMemberText, fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
-import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
+import { memberLabel as labelMember, numberValue, periodBounds, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
@@ -185,7 +185,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const span = Math.abs(b - a);
         // Do not let a one-pixel separator consume the entire bar. Keep
         // its target centered in the actual interval when space is tight.
-        if (span > 0 && span < 2 && (onX ? b > a : a > b)) {
+        if (span > 0 && (span < minimum || (span < 2 && (onX ? b > a : a > b)))) {
             return { center: (a + b) / 2, width: Math.max(.25, Math.min(1, span)) };
         }
         const spacing = span < minimum ? span - minimum : 1;
@@ -195,14 +195,35 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // to the pane, including the space between its baseline and the range.
     const rectSpan = (leaf: AxisLeaf, project: typeof px) => {
         const field = leaf.branch.position!;
-        // A calendar period names its own interval. Never fill it back to the first date.
-        if (field.scale === 'time' && field.timeUnit) return;
         const { domain, output, type, singleDate } = leaf.scale!;
         const baseline = !output && singleDate !== undefined ? project(leaf, singleDate)
             : field.scale === 'time' || type === 'log' || field.zero === false ? intervalOrigin(leaf, project) : project(leaf, 0);
         const a = output ? paneOrigin(leaf, project) : project(leaf, domain[0]);
-        const b = output ? a + (project === px ? leaf.size : -leaf.size) : project(leaf, domain[1]);
+        // Project both edges exactly as the marks do. Subtracting the size
+        // from a rounded facet offset can otherwise admit the next period.
+        const b = output ? (project === px ? sx(leaf.offset + leaf.size) : sy(leaf.offset)) : project(leaf, domain[1]);
         const low = Math.min(a, b), high = Math.max(a, b);
+        const unit = field.scale === 'time' && field.timeUnit;
+        if (unit) return (point: number, value: number) => {
+            // A calendar rectangle fills its own period without the bar gap.
+            // Clip both ends before positioning the label or the hit target.
+            const [from, until] = periodBounds(value, unit);
+            const first = from === value ? point : project(leaf, from), last = project(leaf, until);
+            // Clip the projected edges directly. Reconstructing them from a
+            // midpoint can leave a sliver of the previous month after zoom.
+            const span = Math.abs(last - first);
+            let start = Math.min(first, last), stop = Math.max(first, last);
+            if (span > 0 ? stop <= low || start >= high : stop < low || start > high) return;
+            // Test the actual interval before Vega's half-pixel alignment.
+            // A very narrow period stays centered on its date even in reverse.
+            const shift = output && (span >= .25 || span === 0) && start + .5 < high ? .5 : 0;
+            const pad = Math.max(0, .25 - span) / 2;
+            start += shift - pad;
+            stop += shift + pad;
+            start = Math.max(low, start);
+            stop = Math.min(high, stop);
+            if (stop > start) return { center: (start + stop) / 2, size: stop - start };
+        };
         return (end: number) => {
             // Both ends may be off the screen while the interval spans the entire axis.
             const start = Math.max(low, Math.min(baseline, end));
@@ -845,7 +866,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     : (step - 1) * (sized ? .3 + .7 * sizeLevel : 1);
                 cellsToPaint.push({ x, y, width: side(columnLeaf.size), height: side(rowLeaf.size), color, label, labelWidth, extra });
             } else if (spec.mark === 'rect') {
-                const xSpan = rectX?.(x), ySpan = rectY?.(y);
+                const xSpan = rectX?.(x, xValue), ySpan = rectY?.(y, yValue);
                 if ((rectX && !xSpan) || (rectY && !ySpan)) continue;
                 if (xSpan) x = xSpan.center;
                 if (ySpan) y = ySpan.center;

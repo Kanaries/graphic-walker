@@ -201,7 +201,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             const last = index === dimensions.length - 1 && measures.length === 0;
             const made = instance(`${name}${index}`, f, last ? 'terminal' : 'header');
             if ('error' in made) return made;
-            if (last) spans = made.display === 'continuous' && made.scale !== 'bin' && !made.timeUnit;
+            if (last) spans = made.display === 'continuous' && made.scale !== 'bin';
             // A continuous axis keeps its scale order, but its sort still decides which records survive a limit.
             if ((f.sort === 'ascending' || f.sort === 'descending') && (made.display === 'discrete' || config.limit > 0)) {
                 sorted.push({ id: made.id, direction: f.sort });

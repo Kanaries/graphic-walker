@@ -176,6 +176,16 @@ if (params.has('dates')) {
     dimensions.push(date);
     byId.set(date.fid, date);
     data.forEach((row, index) => { row.Date = Date.UTC(2024, index, 1); });
+    if (params.has('calendar-rect')) {
+        const month = dimension('Month', {
+            semanticType: 'temporal', timeUnit: 'month', computed: true,
+            expression: { op: 'dateTimeDrill', as: 'Month', params: [
+                { type: 'field', value: 'Date' }, { type: 'value', value: 'month' }, { type: 'offset', value: 0 },
+            ] },
+        });
+        dimensions.push(month);
+        byId.set(month.fid, month);
+    }
 }
 
 if (params.has('mixed-measures')) {
@@ -208,7 +218,8 @@ function chartOf(request: ChartRequest, index: number): IChart {
                 : params.has('nested-members') || params.has('cache-members') ? [{ ...dimensions[0], rule: null }] : [],
             color: pick(request.color), details: pick(request.details), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
-        config: { ...emptyVisualConfig, ...(boardDates && { timezoneDisplayOffset: 480 }), defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
+        config: { ...emptyVisualConfig, ...(boardDates && { timezoneDisplayOffset: 480 }), ...(params.has('calendar-rect') && { timezoneDisplayOffset: 0 }),
+            defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
         layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }),
             ...(request.resolve && { resolve: { ...layout.resolve, ...request.resolve } }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
