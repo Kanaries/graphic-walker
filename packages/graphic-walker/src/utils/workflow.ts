@@ -372,7 +372,8 @@ export function chartToQuery(chart: IVisSpec | IChart) {
     return datasetQuery(plan, projectedWorkflow(plan.chart));
 }
 
-function projectedWorkflow(parsedChart: IChart): IDataQueryPayload {
+/** Build the view for an already projected chart. datasetComputation adds the join once. */
+export function projectedWorkflow(parsedChart: IChart): IDataQueryPayload {
     const geom = parsedChart.config?.geoms?.[0] ?? 'auto';
     const keys = viewEncodingKeys(geom, parsedChart.layout);
     const viewEncodingFields = keys.flatMap(k => shelfFields(geom, k, parsedChart.encodings?.[k]));
