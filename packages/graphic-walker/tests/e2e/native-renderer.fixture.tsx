@@ -15,6 +15,7 @@ export interface ChartRequest {
     columns?: string[];
     color?: string[];
     sizeFields?: string[];
+    details?: string[];
     opacity?: string[];
     theta?: string[];
     radius?: string[];
@@ -161,7 +162,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
             ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns),
             filters: params.has('nested-members') || params.has('cache-members') ? [{ ...dimensions[0], rule: null }] : [],
-            color: pick(request.color), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
+            color: pick(request.color), details: pick(request.details), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
