@@ -60,6 +60,19 @@ test('integer epochs share the numeric offset while calendar strings keep their 
     for (const date of ['+010000', '-000001-01-01', '20240131', '2024/01/31']) assert.equal(timeValue(date), Date.parse(date));
 });
 
+test('a host can shift explicitly zoned dates separately from local date-time text', () => {
+    const offset = { epoch: -8 * 3600000, date: 120000, dateTime: 3600000, zoned: -8 * 3600000 };
+    const instant = Date.UTC(2024, 1, 29, 22, 15);
+    for (const text of ['2024-03-01T00:15:00+02:00', '2024-02-29T18:45:00-0330', '2024-02-29T22:15:00Z', '2024-03-01T04:00+0545']) {
+        assert.equal(timeValue(text, offset), timeValue(instant, offset));
+        assert.equal(timeValue(text, { ...offset, zoned: 0 }), instant);
+    }
+    assert.equal(timeValue('2024-02-29', offset), Date.UTC(2024, 1, 29) + offset.date);
+    const local = '2024-02-29T20:15:00';
+    assert.equal(timeValue(local, offset), Date.parse(local) + offset.dateTime);
+    assert.ok(Number.isNaN(timeValue('2024-02-31T00:00:00+02:00', offset)));
+});
+
 test('dates outside the calendar range stay invalid before and after a timezone shift', () => {
     const last = BigInt('8640000000000000');
     for (const sign of [1, -1]) {

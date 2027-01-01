@@ -114,13 +114,13 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // A box shows where the records lie, so its axis does not reach back to zero.
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
 
-    // Timestamps follow the chart's display offset. Text also takes into account the zone
-    // it was recorded in and, for text parsed as a local time, the machine's own zone.
+    // Epochs and timestamps with their own zone already identify an instant.
+    // Other text also needs the field's zone and, for local times, the machine's zone.
     const local = new Date().getTimezoneOffset() * 60000;
     const display = (config.timezoneDisplayOffset ?? new Date().getTimezoneOffset()) * -60000;
     function storedTimeOffset(f: IViewField) {
         const recorded = f.offset === undefined ? local : f.offset * 60000;
-        return { epoch: display, date: display + recorded, dateTime: display + recorded - local };
+        return { epoch: display, zoned: display, date: display + recorded, dateTime: display + recorded - local };
     }
 
     function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {
