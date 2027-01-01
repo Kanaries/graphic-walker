@@ -107,3 +107,25 @@ test('the host resolves nulls and full ties before the row limit', async () => {
     const { csv } = await drawn(c, data);
     expect(csv).toEqual(['Cat,Sales,Cost\nB,5,1\nA,5,1']);
 });
+
+test.each(['size', 'opacity', 'details'])('a large limit does not change member ranking by the only measure on %s', async channel => {
+    const shelves = { columns: [{ ...dim('Cat'), sort: 'descending' as const }], rows: [{ ...dim('Region'), sort: 'descending' as const }],
+        [channel]: [mea('Sales')] };
+    const data = orders.map((r, i) => ({ ...r, Region: i < 2 ? 'East' : 'West' }));
+    const unlimited = await drawn(chart(shelves, { geoms: ['point'] }), data);
+    const limited = await drawn(chart(shelves, { geoms: ['point'], limit: 1000 }), data);
+    for (const axis of ['columns', 'rows'] as const) {
+        expect(unlimited.model[axis].leaves.map(l => l.path)).toEqual(limited.model[axis].leaves.map(l => l.path));
+    }
+    expect(unlimited.plan.rankings.map(r => r.by.field)).toEqual(['Sales', 'Sales']);
+    expect(limited.plan.rankings.map(r => r.by.field)).toEqual(['Sales', 'Sales']);
+});
+
+test('an inactive aggregate expression preserves the editor sort direction without joining the raw query', async () => {
+    const expr = calc('Ratio', 'Ratio', 'sum(Sales) / sum(Cost)', 'aggregate');
+    const c = chart({ columns: [{ ...dim('Cat'), sort: 'ascending' }], rows: [dim('Region'), expr],
+        color: [mea('Sales')], details: [mea('Cost')] }, { geoms: ['point'], defaultAggregated: false, limit: 1 });
+    const { sent, csv } = await drawn(c, orders.slice(0, 2).map(r => ({ ...r, Region: 'East' })));
+    expect(sent[0].workflow.at(-1)).toEqual({ type: 'sort', by: ['Sales', 'Cost'], sort: 'ascending' });
+    expect(csv[0]).toContain('East,B,1,5');
+});

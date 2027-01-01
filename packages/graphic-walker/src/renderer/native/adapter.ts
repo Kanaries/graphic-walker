@@ -231,13 +231,16 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // The editor's limit orders whole records by each visible measure in encoding order.
     // This is independent of member ordering, which only uses the first measure.
     let ranked: Omit<NonNullable<WorksheetSpec['limit']>, 'rows'> | undefined;
-    const direction = config.limit > 0 ? getSort(encodings) : 'none';
+    // Use the stored shelves to pick the direction, including a disabled expression
+    // that still tells the editor which shelf contains measures. Restrict the keys
+    // themselves to active measures. A limit must not change the member ranking.
+    const direction = getSort(chart.encodings);
     if (direction !== 'none') {
         const [by, ...thenBy] = visible.flatMap((shelf) => {
             if (shelf === 'columns' || shelf === 'rows') return (shelf === 'columns' ? columns : rows).values.map((f) => f.id);
             if (shelf === 'details') return detail.filter((_, i) => isMeasure(encodings.details[i]));
             const id = shelf === 'theta' ? 'angle' : shelf;
-            return instances[id]?.display === 'continuous' ? [id] : [];
+            return instances[id]?.display === 'continuous' && encodings[shelf]?.[0]?.analyticType === 'measure' ? [id] : [];
         });
         if (by) ranked = { by, ...(thenBy.length ? { thenBy } : {}), direction };
     }
