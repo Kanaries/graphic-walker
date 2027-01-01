@@ -1,7 +1,7 @@
 import { colorValue } from './color';
 import { polarOrder } from './angle';
 import { placeArcs } from './polar';
-import { compareCategory, compareValue, isBin, pathKey, typed, valueKey } from './keys';
+import { compareCategory, compareValue, isBin, isStructured, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
@@ -627,7 +627,7 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
             };
             if (channel === 'color') {
                 if (field.display === 'discrete') {
-                    const entries = (values: Value[]) => values.map((value, level) => ({ label: memberLabel(field, value, format), level }));
+                    const entries = (values: Value[]) => values.map((value, level) => ({ label: memberLabel(field, value, format), level, ...(isStructured(value) && { structured: true }) }));
                     // Fixed domains apply even to absent members. Share their labels
                     // across facets, including when the whole image exceeds export limits.
                     list(pane?.members?.color ? entries(pane.members.color) : sharedColors ??= entries(colors));
@@ -648,6 +648,7 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
                     label: channel === 'shape' && field.display === 'continuous' && field.scale !== 'time' && typeof value === 'number'
                         ? format.tooltipNumber(value) : memberLabel(field, value, format),
                     level: channel === 'shape' ? i : memberLevel(scale, i),
+                    ...(isStructured(value) && { structured: true }),
                 })), channel === 'size' ? scale : undefined);
             } else if (scale?.domain && channel !== 'shape' && (!pane || pane.domains?.[channel])) {
                 const [low, high] = scale.domain;
@@ -744,7 +745,20 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
 }, formats?: Formats, zoom?: Zoom): WorksheetModel {
     const { spec } = plan;
     setFont(target?.font);
-    const format = resolveFormats(formats);
+    // Inspect only fields that contain a bracketed string, once per sheet. Keep the shared format untouched.
+    const structured = new Map<string, boolean>();
+    let tasks: string[] | undefined;
+    const format: Format = {
+        ...resolveFormats(formats),
+        hasStructuredMembers(key) {
+            if (!structured.has(key)) {
+                const domain = spec.color && resultKey(spec.instances[spec.color]) === key ? plan.colorMapping?.domain : undefined;
+                tasks ??= [...new Set(plan.bindings.map(binding => binding.taskId))];
+                structured.set(key, domain?.some(isStructured) || tasks.some(id => results.get(id)?.some(row => isStructured(row[key]))));
+            }
+            return structured.get(key)!;
+        },
+    };
     const rowDrafts = new Map<string, LeafDraft>();
     const columnDrafts = new Map<string, LeafDraft>();
     const cells = new Map<string, { row: string; column: string; items: CellItem[] }>();
