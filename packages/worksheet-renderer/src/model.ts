@@ -711,7 +711,10 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
 /** Ranges that replace what the data asks for, by the key of the axis scale. */
 export type Zoom = Readonly<Record<string, readonly [number, number]>>;
 
-export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel; imageCell?: boolean }, formats?: Formats, zoom?: Zoom): WorksheetModel {
+export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
+    width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number;
+    boxSource?: WorksheetModel; imageCell?: boolean; imageSteps?: ReadonlyMap<string, number>;
+}, formats?: Formats, zoom?: Zoom): WorksheetModel {
     const { spec } = plan;
     setFont(target?.font);
     const format = resolveFormats(formats);
@@ -917,6 +920,12 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const warnings: WorksheetWarning[] = [];
     const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom, source?.columns, target?.imageCell);
     const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom, source?.rows, target?.imageCell);
+    // A split image inherits the final plot geometry. Its own tick labels
+    // and legend are measured outside that plot, even for very narrow cells.
+    const imageSteps = target?.imageSteps;
+    if (imageSteps) for (const axis of [columns, rows]) {
+        resizeAxis(axis, leaf => imageSteps.get(axis.groups[leaf.group].id) ?? leaf.size);
+    }
     const scales = () => { scaleColumns(); scaleRows(); };
     scales();
     // A color range comes from the complete result, like an axis range.
@@ -1002,8 +1011,9 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     let frame = measure();
     // Keep room for the marks when long labels need a horizontally scrolling legend.
     const plotWidth = (width: number) => width - frame.left - (width - frame.left - frame.right < metrics.slotMinWidth ? 0 : frame.right);
-    const fitWidth = target && (spec.fit === 'width' || spec.fit === 'both') && columns.size > 0;
-    const fitHeight = target && (spec.fit === 'height' || spec.fit === 'both') && rows.size > 0;
+    const resize = target && !imageSteps;
+    const fitWidth = resize && (spec.fit === 'width' || spec.fit === 'both') && columns.size > 0;
+    const fitHeight = resize && (spec.fit === 'height' || spec.fit === 'both') && rows.size > 0;
     // Header and axis sizes depend on the steps and the steps on what the headers leave over.
     // Two rounds settle it; the frame of the first round is kept so the second fits it exactly.
     if (fitWidth || fitHeight) for (let round = 0; round < 2; round++) {
@@ -1012,7 +1022,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         scales();
         if (round === 0) frame = measure();
     }
-    const stretch = target && !spec.fit ? spec.stretch : undefined;
+    const stretch = resize && !spec.fit ? spec.stretch : undefined;
     if (target && stretch && columns.leaves.length && rows.leaves.length) {
         const { width: windowWidth, height: windowHeight } = target;
         const pie = spec.mark === 'arc', wide = stretch !== 'height', tall = stretch !== 'width';
