@@ -217,6 +217,21 @@ export function stringifyMember(value: unknown): string {
     });
 }
 
+/** A cache entry must not outlive a change of filter member type.
+ * In particular JSON writes NaN as null and Date as an ISO string.
+ * Keep this private encoding out of queries, labels and saved specs. */
+export function filterCacheKey(value: unknown): string {
+    return JSON.stringify(value, function (key, item) {
+        // Read the source before Date or a host-provided BigInt.toJSON converted it.
+        const raw = this[key];
+        if (raw instanceof Date) return `@date:${raw.getTime()}`;
+        if (typeof raw === 'bigint') return `@bigint:${raw}`;
+        if (typeof raw === 'number' && !Number.isFinite(raw)) return `@number:${raw}`;
+        if (raw === undefined) return '@undefined';
+        return typeof item === 'string' && item.startsWith('@') ? '@' + item : item;
+    });
+}
+
 export function _unstable_encodeRuleValue(value: any) {
     // Bins and other structured members compare by value. Reserve one prefix
     // for their JSON so a literal label such as "[1,2]" cannot select a bin.
