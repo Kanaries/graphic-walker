@@ -1014,15 +1014,34 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (!leaf.scale && !(spec.mark === 'boxplot' && leaf.kind === 'continuous')) return;
         const s0 = sx(leaf.offset), s1 = s0 + leaf.size;
         if (s0 >= left && leaf.offset > 0) rect(layer, s0, edge, 1, frame.bottom, ink.line);
+        const v0 = Math.max(s0, left), v1 = Math.min(s1, bodyRight);
+        const labels: { x: number; start: number; end: number; value: string; align: Primitive['align']; tooltip?: string }[] = [];
         leaf.scale?.ticks.forEach((tick, index) => {
             const x = Math.round(px(leaf, tick));
             if (x < left || x > bodyRight) return;
-            const label = tickLabel(leaf, index);
-            const half = textWidth(label, 10) / 2;
             rect(layer, x, edge, 1, 4, ink.line);
-            text(layer, x, edge + 15, label, { align: x - half < s0 + 2 ? 'left' : x + half > s1 - 2 ? 'right' : 'center', fontSize: 10, fill: ink.muted });
+            const label = tickLabel(leaf, index);
+            const value = fitText(label, v1 - v0 - 4, 10);
+            if (!value) return;
+            // The model spaces centred labels. At an edge a date may need
+            // to move into the slot, taking space from its neighbour.
+            const width = textWidth(value, 10);
+            const align = x - width / 2 < v0 + 2 ? 'left' : x + width / 2 > v1 - 2 ? 'right' : 'center';
+            const start = align === 'left' ? v0 + 2 : align === 'right' ? v1 - 2 - width : x - width / 2;
+            labels.push({ x, start, end: start + width, align, value, tooltip: value === label ? undefined : label });
         });
-        const v0 = Math.max(s0, left), v1 = Math.min(s1, bodyRight);
+        // Keep both ends when possible. Skip only the text that would touch
+        // another label, leaving the tick and its grid line in place.
+        labels.sort((a, b) => a.x - b.x);
+        const first = labels[0], last = labels[labels.length - 1];
+        const reserveLast = first && first.end + 6 <= last.start;
+        let free = -Infinity;
+        for (const label of labels) {
+            if (label.start < free || (reserveLast && label !== last && label.end + 6 > last.start)) continue;
+            const x = label.align === 'left' ? label.start : label.align === 'right' ? label.end : label.x;
+            text(layer, x, edge + 15, label.value, { align: label.align, fontSize: 10, fill: ink.muted, tooltip: label.tooltip });
+            free = label.end + 6;
+        }
         const title = leaf.branch.position!.label;
         if (v1 - v0 > 40) text(layer, (v0 + v1) / 2, edge + 31, fitText(title, v1 - v0 - 8, 10, 600), { align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
     }
