@@ -1,5 +1,5 @@
 import { pathKey, valueKey } from './keys';
-import type { WorksheetModel, AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, HeaderSpan, PathPart, Value, WorksheetSpec } from './types';
+import type { WorksheetModel, AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, AxisScaleOptions, HeaderSpan, PathPart, Value, WorksheetSpec } from './types';
 
 /** The only place layout sizes are defined. CSS px. */
 export const metrics = {
@@ -130,6 +130,22 @@ export function tickScale(min: number, max: number, pixels: number, gap: number,
     for (let i = first; i <= last; i++) ticks.push(Number((i * step).toPrecision(12)));
     return { domain: [min, max], ticks };
 }
+
+/** A saved range names screen coordinates, even on Y. Resolve an open end
+ * after each resize, then work from the same origin as the natural axis. */
+export function axisOutput(axis: 'x' | 'y', size: number, range?: AxisScaleOptions['range']): AxisScale['output'] {
+    if (!range) return;
+    const a = Number.isFinite(range[0]) ? range[0] : undefined;
+    const b = Number.isFinite(range[1]) ? range[1] : undefined;
+    if (a === undefined && b === undefined) return;
+    const start = axis === 'x' ? a ?? 0 : size - (a ?? size);
+    const end = axis === 'x' ? b ?? size : size - (b ?? 0);
+    const span = end - start;
+    if (Number.isFinite(span)) return { start, span };
+}
+
+export const scaleStart = (leaf: AxisLeaf) => leaf.scale?.output?.start ?? scaleInsets(leaf).start;
+export const scaleSpan = (leaf: AxisLeaf) => leaf.scale?.output?.span ?? (leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
 
 export interface LeafDraft {
     id: string;

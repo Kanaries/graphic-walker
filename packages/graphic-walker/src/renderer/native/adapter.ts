@@ -399,6 +399,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (set?.type && set.type !== 'linear' && (!channel || set.type !== 'pow')) options.type = set.type;
         if (isNumber(set?.domainMin)) options.min = set!.domainMin;
         if (isNumber(set?.domainMax)) options.max = set!.domainMax;
+        if (!channel && set && (isNumber(set.rangeMin) || isNumber(set.rangeMax))) {
+            // Resolve omitted pixel bounds inside each pane after layout.
+            scales[to] = { ...options, range: [isNumber(set.rangeMin) ? set.rangeMin : undefined, isNumber(set.rangeMax) ? set.rangeMax : undefined] };
+            continue;
+        }
         if ((to === 'size' || to === 'opacity') && set && (isNumber(set.rangeMin) || isNumber(set.rangeMax))) {
             const zero = continuous(id) && options.type !== 'log' && (!id || instances[id].scale !== 'time');
             const { rangeMin, rangeMax } = set;

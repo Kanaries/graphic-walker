@@ -1,5 +1,5 @@
 import type { Box } from './clip';
-import { leafRange, metrics, plotScrollTop, scaleInsets } from './layout';
+import { leafRange, plotScrollTop, scaleSpan, scaleStart } from './layout';
 import type { Zoom } from './model';
 import type { Viewport } from './scene';
 import type { AxisLeaf, WorksheetModel } from './types';
@@ -7,8 +7,6 @@ import { acceptsRange, warp } from './warp';
 
 /** The continuous axes under a point of the window, each with how far along its range the point is, from 0 to 1. */
 export interface AxesAt { x?: { leaf: AxisLeaf; t: number }; y?: { leaf: AxisLeaf; t: number } }
-
-const inner = (leaf: AxisLeaf) => leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
 
 /**
  * What a pointer at window position (px, py) can zoom: the value axes of the pane it is over.
@@ -24,9 +22,9 @@ export function axesAt(model: WorksheetModel, body: Box, viewport: Viewport, px:
     const column = pane?.xAxis ?? c;
     const row = pane?.yAxis ?? r;
     const found: AxesAt = {};
-    if (column?.scale?.key) found.x = { leaf: column, t: (lx - column.offset - scaleInsets(column).start) / inner(column) };
-    // Values grow upwards.
-    if (row?.scale?.key) found.y = { leaf: row, t: (row.offset + row.size - ly - scaleInsets(row).start) / inner(row) };
+    if (column?.scale?.key && scaleSpan(column)) found.x = { leaf: column, t: (lx - column.offset - scaleStart(column)) / scaleSpan(column) };
+    // The local coordinate on Y starts at the bottom of the slot.
+    if (row?.scale?.key && scaleSpan(row)) found.y = { leaf: row, t: (row.offset + row.size - ly - scaleStart(row)) / scaleSpan(row) };
     return found;
 }
 
@@ -39,6 +37,7 @@ export function zoomed(leaf: AxisLeaf, from: readonly [number, number], t: numbe
     // since it was saved, start again from the range the model actually drew.
     const { type, domain, full } = leaf.scale!;
     if (!acceptsRange(from, domain, type)) from = domain;
+    if (!scaleSpan(leaf)) return [from[0], from[1]];
     const { to, from: back } = warp(type, domain[0]);
     const low = to(from[0]), high = to(from[1]), [fullLow, fullHigh] = (full ?? domain).map(to);
     const span = high - low, whole = fullHigh - fullLow;
@@ -51,8 +50,10 @@ export function zoomed(leaf: AxisLeaf, from: readonly [number, number], t: numbe
 export function panned(leaf: AxisLeaf, from: readonly [number, number], pixels: number): [number, number] {
     const { type, domain } = leaf.scale!;
     if (!acceptsRange(from, domain, type)) from = domain;
+    const span = scaleSpan(leaf);
+    if (!span) return [from[0], from[1]];
     const { to, from: back } = warp(type, domain[0]);
-    const low = to(from[0]), high = to(from[1]), shift = -pixels / inner(leaf) * (high - low);
+    const low = to(from[0]), high = to(from[1]), shift = -pixels / span * (high - low);
     return [back(low + shift), back(high + shift)];
 }
 /** Remove the per-pane and shared overrides on a single shelf. */

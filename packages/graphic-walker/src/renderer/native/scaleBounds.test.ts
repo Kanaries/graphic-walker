@@ -99,3 +99,21 @@ test.each([false, true])('descending numeric axes clip both ends without removin
         expect(points[1].tooltip).toContain('7');
     }
 });
+
+test.each([false, true])('saved pixel ranges map numeric and temporal axes in pane coordinates (transpose %s)', async transpose => {
+    const fields = transpose ? { rows: [date], columns: [mea('Sales')] } : { columns: [date], rows: [mea('Sales')] };
+    const get = (column: { rangeMin?: number; rangeMax?: number }, row: typeof column) =>
+        drawn(chart(fields, { geoms: ['point'], timezoneDisplayOffset: 0 }, { scale: { column, row } }), rows);
+    const { model, sent, csv } = await get({ rangeMin: 0, rangeMax: 90 }, { rangeMin: 120, rangeMax: 0 });
+    const points = marks(model);
+    const span = (values: number[]) => Math.max(...values) - Math.min(...values);
+    expect(span(points.map(p => p.x))).toBeCloseTo(transpose ? 50 : 90);
+    expect(span(points.map(p => p.y))).toBeCloseTo(transpose ? 120 : 120 * 20 / 36);
+    expect(csv[0].split('\n')).toHaveLength(4);
+    const partial = await get({ rangeMax: 160 }, { rangeMin: 130 });
+    expect(partial.sent).toEqual(sent);
+    expect(partial.csv).toEqual(csv);
+    expect(partial.model.plan.spec.scales?.columns?.range).toEqual([undefined, 160]);
+    expect(partial.model.plan.spec.scales?.rows?.range).toEqual([130, undefined]);
+    expect(span(marks(partial.model).map(p => p[transpose ? 'y' : 'x']))).toBeCloseTo(transpose ? 130 : 160);
+});

@@ -7,7 +7,7 @@ import { sectorGeometry } from './polar';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
-import { fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, setFont, spansIn, textWidth } from './layout';
+import { fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
@@ -140,8 +140,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const { domain, type } = leaf.scale!;
         const share = position(domain, value, type);
         const baseline = type === 'log' && Math.abs(domain[1]) < Math.abs(domain[0]) ? 1 : 0;
-        const { start, end } = scaleInsets(leaf);
-        return start + (Number.isNaN(share) ? baseline : share) * (leaf.size - start - end);
+        return scaleStart(leaf) + (Number.isNaN(share) ? baseline : share) * scaleSpan(leaf);
     };
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
@@ -152,10 +151,29 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (type !== 'log' || value !== 0) return value;
         return domain[0] > domain[1] ? (full ?? domain)[0] : domain[0] < 0 ? domain[1] : domain[0];
     };
+    // A log scale cannot project zero. With a custom pixel range the
+    // baseline remains at x = 0 or y = pane height, independent of the range.
+    const intervalPixel = (leaf: AxisLeaf, value: number, project: typeof px) => {
+        if (value === 0 && leaf.scale!.output && leaf.scale!.type === 'log') {
+            return project === px ? sx(leaf.offset) : sy(leaf.offset + leaf.size);
+        }
+        return project(leaf, intervalStart(leaf, value));
+    };
+    // Calendar periods and bins share Vega's one-pixel spacing. It stays
+    // attached to the lower edge on X and upper edge on Y, even in reverse.
+    const rangedBand = (a: number, b: number, onX: boolean, minimum = 0) => {
+        // For calendar bands narrower than the minimum, expand each end
+        // by half the deficit instead of leaving the one-pixel gap.
+        const span = Math.abs(b - a);
+        const spacing = span < minimum ? span - minimum : 1;
+        return { center: (a + b + 1) / 2, width: Math.abs(b - a + (onX ? -spacing : spacing)) };
+    };
     // Project both edges to preserve empty bins and non-linear spacing.
-    const binAt = (leaf: AxisLeaf, value: unknown, project: typeof px) => {
+    const binAt = (leaf: AxisLeaf, value: unknown, project: typeof px, gap: boolean) => {
         if (!isBin(value)) return;
         const a = project(leaf, value[0]), b = project(leaf, value[1]);
+        if (leaf.scale!.output && gap) return rangedBand(a, b, project === px);
+        if (leaf.scale!.output?.span === 0) return { center: a, width: 0 };
         const span = Math.abs(b - a);
         if (!Number.isFinite(span) || (!span && value[0] !== value[1])) return;
         // Leave a pixel between bins when possible. A constant field has a single zero-width bin.
@@ -169,7 +187,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const exactDate = spec.mark !== 'boxplot' && field?.scale === 'time';
         if ((spec.mark !== 'boxplot' && field?.aggregate) || (exactDate && !leaf.scale?.step)) return metrics.aggregateBarWidth;
         const { step, domain, type } = leaf.scale!;
-        const pixels = Math.max(1, leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
+        const pixels = Math.max(1, Math.abs(scaleSpan(leaf)));
         // Keep default widths compact, but give explicit Size ranges their full
         // span plus a separator when the data and pane leave enough space.
         const box = spec.mark === 'boxplot';
@@ -316,7 +334,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
-        const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
+        const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed || leaf.scale?.output);
         const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
         const dateX = xContinuous && xField?.scale === 'time', dateY = yContinuous && yField?.scale === 'time';
         const binX = xContinuous && xField?.scale === 'bin', binY = yContinuous && yField?.scale === 'bin';
@@ -343,8 +361,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         };
         // What counts as inside is the range of the axes themselves, without the margin a slot keeps around it.
         // A mark that lies wholly in that margin is outside the range and is not drawn.
-        const xInset = xContinuous && scaleInsets(pane.xAxis ?? columns.leaves[pane.column.start]);
-        const yInset = yContinuous && scaleInsets(pane.yAxis ?? rows.leaves[pane.row.start]);
+        // Explicit output coordinates already include the requested margins.
+        const inset = (leaf: AxisLeaf) => !leaf.scale?.output && scaleInsets(leaf);
+        const xInset = xContinuous && inset(pane.xAxis ?? columns.leaves[pane.column.start]);
+        const yInset = yContinuous && inset(pane.yAxis ?? rows.leaves[pane.row.start]);
         const range: Box | undefined = clip && {
             x0: clip.x0 + (xInset ? xInset.start : 0), x1: clip.x1 - (xInset ? xInset.end : 0),
             y0: clip.y0 + (yInset ? yInset.end : 0), y1: clip.y1 - (yInset ? yInset.start : 0),
@@ -408,8 +428,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             // An unknown position has no order in a line. A missing measure at
             // a known position still breaks the line at that point.
             if (missing && (!joined || !Number.isFinite(alongY ? yValue : xValue))) continue;
-            const xBin = binX ? binAt(columnLeaf, record[xField.field], px) : undefined;
-            const yBin = binY ? binAt(rowLeaf, record[yField.field], py) : undefined;
+            const xBin = binX ? binAt(columnLeaf, record[xField.field], px, spec.mark === 'bar') : undefined;
+            const yBin = binY ? binAt(rowLeaf, record[yField.field], py, spec.mark === 'bar') : undefined;
             if ((binX && !xBin) || (binY && !yBin)) continue;
             let x = xBin?.center ?? (xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2));
             let y = yBin?.center ?? (yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2));
@@ -421,17 +441,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (Number.isFinite(end)) {
                     const far = dateX ? px(columnLeaf, end) : py(rowLeaf, end);
                     const near = dateX ? x : y;
-                    band = Math.max(1, Math.abs(far - near) - 1);
-                    if (dateX) x = (near + far) / 2;
-                    else y = (near + far) / 2;
+                    const bounds = (dateX ? columnLeaf : rowLeaf).scale!.output ? rangedBand(near, far, dateX, .25) : undefined;
+                    band = bounds?.width ?? Math.max(1, Math.abs(far - near) - 1);
+                    const center = bounds?.center ?? (near + far) / 2;
+                    if (dateX) x = center;
+                    else y = center;
                 }
             }
             let bx = x, by = y;
             if (isArea && lengthAxis) {
                 // The edges are where the mark's interval starts and ends, which under a stack is not its own value.
                 missing ||= !Number.isFinite(mark.start) || !Number.isFinite(mark.end);
-                if (lengthAxis === 'x') { bx = px(columnLeaf, intervalStart(columnLeaf, mark.start)); x = px(columnLeaf, mark.end); }
-                else { by = py(rowLeaf, intervalStart(rowLeaf, mark.start)); y = py(rowLeaf, mark.end); }
+                if (lengthAxis === 'x') { bx = intervalPixel(columnLeaf, mark.start, px); x = px(columnLeaf, mark.end); }
+                else { by = intervalPixel(rowLeaf, mark.start, py); y = py(rowLeaf, mark.end); }
             }
             const color = paneFill(record);
             // Where the record sits on size and opacity. Without a value there it keeps the default look.
@@ -552,9 +574,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (label) write(label, labelWidth, upright ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
             } else if (spec.mark === 'bar' && !noAxes && !lengthAxis) {
                 if (xContinuous && yContinuous) {
-                    // A date spans from the domain minimum. A bin spans its own edges.
-                    const originX = px(columnLeaf, (columnLeaf.scale!.full ?? columnLeaf.scale!.domain)[0]);
-                    const originY = py(rowLeaf, (rowLeaf.scale!.full ?? rowLeaf.scale!.domain)[0]);
+                    // A bin spans its own edges. On a custom range the second
+                    // coordinate of a date stays at the pane's left or bottom.
+                    const originX = columnLeaf.scale!.output ? box.x0 : px(columnLeaf, (columnLeaf.scale!.full ?? columnLeaf.scale!.domain)[0]);
+                    const originY = rowLeaf.scale!.output ? box.y1 : py(rowLeaf, (rowLeaf.scale!.full ?? rowLeaf.scale!.domain)[0]);
                     const width = xBin?.width ?? Math.max(1, Math.abs(x - originX));
                     const height = yBin?.width ?? Math.max(1, Math.abs(y - originY));
                     cellsToPaint.push({
@@ -600,15 +623,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
                     : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0);
                 const leaf = horizontal ? columnLeaf : rowLeaf;
-                const { type, domain } = leaf.scale!;
+                const { type, domain, output } = leaf.scale!;
                 const start = intervalStart(leaf, mark.start);
                 // Clip the real interval before giving a zero-length log bar its half-pixel hit target.
-                if (type === 'log' && mark.start === 0
+                if (type === 'log' && !output && mark.start === 0
                     && (Math.max(start, mark.end) < Math.min(...domain) || Math.min(start, mark.end) > Math.max(...domain))) continue;
                 const project = horizontal ? px : py;
-                const a = project(leaf, start), b = project(leaf, mark.end);
+                const a = intervalPixel(leaf, mark.start, project), b = project(leaf, mark.end);
                 // Caps and labels point away from the baseline. At an endpoint, grow inward.
-                const forward = a === b ? start !== domain[1] : horizontal ? b > a : b < a;
+                const inward = output ? (horizontal ? a < box.x1 : a > box.y0) : start !== domain[1];
+                const forward = a === b ? inward : horizontal ? b > a : b < a;
                 const length = Math.max(.5, Math.abs(b - a));
                 // Leave ordinary zero marks at their anchor. Clipped and log axes need the hit target inside.
                 const offset = b < a || (a === b && (range || type === 'log') && forward !== horizontal) ? a - length : a;

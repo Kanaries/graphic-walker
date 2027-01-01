@@ -3,7 +3,7 @@ import { polarOrder } from './angle';
 import { placeArcs } from './polar';
 import { compareCategory, compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
-import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
+import { axisOutput, buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
 import { memberLabel, periodEnd, periodSamples, positionValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
@@ -280,6 +280,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     const percentages = new Set<string>();
     // A time axis uses display timestamps as bounds and always has linear spacing.
     const options = plan.spec.scales?.[axis === 'x' ? 'columns' : 'rows'];
+    const pixelRange = options?.range?.some(Number.isFinite);
     for (const pane of panes) {
         const group = axis === 'x' ? pane.column : pane.row;
         const f = group.branch.position;
@@ -320,7 +321,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // A date positioning individual bars needs room for their thickness.
         // Keep the half-step spacing of a date series with aggregated values.
         const period = bars && time && !dateSpan ? f.timeUnit : undefined;
-        const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !dateSpan && !other?.aggregate));
+        const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !dateSpan && (pixelRange || !other?.aggregate)));
         if (narrow) {
             const range = spec.size && spec.scales?.size?.range;
             narrowWidths.set(key, range ? Math.max(1, ...range) : metrics.aggregateBarWidth);
@@ -437,18 +438,23 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // A lone numeric group needs padding, but has no measured gap to use as its width.
         const padding = step ?? (boxes && sorted.length === 1 && min === max && !time ? 1 : 0);
         if (padding) { min = from(to(min) - padding / 2); max = from(to(max) + padding / 2); }
+        const output = axisOutput(axis, leaf.size, options?.range);
+        // A range can reverse, collapse or extend far beyond its pane. Keep
+        // the amount of tick work proportional to the available screen space.
+        const span = output ? Math.abs(output.span) : leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
+        const pixels = Math.min(leaf.size, span);
         // Pad narrow bars in screen space. A lone date is centered by the time scale.
         const narrowWidth = narrowWidths.get(key);
-        if (narrowWidth !== undefined && (!time || min !== max) && (type !== 'log' || (min !== 0 && max !== 0))) {
+        if (pixels > 0 && narrowWidth !== undefined && (!time || min !== max) && (type !== 'log' || (min !== 0 && max !== 0))) {
             const { to, from } = warp(type, min);
             const lo = to(min), hi = to(max);
-            const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
-            // Limit padding in very narrow fitted panes so that the usable span stays positive.
-            const width = Math.min(pixels / 2, narrowWidth);
+            // Vega reserves five pixels at each end of a custom continuous
+            // date range. Keep fitted panes and singular spans finite.
+            const width = output && time ? 2 * metrics.aggregateBarWidth : Math.min(span / 2, narrowWidth);
             const pad = lo === hi ? (type === 'log' ? 1 : Math.abs(lo) || 1) / 10
-                : (hi - lo) * width / (2 * (pixels - width));
+                : span === width ? 0 : (hi - lo) * width / (2 * (span - width));
             const start = from(lo - pad), end = from(hi + pad);
-            if (Number.isFinite(start) && Number.isFinite(end)) [min, max] = [start, end];
+            if (Number.isFinite(start) && Number.isFinite(end) && (!time || (Math.abs(start) <= 8.64e15 && Math.abs(end) <= 8.64e15))) [min, max] = [start, end];
         }
         // Ends of the range set by hand win over the data.
         const valid = (v: number) => Number.isFinite(v) && (!time || Number.isFinite(new Date(v).getTime()));
@@ -481,7 +487,6 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (!hasMin) min = max - 1;
             else max = min + 1;
         }
-        const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
         const make = (gap: number, least = 2) => {
             // Keep usable panes and their scales, but do not label a fallback range as real data.
@@ -524,9 +529,19 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             // Where even two steps are too many, one step keeps a label at each end of the range.
             scale = make(gap = Math.max(gap * 1.5, widest + 14), 1);
         }
+        if (output) {
+            // A tick outside this slot must not draw in the next facet. On
+            // a collapsed range one tick suffices at the common coordinate.
+            const visible = scale.ticks.map((tick, i) => {
+                const pixel = output.start + position(scale.domain, tick, type) * output.span;
+                return pixel >= 0 && pixel <= leaf.size && (output.span !== 0 || i === 0);
+            });
+            scale.labels = scale.labels?.filter((_, i) => visible[i]);
+            scale.ticks = scale.ticks.filter((_, i) => visible[i]);
+        }
         // In a slot too narrow even for that, a label that would run into the one before it is left blank. Its tick stays.
         // The same goes for a vertical axis whose ticks crowd together, as near the start of a square root axis.
-        if (scale.labels && (axis === 'x' || type)) {
+        if (scale.labels && (axis === 'x' || type || output)) {
             let free = -Infinity;
             scale.labels = scale.labels.map((label, i) => {
                 const center = at(scale, scale.ticks[i]), half = axis === 'x' ? textWidth(label, 10) / 2 : 5;
@@ -537,6 +552,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         }
         const target = pane ? (pane[slot] = { ...leaf }) : leaf;
         target.scale = { ...scale, step, key: id, full, ...(type && type !== 'linear' ? { type } : {}), ...(fixed ? { fixed } : {}) };
+        if (output) target.scale.output = output;
     } };
 }
 
