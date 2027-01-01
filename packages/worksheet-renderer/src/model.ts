@@ -303,7 +303,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // Date pairs span from both minima. A date that positions individual
         // bars needs room for their thickness. Keep the half-step spacing of a
         // date series with aggregated values.
-        const period = bars && time && other?.display === 'continuous' && !datePair ? f.timeUnit : undefined;
+        const period = bars && time && !datePair ? f.timeUnit : undefined;
         const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !datePair && !other?.aggregate));
         if (narrow) narrowPositions.add(key);
         const areaPosition = plan.spec.mark === 'area' && !carriesValue;
