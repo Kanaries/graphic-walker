@@ -6,7 +6,7 @@ import styled from 'styled-components';
 import { PencilSquareIcon } from '@heroicons/react/24/solid';
 import { useVizStore } from '../../store';
 import { refMapper } from '../fieldsContext';
-import { formatDate } from '../../utils';
+import { formatDate, stringifyMember } from '../../utils';
 import { parsedOffsetDate } from '../../lib/op/offset';
 
 interface FilterPillProps {
@@ -81,13 +81,13 @@ const FilterPill: React.FC<FilterPillProps> = observer((props) => {
             >
                 {field.rule ? (
                     <span className="flex-1">
-                        {field.rule.type === 'one of' && <>oneOf: [{[...field.rule.value].map((d) => JSON.stringify(d)).join(', ')}]</>}
+                        {field.rule.type === 'one of' && <>oneOf: [{field.rule.value.map(stringifyMember).join(', ')}]</>}
                         {field.rule.type === 'range' && (
                             <>
                                 range: [{field.rule.value[0]}, {field.rule.value[1]}]
                             </>
                         )}
-                        {field.rule.type === 'not in' && <>notIn: [{[...field.rule.value].map((d) => JSON.stringify(d)).join(', ')}]</>}
+                        {field.rule.type === 'not in' && <>notIn: [{field.rule.value.map(stringifyMember).join(', ')}]</>}
                         {field.rule.type === 'temporal range' && (
                             <>
                                 range: [{field.rule.value[0] ? formatDate(parsedOffsetDate(timezoneDisplayOffset, field.rule.offset)(field.rule.value[0])) : ''}

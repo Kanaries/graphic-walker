@@ -1,6 +1,6 @@
 jest.mock('nanoid', () => ({ nanoid: () => 'mock-id' }));
 
-import { toVegaSimplifiedWithAggergation } from './chat';
+import { toVegaSimplified, toVegaSimplifiedWithAggergation } from './chat';
 import type { DraggableFieldState, IChart, IViewField, IVisualLayout } from '@/interfaces';
 
 const createTestChart = (defaultAggregated = true): IChart => {
@@ -106,4 +106,12 @@ describe('toVegaSimplifiedWithAggergation', () => {
 			})
 		);
 	});
+});
+
+test('simplified Vega-Lite code omits all interactive selection fields', () => {
+    const chart = createTestChart();
+    chart.encodings.columns[0].fid = 'orders.No.';
+    const code = JSON.stringify(toVegaSimplified(chart));
+    expect(code).toContain('gender');
+    expect(code).not.toMatch(/gwSelection|__gw_selected_|orders\.No\./);
 });

@@ -280,6 +280,8 @@ export interface AxisLeaf {
 }
 /** The extent of a pane along one axis: a contiguous run of leaves below one facet path. */
 export interface AxisGroup {
+    /** Size allocated to one member by the layout, before any pixel range is applied. */
+    layoutStep?: number;
     id: string;
     index: number;
     branch: AxisBranch;
@@ -312,12 +314,16 @@ export interface AxisLayout {
 /** The task that supplied a clicked pane, kept separate from the public selection. */
 export interface MarkQuery {
     payload: QueryPayload;
-    box?: {
-        valueKey: string;
+    box?: BoxCoordinates & {
         temporal: boolean;
         dimensions: string[];
-        aggregates: { key: string; label: string; value: unknown }[];
+        /** Columns in the wide grouped result for each measure contributing to this box. */
+        folded?: BoxCoordinates[];
     };
+}
+interface BoxCoordinates {
+    valueKey: string;
+    aggregates: { key: string; label: string; value: unknown }[];
 }
 export interface Selection {
     /** Identity of the mark: its branch pair and dimension values. Survives scrolling and re-sorting. */

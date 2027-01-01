@@ -1,3 +1,5 @@
+import { stringifyMember } from '../../utils';
+
 /**
  * Display formatting for values that flow into explanation descriptions and
  * evidence-chart titles. Kernel-owned: explainers must never leak raw float
@@ -24,6 +26,16 @@ export function formatMeasureValue(v: number): string {
     return trimZeros(v.toPrecision(3));
 }
 
+/** The selected mark and the cells of its evidence table share this display. */
+export function formatCell(value: unknown): string {
+    if (value === null || value === undefined) return '';
+    if (Array.isArray(value) && !value.some(item => typeof item === 'bigint')) return value.map(formatCell).join(' - ');
+    if (typeof value === 'number') return formatMeasureValue(value);
+    if (value instanceof Date) return value.toJSON() ?? '';
+    if (typeof value === 'object') return stringifyMember(value);
+    return String(value);
+}
+
 /** decimals appropriate to a bin's width so adjacent bins stay distinct */
 function binDecimals(width: number): number {
     if (!Number.isFinite(width) || width <= 0) return 2;
@@ -41,12 +53,13 @@ export function formatBinRange(lo: number, hi: number): string {
 
 /**
  * Display label for a category value coming back from a grouped query.
- * Bin transforms emit `[lo, hi]` tuples; everything else renders as-is.
+ * Bin transforms emit `[lo, hi]` tuples. Preserve distinct categories for structured fields.
  */
 export function categoryLabel(value: unknown): string {
     if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'number' && typeof value[1] === 'number') {
         return formatBinRange(value[0], value[1]);
     }
     if (typeof value === 'number') return formatMeasureValue(value);
+    if (value && typeof value === 'object' && !(value instanceof Date)) return stringifyMember(value);
     return String(value);
 }

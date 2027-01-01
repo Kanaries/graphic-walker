@@ -2,6 +2,7 @@ import { rowsOf, sourceOf } from '../../../tests/queryHelpers';
 import { runQuery } from '../../computation/engine/query';
 import { markQuery } from '../../../../worksheet-renderer/src/model';
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
+import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import { detailPlan } from '../../components/dataBoardQuery';
 import type { IChart, IDataQueryPayload, IRow } from '../../interfaces';
 import { markFields } from './adapter';
@@ -33,7 +34,7 @@ async function selections(c: IChart, data: IRow[], columnar = false) {
         const fields = markFields(mark.predicates, model.plan.spec.fold);
         const host = jest.fn(query);
         const plan = detailPlan(c, fields, host, { request, box });
-        return { fields, request, box, host, plan };
+        return { fields, request, box, host, plan, mark };
     });
 }
 
@@ -224,4 +225,113 @@ test.each([false, true])('a limited dimension box skips an absent observation, c
     if (plan.kind !== 'groups') throw Error(plan.kind);
     const rows = (await Promise.all((await plan.load()).map(group => group.computation({ workflow: [] })))).flat();
     expect(rows).toEqual(data.slice(0, 2));
+});
+
+const name = { ...dim(MEA_KEY_ID), name: 'Measure names' };
+const value = { ...mea(MEA_VAL_ID), name: 'Measure values' }, cost = mea('cost');
+const folded = {
+    ...base, filters: [], dimensions: [...base.dimensions, name], measures: [sales, cost, value],
+    rows: [value], columns: [category, name], details: [product, region],
+};
+const folds = { geoms: ['boxplot' as const], folds: ['sales', 'cost'] };
+const data = orders.map((row, i) => ({ ...row, cost: [7, 7, 7, 15, 15, 7][i] }));
+
+async function foldedRows(hit: Awaited<ReturnType<typeof selections>>[number]) {
+    const { fields, host, plan } = hit;
+    expect(fields).toEqual({ category: 'A' });
+    if (plan.kind !== 'groups') throw Error(plan.kind);
+    const groups = await plan.load();
+    const rows = (await Promise.all(groups.map(group => group.computation({ workflow: [] })))).flat();
+    expect(JSON.stringify([fields, groups.map(g => g.label), host.mock.calls.slice(1)])).not.toMatch(/__ws_|gw_mea_/);
+    return rows;
+}
+
+test.each([false, true])('a folded box replays the global limit on the wide table, columnar = %s', async columnar => {
+    const boxes = await selections(chart(folded, { ...folds, limit: 2 }), data, columnar);
+    expect(boxes).toHaveLength(2);
+    for (const hit of boxes) {
+        expect(await foldedRows(hit)).toEqual(data.slice(0, 3));
+        expect(hit.host.mock.calls[0][0]).toEqual(hit.request);
+    }
+});
+
+test.each(['color', 'size', 'opacity'])('folded sum and mean on %s read the same source after HAVING', async channel => {
+    const c = chart({ ...folded, filters: [having], [channel]: [{ ...value, aggName: 'mean' }] }, folds);
+    const boxes = await selections(c, data);
+    expect(boxes).toHaveLength(4);
+    for (const hit of boxes) {
+        const key = hit.mark.values[MEA_KEY_ID];
+        const group = hit.mark.values['__ws_' + channel];
+        // sales and cost both have a mean of 15, in disjoint groups.
+        const first = key === 'sales' ? group === 15 : group === 7;
+        const expected = first ? data.slice(0, 3) : data.slice(3, 5);
+        expect(await foldedRows(hit)).toEqual(expected);
+    }
+});
+
+test('a box combining Measure Names on Details can use any matching source exactly once', async () => {
+    const c = chart({
+        ...folded, columns: [category], details: [name, product, region], color: [{ ...value, aggName: 'mean' }],
+    }, folds);
+    const boxes = await selections(c, data);
+    const fifteen = boxes.find(hit => hit.mark.values.__ws_color === 15)!;
+    expect(await foldedRows(fifteen)).toEqual(data.slice(0, 5));
+});
+
+test('a folded outlier still selects its own group directly without private aliases', async () => {
+    const rows = [1, 2, 3, 4, 500].map((sales, i) => ({ category: 'A', product: String(i), region: 'East', sales, cost: 4 }));
+    const hits = await selections(chart({ ...folded, filters: [{ ...having, rule: { type: 'range', value: [1, null] } }] }, folds), rows);
+    const outlier = hits.find(hit => hit.fields.product === '4')!;
+    expect(outlier.fields).toEqual({ category: 'A', product: '4', region: 'East' });
+    if (outlier.plan.kind !== 'rows') throw Error(outlier.plan.kind);
+    expect(await outlier.plan.computation({ workflow: [] })).toEqual([rows[4]]);
+    expect(JSON.stringify(outlier.host.mock.calls)).not.toMatch(/__ws_|gw_mea_/);
+});
+
+test.each([false, true])('the clicked measure keeps only groups with its own observations, columnar = %s', async columnar => {
+    const sparse = [10, 40, 30, null].map((sales, i) => ({
+        category: 'A', product: String(i), region: 'East', sales, cost: [null, 10, 7, 11][i],
+    }));
+    const c = chart({ ...folded, rows: [{ ...value, aggName: 'mean' }] }, folds);
+    const boxes = await selections(c, sparse, columnar);
+    expect(boxes).toHaveLength(2);
+    for (const hit of boxes) {
+        const sales = hit.mark.values[MEA_KEY_ID] === 'mean(sales)';
+        expect(await foldedRows(hit)).toEqual(sales ? sparse.slice(0, 3) : sparse.slice(1));
+    }
+});
+
+test('folded names on Color respect descending means and a limit applied after HAVING', async () => {
+    const c = chart({
+        ...folded, rows: [{ ...value, aggName: 'mean' }], columns: [{ ...category, sort: 'descending' }],
+        color: [name], filters: [having],
+    }, { ...folds, limit: 2 });
+    const boxes = await selections(c, data);
+    expect(boxes).toHaveLength(2);
+    for (const hit of boxes) {
+        expect(hit.request.workflow.map(s => s.type)).toEqual(['view', 'filter', 'sort']);
+        expect(hit.request.workflow.at(-1)).toMatchObject({ by: ['__ws_fold_0', '__ws_fold_1'], sort: 'descending' });
+        expect(await foldedRows(hit)).toEqual(data.slice(3, 5));
+        expect(hit.host.mock.calls[0][0]).toEqual(hit.request);
+    }
+});
+
+test('a limited folded box cannot fall back to all rows after its drawing metadata expires', () => {
+    const c = chart(folded, { ...folds, limit: 2 });
+    const host = jest.fn();
+    expect(detailPlan(c, { category: 'A' }, host).kind).toBe('missing');
+    expect(host).not.toHaveBeenCalled();
+});
+
+test.each([false, true])('a complete folded box with sparse detail pairs opens a single result, columnar = %s', async columnar => {
+    const hits = await selections(chart(folded, folds), data, columnar);
+    const boxes = hits.filter(hit => hit.box);
+    expect(boxes).toHaveLength(2);
+    for (const { plan, host } of boxes) {
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const groups = await plan.load();
+        expect(groups).toHaveLength(1);
+        expect(await groups[0].computation({ workflow: [] })).toEqual(data);
+        expect(JSON.stringify(host.mock.calls[1])).not.toMatch(/Figs|Limes|East|West/);
+    }
 });
