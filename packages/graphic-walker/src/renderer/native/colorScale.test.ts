@@ -1,4 +1,5 @@
 import { darkTheme, lightTheme, withColorScale } from '../../../../worksheet-renderer/src/color';
+import { worksheetImageGrid } from '../../../../worksheet-renderer/src/imageExport';
 import { buildModel } from '../../../../worksheet-renderer/src/model';
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
 import { sceneToSVG } from '../../../../worksheet-renderer/src/vegaBackend';
@@ -153,6 +154,35 @@ test('temporal color ranges honor explicit dates for each color in either direct
     expect((await draw(c, { domain: [domain[0], domain[2]], range })).colors).toEqual(twoStops.colors);
 });
 
+test('date legends sample the same narrow interpolation stops as their marks and exports', async () => {
+    const c = bars({ ...dim('Date'), semanticType: 'temporal', offset: 0 });
+    const dates = ['2024-01-01', '2024-01-02', '2026-01-01'];
+    const rows = dates.map((Date, i) => ({ Cat: 'ABC'[i], Sales: i + 1, Date }));
+    const range = ['red', 'white', 'blue'];
+    for (const reverse of [false, true]) {
+        const domain = reverse ? [...dates].reverse() : dates;
+        const result = await draw(c, () => ({ domain, range }), 'dark', rows);
+        const white = 'rgb(255, 255, 255)';
+        expect(result.colors[1]).toBe(white);
+        expect(result.swatches).toContain(white);
+        const slot = result.swatches.indexOf(white);
+        expect(Math.min(slot, result.swatches.length - 1 - slot)).toBe(0);
+        expect(slot === 0).toBe(!reverse);
+        expect((await sceneToSVG(result.scene)).split(`fill="${white}"`).length - 1).toBeGreaterThanOrEqual(2);
+        // The temporal interpolator already respects the true time intervals.
+        // Applying the numeric stop transform as well would shift the mark.
+        expect(result.model.colorScale?.stops).toBeUndefined();
+        expect(result.sent).toHaveLength(1);
+    }
+    for (const domain of [[dates[0], 'bad date', dates[2]], [dates[0], dates[2], dates[1]], [dates[0], dates[2]]]) {
+        const fallback = await draw(c, { domain, range }, 'light', rows);
+        const ordinary = await draw(c, { domain: [domain[0], domain[domain.length - 1]], range: range.slice(0, 2) }, 'light', rows);
+        expect(fallback.swatches).toHaveLength(40);
+        expect(fallback.swatches).toEqual(ordinary.swatches);
+        expect(fallback.colors).toEqual(ordinary.colors);
+    }
+});
+
 test.each([
     ['navy', 'black', 'white'],
     ['rgb(0 0 128)', 'rgb(0 0 0 / 1)', 'rgb(255 255 255)'],
@@ -231,6 +261,23 @@ test('independent legends preserve brush assignments and an explicit host palett
     const override = await draw(c, { domain: ['Warm', 'Cool', 'Missing'], range: ['red', 'blue', 'green'] });
     expect(override.swatches).toEqual(['red', 'blue', 'green', 'red', 'blue', 'green']);
     expect(override.colors).toEqual(['red', 'blue', 'red', 'red']);
+});
+
+test('independent date ramps preserve narrow stops in each facet and the combined image', async () => {
+    const c = facetedBars({ ...dim('Date'), semanticType: 'temporal', offset: 0 });
+    const domain = ['2024-01-01', '2024-01-02', '2026-01-01'];
+    c.encodings.rows = [sales, cost];
+    const rows = ['East', 'West'].flatMap(Region => domain.map((Date, i) => ({ Region, Cat: 'ABC'[i], Sales: i + 2, Cost: i + 1, Date })));
+    const { plan, results } = await drawn(c, rows);
+    const color = chartColorScale(c, plan.spec, { domain, range: ['red', '#12ef53', 'blue'] }, 'dark');
+    const model = buildModel(withColorScale(plan, results, color), results);
+    expect(model.legends).toHaveLength(4);
+    const grid = await worksheetImageGrid(model, results, darkTheme, 'svg');
+    expect(grid.charts).toHaveLength(2);
+    const green = (data: string) => data.split('fill="rgb(18, 239, 83)"').length - 1;
+    // Two regions per measure, one green bar and one green legend entry per region.
+    expect(grid.charts.map(cell => green(cell.data))).toEqual([4, 4]);
+    expect(green(grid.combinedData)).toBe(8);
 });
 
 test('facet ramps retain the same explicit numeric stops as the marks', async () => {

@@ -1,4 +1,5 @@
 import { colorValue } from './color';
+import { binTextMinimum } from './text';
 import { polarOrder } from './angle';
 import { placeArcs } from './polar';
 import { compareCategory, compareValue, isBin, isStructured, orderedMembers, pathKey, typed, valueKey } from './keys';
@@ -80,6 +81,9 @@ export function boxFields(spec: WorksheetSpec, row: AxisBranch, column: AxisBran
     return [...boxMembers(row, column), ...boxChannels(spec)];
 }
 
+// Keep the rendered observations out of public selections and exported scenes.
+export const lineMembers = new WeakMap<Selection, readonly Row[]>();
+
 /** Look up the drawing task only on click. Ordering tasks can have the same dimensions. */
 export function markQuery(model: WorksheetModel, selection: Selection): MarkQuery | undefined {
     const pane = model.paneIndex.get(selection.paneId);
@@ -89,6 +93,8 @@ export function markQuery(model: WorksheetModel, selection: Selection): MarkQuer
     const binding = plan.bindings.find(b => b.row.id === row.id && b.column.id === column.id);
     const task = plan.tasks.find(t => t.id === binding?.taskId);
     if (!task) return;
+    const path = lineMembers.get(selection);
+    if (path) return { payload: task.payload, path };
     const { spec } = plan;
     if (spec.mark !== 'boxplot') return { payload: task.payload };
     const value = valueAxis(spec.mark, column.position, row.position) === 'x' ? column.position : row.position;
@@ -113,6 +119,7 @@ export function markQuery(model: WorksheetModel, selection: Selection): MarkQuer
         box: {
             ...coordinates(resultKey),
             temporal: value.scale === 'time',
+            ...(value.scale === 'time' && { timeOffset: value.timeOffset }),
             dimensions: groups.filter(f => !f.aggregate && f.field !== fold?.key).map(f => f.field),
             ...(folded && { folded }),
         },
@@ -878,11 +885,23 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
     };
 }
 
+/** Ranges that replace what the data asks for, by the key of the axis scale. */
+export type Zoom = Readonly<Record<string, readonly [number, number]>>;
+
+// A fitted sheet that reserved scrollbar space needs its full height back
+// for images. Build that layout only on the first export, across formats.
+const fittedImages = new WeakMap<WorksheetModel, () => WorksheetModel>();
+export function imageModel(model: WorksheetModel): WorksheetModel {
+    return fittedImages.get(model)?.() ?? model;
+}
+
 /**
  * Builds the axis layouts and sparse panes. The members under a header are the union of
  * what occurs anywhere along the other axis, so a pane without a record for some member
  * still leaves that member's slot empty. Absent intersections allocate no pane.
  * With spec.fit and a target size, leaf steps are scaled so the sheet fills the target.
+ * A fitted height reserves target.scrollbar pixels when the sheet exceeds target.width.
+ * The fitted width uses the client width, already excluding any vertical scrollbar.
  * With spec.stretch, the target is the window the sheet scrolls in: continuous slots share what the
  * member steps leave of it, and target.scrollbar is the thickness of a scroll bar, which takes
  * its room from the other direction when the sheet does not fit.
@@ -890,9 +909,6 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
  * formats says how numbers, dates and the sheet's own words are written; the labels built here already follow it.
  * zoom replaces the range of the axes it names; marks outside a zoomed range are cut off at the edge of their pane.
  */
-/** Ranges that replace what the data asks for, by the key of the axis scale. */
-export type Zoom = Readonly<Record<string, readonly [number, number]>>;
-
 export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
     width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number;
     boxSource?: WorksheetModel; imageCell?: boolean; imageSteps?: ReadonlyMap<string, number>;
@@ -1256,16 +1272,35 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         return next;
     };
     let frame = measure();
+    const textMinimum = spec.mark === 'text' && binned && !imageSteps ? binTextMinimum(spec, panes, columns, rows, format, channels.size, {
+        x: frame.left + fullWidth, y: frame.top + frame.bottom, legendHeight, target,
+    }) : undefined;
+    if (textMinimum) {
+        // Filled and stretched sheets can scroll once neighbouring text stops fitting.
+        resizeAxis(columns, leaf => Math.max(leaf.size, textMinimum.column[leaf.index]));
+        resizeAxis(rows, leaf => Math.max(leaf.size, textMinimum.row[leaf.index]));
+        scales();
+        frame = measure();
+    }
     // Keep room for the marks when long labels need a horizontally scrolling legend.
     const plotWidth = (width: number) => width - frame.left - (width - frame.left - frame.right < metrics.slotMinWidth ? 0 : frame.right);
     const resize = target && !imageSteps;
     const fitWidth = resize && (spec.fit === 'width' || spec.fit === 'both') && columns.size > 0;
     const fitHeight = resize && (spec.fit === 'height' || spec.fit === 'both') && rows.size > 0;
+    let fitBar = 0;
     // Header and axis sizes depend on the steps and the steps on what the headers leave over.
     // Two rounds settle it; the frame of the first round is kept so the second fits it exactly.
     if (fitWidth || fitHeight) for (let round = 0; round < 2; round++) {
-        if (fitWidth) fitAxis(columns, plotWidth(target!.width));
-        if (fitHeight) fitAxis(rows, target!.height - frame.top - frame.bottom);
+        if (fitWidth) fitAxis(columns, plotWidth(target!.width), textMinimum?.column);
+        if (fitHeight) {
+            // Reserve a horizontal scrollbar only after measuring the frame.
+            // A shorter scale can choose narrower Y ticks and otherwise keep
+            // switching off the very scrollbar that shortened it.
+            if (round === 1 && frame.left + columns.size + frame.right > target!.width + .5) {
+                fitBar = Math.max(0, target!.scrollbar ?? 0);
+            }
+            fitAxis(rows, target!.height - fitBar - frame.top - frame.bottom, textMinimum?.row);
+        }
         scales();
         if (round === 0) frame = measure();
     }
@@ -1282,8 +1317,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         const bars = () => {
             // Tick widths and therefore all gaps between facets can change after a resize.
             const least = {
-                width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : leastSize(columns, wide ? floors.column : undefined),
-                height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : leastSize(rows, tall ? floors.row : undefined),
+                width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : leastSize(columns, wide ? floors.column : undefined, textMinimum?.column),
+                height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : leastSize(rows, tall ? floors.row : undefined, textMinimum?.row),
             };
             let changed = false;
             for (let pass = 0; pass < 2; pass++) {
@@ -1300,8 +1335,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
                 resizeAxis(columns, () => side);
                 resizeAxis(rows, () => side);
             } else {
-                if (wide) stretchAxis(columns, roomX, floors.column);
-                if (tall) stretchAxis(rows, roomY, floors.row);
+                if (wide) stretchAxis(columns, roomX, floors.column, textMinimum?.column);
+                if (tall) stretchAxis(rows, roomY, floors.row, textMinimum?.row);
             }
             scales();
         };
@@ -1355,6 +1390,12 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
     const width = frame.left + columns.size + frame.right, plotHeight = frame.top + rows.size + frame.bottom;
     warnSlotSize(columns, columnDrafts, width, width * plotHeight, warnings);
     warnSlotSize(rows, rowDrafts, plotHeight, width * plotHeight, warnings);
-    return { plan, rows, columns, panes, paneIndex, frame, width,
+    const model: WorksheetModel = { plan, rows, columns, panes, paneIndex, frame, width,
         height: Math.max(plotHeight, legendHeight), colors: palette, colorScale, channels, legends, legendHeight, legendWidth: fullWidth, format, boxSlotCount, boxSlots: slots, ...(warnings.length ? { warnings } : {}) };
+    if (fitBar && target) fittedImages.set(model, () => {
+        const image = buildModel(plan, results, { ...target, scrollbar: 0 }, formats, zoom);
+        fittedImages.set(model, () => image);
+        return image;
+    });
+    return model;
 }

@@ -4,7 +4,7 @@ import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
 import { autoMark } from '../../vis/spec/mark';
 import { getMeaAggName } from '../../utils';
-import { shelfFields, viewEncodingKeys } from '../../models/visSpec';
+import { pieFoldEncodings, shelfFields, viewEncodingKeys } from '../../models/visSpec';
 import { getSort } from '../../utils';
 
 type Unsupported = { error: string; message: NonNullable<NativeUnsupported['message']> };
@@ -82,7 +82,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // A previous mark's pills stay in history. Exclude hidden fields before
     // checking for inactive expressions, folds or automatic mark choices.
     const active = {
-        ...chart.encodings,
+        ...pieFoldEncodings(chart),
         ...(!shown.has('details') && { details: [] }),
         ...(geom === 'auto' && { text: [] }),
         // Legacy pies leave axes in history. Only explicit facets should group the query.
@@ -115,13 +115,14 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
     const rectFromBaseline = geom === 'rect' && layout.rectFromBaseline !== false;
 
-    // Timestamps follow the chart's display offset. Text also takes into account the zone
-    // it was recorded in and, for text parsed as a local time, the machine's own zone.
+    // Epochs and timestamps with their own zone already identify an instant.
+    // Other text also needs the field's zone and, for local times, the machine's zone.
     const local = new Date().getTimezoneOffset() * 60000;
     const display = (config.timezoneDisplayOffset ?? new Date().getTimezoneOffset()) * -60000;
     function storedTimeOffset(f: IViewField) {
         const recorded = f.offset === undefined ? local : f.offset * 60000;
-        return { epoch: display, date: display + recorded, dateTime: display + recorded - local };
+        // Local parsing uses the offset on the date of each record, which can differ from today's.
+        return { epoch: display, zoned: display, date: display + recorded, dateTime: display + recorded, adjustLocalDateTime: true };
     }
 
     function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {
@@ -500,6 +501,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         ...(Object.keys(scales).length ? { scales } : {}),
         // The editor's limit cuts the query result, after sorting by all active measures when a sort is on.
         limit: config.limit > 0 ? { rows: config.limit, ...ranked } : undefined,
+        ...(aggregated && encodings.filters.some(f => f.enableAgg && f.aggName && f.rule) && { hasAggregateFilter: true }),
         // The editor's switches are per direction: x is the axes along the columns, y the axes along the rows.
         scaleScope: { columns: layout.resolve?.x ? 'pane' : 'shared', rows: layout.resolve?.y ? 'pane' : 'shared' },
     };

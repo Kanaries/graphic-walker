@@ -6,7 +6,7 @@ import { layers, type Layer, type Primitive, type Scene } from './scene';
 // The order things are painted in within a layer. 'surface' and 'rule' hold the rects and lines marked
 // `under`, so the paper and the grid stay below the marks whatever kind those are.
 const slots = ['surface', 'rule', 'rect', 'shape', 'path', 'symbol', 'text'] as const;
-type Slot = typeof slots[number] | 'label';
+type Slot = typeof slots[number] | 'label' | 'series';
 type Target = 'svg' | 'canvas' | 'export';
 export const dataName = (layer: Layer, slot: Slot) => `${layer}_${slot}`;
 const slotOf = (item: Primitive): Slot => item.under && item.kind === 'rect' ? 'surface' : item.under && item.kind === 'path' ? 'rule' : item.kind;
@@ -22,7 +22,7 @@ function visible(box: Box, item: Primitive) {
         const size = item.fontSize ?? metrics.fontSize;
         const width = textWidth(item.text ?? '', size, item.fontWeight, item.font ?? defaultFont);
         const left = item.align === 'center' ? x - width / 2 : item.align === 'right' ? x - width : x;
-        return clipRect(box, left, y - size, width, size * 1.2);
+        return clipRect(box, left, y + (item.dy ?? 0) - size, width, size * 1.2);
     }
     if (item.kind === 'rect') return clipRect(box, x, y, item.width!, item.height!);
     if (sector) return intersectsSector(box, x, y, sector.inner, sector.outer, sector.start, sector.end);
@@ -60,8 +60,16 @@ export function sceneData(scene: Scene, target: Target = 'svg'): Map<string, Pri
     // for exports so mixed labels and titles retain their original paint order.
     const labels: Primitive[] | undefined = target === 'export' ? undefined : [];
     if (labels) data.set(dataName('body', 'label'), labels);
+    // Only line strokes should receive clicks. Rules and outlines stay passive,
+    // and symbols above the strokes keep their individual point selections.
+    const series: Primitive[] | undefined = target === 'export' ? undefined : [];
+    if (series) data.set(dataName('body', 'series'), series);
     let previous: Primitive['selection'];
     for (const item of scene.items) {
+        if (series && item.seriesSelection) {
+            series.push({ ...item, selection: item.seriesSelection });
+            continue;
+        }
         const slot = labels && item.layer === 'body' && item.kind === 'text' && !item.selection && !item.tooltip
             ? labels : data.get(dataName(item.layer, slotOf(item)))!;
         // A line retains offscreen vertices, and the parts of a box share one
@@ -83,6 +91,7 @@ export function sceneData(scene: Scene, target: Target = 'svg'): Map<string, Pri
 export function vegaSpec(scene: Scene, target: Target = 'svg'): Spec {
     const data = sceneData(scene, target);
     const textSlots = (layer: Layer): Slot[] => data.has(dataName(layer, 'label')) ? ['label', 'text'] : ['text'];
+    const pathSlots = (layer: Layer): Slot[] => data.has(dataName(layer, 'series')) ? ['path', 'series'] : ['path'];
     const decoration = target === 'svg' ? { aria: false } : {};
     const pointer = { signal: "datum.selection ? 'pointer' : 'default'" };
     const accessibility = (layer: Layer) => target === 'svg' && layer === 'body' ? {
@@ -115,9 +124,13 @@ export function vegaSpec(scene: Scene, target: Target = 'svg'): Spec {
                     x: { field: 'x' }, y: { field: 'y' }, path: { field: 'path' }, fill: { field: 'fill' }, stroke: { field: 'stroke' }, strokeWidth: { field: 'strokeWidth' },
                     opacity: { field: 'opacity' }, cursor: pointer,
                 } } },
-                { type: 'path' as const, ...decoration, from: { data: dataName(layer, 'path') }, interactive: false, encode: { update: {
-                    x: { field: 'x' }, y: { field: 'y' }, path: { field: 'path' }, stroke: { field: 'stroke' }, strokeWidth: { signal: 'datum.strokeWidth || 1.8' }, strokeDash: { field: 'dash' }, opacity: { field: 'opacity' },
-                } } },
+                ...pathSlots(layer).map(slot => ({
+                    type: 'path' as const, ...decoration, from: { data: dataName(layer, slot) }, interactive: slot === 'series',
+                    encode: { update: {
+                        x: { field: 'x' }, y: { field: 'y' }, path: { field: 'path' }, stroke: { field: 'stroke' }, strokeWidth: { signal: 'datum.strokeWidth || 1.8' }, strokeDash: { field: 'dash' }, opacity: { field: 'opacity' },
+                        ...(slot === 'series' && { cursor: pointer }),
+                    } },
+                })),
                 { type: 'symbol' as const, ...(layer !== 'body' && decoration), from: { data: dataName(layer, 'symbol') }, encode: { update: {
                     ...accessibility(layer),
                     x: { field: 'x' }, y: { field: 'y' }, size: { field: 'size' }, shape: { signal: "datum.symbol || 'circle'" }, fill: { field: 'fill' }, stroke: { field: 'stroke' }, strokeWidth: { field: 'strokeWidth' },
@@ -127,7 +140,7 @@ export function vegaSpec(scene: Scene, target: Target = 'svg'): Spec {
                     type: 'text' as const, from: { data: dataName(layer, slot) }, ...(slot === 'label' && { interactive: false }),
                     encode: { update: {
                         ...accessibility(layer),
-                        x: { field: 'x' }, y: { field: 'y' }, text: { field: 'text' }, fill: { field: 'fill' }, align: { field: 'align' },
+                        x: { field: 'x' }, y: { field: 'y' }, dy: { field: 'dy' }, text: { field: 'text' }, fill: { field: 'fill' }, align: { field: 'align' },
                         angle: { field: 'angle' }, fontSize: { field: 'fontSize' }, fontWeight: { field: 'fontWeight' },
                         font: { signal: "datum.font || 'system-ui, sans-serif'" }, opacity: { field: 'opacity' }, cursor: pointer,
                     } },
@@ -155,5 +168,5 @@ export async function sceneToSVG(scene: Scene): Promise<string> {
 
 /** A standalone Vega chart. Selection payloads may contain source columns the chart never displays. */
 export function exportVegaSpec(scene: Scene): Spec {
-    return vegaSpec({ ...scene, items: scene.items.map(({ selection, tooltip, sector, aria, ...paint }) => paint) }, 'export');
+    return vegaSpec({ ...scene, items: scene.items.map(({ selection, seriesSelection, tooltip, sector, aria, ...paint }) => paint) }, 'export');
 }

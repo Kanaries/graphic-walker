@@ -80,6 +80,9 @@ function readColor(color: string): ParsedColor {
     }
     return value;
 }
+export function isTransparent(fill: string): boolean {
+    return readColor(fill).transparent;
+}
 export function rgb(color: string): [number, number, number] {
     return readColor(color).channels;
 }

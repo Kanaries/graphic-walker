@@ -336,6 +336,30 @@ test('fractional repeated plots keep exact coordinates inside integral SVG cell 
     }
 });
 
+test('split text images keep the capped widths of two sparse bin branches', async () => {
+    const spec: WorksheetSpec = {
+        kind: 'worksheet', specVersion: 2, mark: 'text', text: 'sum',
+        columns: concat(field('x'), field('y')), rows: field('category'),
+        instances: {
+            ...fields(['category'], { sum: ['value', 'sum'] }),
+            x: { id: 'x', field: 'x', display: 'continuous', label: 'X', scale: 'bin' },
+            y: { id: 'y', field: 'y', display: 'continuous', label: 'Y', scale: 'bin' },
+        },
+    };
+    const plan = compileWorksheet(spec);
+    const rows = [0, 1, 600].map(n => ({ x: [n, n + 1], y: [n, n + 1], value: 12345, category: 'A' }));
+    const results = await executePlan(plan, reference(rows));
+    const m = buildModel(plan, results);
+    assert.ok(m.width <= 64_000);
+    const grid = await worksheetImageGrid(m, results, lightTheme, 'svg');
+    assert.equal(grid.charts.length, 2);
+    for (const cell of grid.charts) {
+        const body = plot(cell.data);
+        assert.ok(Math.abs(body.width - m.columns.groups[cell.colIndex].size) < 1e-6,
+            `exported ${body.width}px instead of ${m.columns.groups[cell.colIndex].size}px`);
+    }
+});
+
 test('a repeated sparse time group keeps its slot when the image contains only one cell', async () => {
     const plan = compileWorksheet({
         ...matrix, mark: 'boxplot', columns: field('category'), color: 'month', shareRawRows: true,
