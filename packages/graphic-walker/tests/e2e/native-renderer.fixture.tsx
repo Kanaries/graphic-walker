@@ -1,11 +1,10 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 // Use the published entry point, without manually importing or registering a renderer.
-import { GraphicWalker, PureRenderer, getComputation } from '@kanaries/graphic-walker';
+import { GraphicWalker, PureRenderer, getComputation, type VizSpecStore } from '@kanaries/graphic-walker';
 import type { IReactVegaHandler } from '../../src/vis/react-vega';
 import { emptyEncodings, emptyVisualConfig, emptyVisualLayout } from '../../src/utils/save';
 import type { IChart, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
-import type { VizSpecStore } from '../../src/store/visualSpecStore';
 
 /** Production-package editor with a controlled data source. */
 export interface ChartRequest {
@@ -16,6 +15,8 @@ export interface ChartRequest {
     geom?: string;
     scale?: IChart['layout']['scale'];
     map?: boolean;
+    useSvg?: boolean;
+    showActions?: boolean;
 }
 export interface RendererFixture {
     load(charts: ChartRequest[]): void;
@@ -23,6 +24,8 @@ export interface RendererFixture {
     saved(): IChart[];
     setRenderer(renderer: NonNullable<IChart['layout']['renderer']>): void;
     setMap(on: boolean): void;
+    setDisplay(option: 'useSvg' | 'showActions', on: boolean): void;
+    selected(): Record<string, unknown>;
     setGeom(geom: string): void;
     /** Makes every query fail from now on, or work again. */
     failQueries(on: boolean): void;
@@ -32,7 +35,7 @@ export interface RendererFixture {
         chartCount(): number;
         chartIndex(): number;
         openChart(index: number): void;
-        exportChart(): Promise<{ title: string; chartType?: string; images: number; data: string }>;
+        exportChart(): Promise<{ title: string; chartType?: string; images: number; data: string; surface?: string }>;
         exportChartList(): Promise<{ index: number; title: string; chartType?: string; images: number }[]>;
     };
 }
@@ -74,13 +77,15 @@ function chartOf(request: ChartRequest, index: number): IChart {
         },
         config: { ...emptyVisualConfig, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...emptyVisualLayout, ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
+        layout: { ...emptyVisualLayout, useSvg: request.useSvg, showActions: request.showActions ?? false, ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
 
 const params = new URLSearchParams(window.location.search);
 const pure = params.has('pure');
-const local = getComputation(data);
+const local = getComputation(params.has('long')
+    ? Array.from({ length: 80 }, (_, i) => ({ ...data[i % data.length], Region: 'Member ' + (100 + i), Sales: i + 1 }))
+    : data);
 const queries: IDataQueryPayload[] = [];
 let failing = false;
 const computation = async (payload: IDataQueryPayload) => {
@@ -105,6 +110,8 @@ window.gw = {
     load: (charts) => store().importCode(charts.map(chartOf)),
     saved: () => JSON.parse(JSON.stringify(store().exportCode())),
     setRenderer: (renderer) => store().setVisualLayout('renderer', renderer),
+    setDisplay: (option, on) => store().setVisualLayout(option, on),
+    selected: () => ({ ...store().selectedMarkObject }),
     setMap: (on) => store().setCoordSystem(on ? 'geographic' : 'generic'),
     setGeom: (geom) => store().setVisualConfig('geoms', [geom]),
     failQueries: (on) => void (failing = on),
@@ -114,7 +121,10 @@ window.gw = {
         chartCount: () => host().chartCount,
         chartIndex: () => host().chartIndex,
         openChart: (index) => host().openChart(index),
-        exportChart: async () => told(await host().exportChart('svg')),
+        exportChart: async () => {
+            const result = await host().exportChart('svg');
+            return { ...told(result), surface: result.charts[0]?.canvas()?.tagName.toLowerCase() };
+        },
         exportChartList: async () => {
             const list: { index: number; title: string; chartType?: string; images: number }[] = [];
             for await (const item of host().exportChartList('svg')) {

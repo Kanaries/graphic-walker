@@ -122,6 +122,19 @@
             "more": "分析更多字段"
         }
     },
+    "chart_actions": {
+        "trigger": "查看图表操作",
+        "svg": "保存为 SVG",
+        "png": "保存为 PNG",
+        "source": "查看源代码",
+        "compiled": "查看编译后的 Vega",
+        "editor": "在 Vega 编辑器中打开",
+        "confirm": "打开 Vega 编辑器会将此图表及其中展示的数值和标签发送到 vega.github.io。",
+        "send": "发送图表并打开",
+        "cancel": "取消",
+        "error": "图表操作失败",
+        "unavailable": "无法打开 Vega 编辑器。请确认浏览器允许弹出窗口后重试。"
+    },
     "chart_notice": {
         "unsupported_title": "暂不支持这种图表配置",
         "unsupported_desc": "请调整字段或图表类型。",

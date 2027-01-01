@@ -38,13 +38,20 @@ export function installNativeExport(
             if (!handle) throw new Error('The chart is not drawn yet.');
             const { width, height } = handle.size();
             const data = mode === 'svg' ? await handle.exportSVG() : await handle.exportPNG();
+            const canvas = () => {
+                const root = source.container.current;
+                // The toolbar also contains SVG icons. Only the live chart is a drawing surface.
+                const sheet = root?.querySelector('[data-testid="worksheet-scroll"]');
+                if (sheet) return sheet.querySelector<HTMLCanvasElement | SVGSVGElement>('canvas.marks, svg.marks');
+                return root?.querySelector('canvas') ?? root?.querySelector('svg') ?? null;
+            };
             return {
                 mode,
                 title: source.title || 'untitled',
                 combinedData: data,
                 nCols: 1,
                 nRows: 1,
-                charts: [{ rowIndex: 0, colIndex: 0, width, height, canvasWidth: width, canvasHeight: height, data, canvas: () => source.container.current?.querySelector('canvas') ?? null }],
+                charts: [{ rowIndex: 0, colIndex: 0, width, height, canvasWidth: width, canvasHeight: height, data, canvas }],
                 container: () => source.container.current,
                 chartType: 'worksheet',
             };

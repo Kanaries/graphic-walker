@@ -6,6 +6,7 @@ import { toWorkflow } from '../../utils/workflow';
 import { chartToWorksheet } from './adapter';
 import { composeWorkflow, drawnAtGrain, splitWorkflow, type Around } from './having';
 import { chartFormats } from './formats';
+import { WorksheetActions } from './actions';
 
 /** Red, green, blue and alpha of a CSS rgb(), rgba() or #rrggbb color. Alpha is 1 where the color names none. */
 function channels(color: string): [number, number, number, number] {
@@ -96,7 +97,7 @@ function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onE
     useEffect(() => { if (dropped) console.info(`[worksheet renderer] ${dropped}`); }, [dropped]);
     const host = useRef<HTMLDivElement>(null);
     const surface = useSurface(host, colors.dark ? darkTheme.paper : lightTheme.paper);
-    // The canvas paints the surface color itself, or the chart's own background over it, so it blends in.
+    // The view paints the surface color itself, or the chart's own background over it, so it blends in.
     // Text and rules follow how bright that is; marks follow the editor's theme, primary color and palette.
     const theme = useMemo<Theme>(() => {
         const paper = over(colors.background, surface);
@@ -126,11 +127,12 @@ function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onE
         observer.observe(element);
         return () => observer.disconnect();
     }, [fill]);
-    // Nothing but the chart is drawn here. What the adapter left out is listed in adapted.notes
-    // and covered by the adapter tests; the editor has no place for it next to the chart yet.
+    const { useSvg, showActions } = chart.layout;
+    const renderer = useSvg ? 'svg' : 'canvas';
     return (
-        <div ref={host} style={{ height: '100%', padding: 8, color: theme.text, overflow: 'hidden', boxSizing: 'border-box' }}>
-            {spec ? <Worksheet ref={sheet} spec={spec} computation={run} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
+        <div ref={host} style={{ position: 'relative', height: '100%', padding: showActions ? '8px 44px 8px 8px' : 8, color: theme.text, overflow: 'hidden', boxSizing: 'border-box' }}>
+            {showActions && spec && <WorksheetActions key={chart.visId} sheet={sheet} spec={spec} renderer={renderer} />}
+            {spec ? <Worksheet ref={sheet} spec={spec} renderer={renderer} computation={run} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
                 onError={(message) => { if (message) onError(message); }}
                 onWarningsChange={(warnings) => {
                     for (const warning of warnings) {

@@ -123,6 +123,19 @@
             "more": "Analyze more fields"
         }
     },
+    "chart_actions": {
+        "trigger": "Click to view actions",
+        "svg": "Save as SVG",
+        "png": "Save as PNG",
+        "source": "View Source",
+        "compiled": "View Compiled Vega",
+        "editor": "Open in Vega Editor",
+        "confirm": "Opening Vega Editor sends this chart, including its plotted values and labels, to vega.github.io.",
+        "send": "Send chart and open",
+        "cancel": "Cancel",
+        "error": "Chart action failed",
+        "unavailable": "Could not open Vega Editor. Check that pop-ups are allowed and try again."
+    },
     "chart_notice": {
         "unsupported_title": "This chart configuration is not supported yet",
         "unsupported_desc": "Adjust the fields or chart type to continue.",
