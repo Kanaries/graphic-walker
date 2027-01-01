@@ -8,6 +8,7 @@ import { chartToWorksheet, markFields } from './adapter';
 import { composeWorkflow, drawnAtGrain, splitWorkflow } from './having';
 import { chartFormats } from './formats';
 import { chartColorScale } from './colorScale';
+import { chartChannelScales, scaleKey } from './channelScales';
 import ChartNotice from '../chartNotice';
 import { WorksheetActions } from './actions';
 
@@ -57,14 +58,19 @@ function useSurface(host: RefObject<HTMLElement | null>, fallback: string): stri
  * builder; only the grouping step comes from the worksheet, which asks for one result
  * per grain it draws.
  */
-function NativeWorksheet({ chart, fields, computation, colors, colorScale, locale, fill, onError, handle, onStatusChange, onMarkClick }: NativeRendererProps) {
+function NativeWorksheet({ chart, fields, computation, colors, colorScale, channelScales, locale, fill, onError, handle, onStatusChange, onMarkClick }: NativeRendererProps) {
     const adapted = useMemo(() => chartToWorksheet(chart), [chart]);
     // In the fixed and full layout modes the whole sheet is scaled to the box the editor gives it. In the auto
     // mode only the value axes take up the room of the chart area, and a sheet that is too large scrolls.
     const spec = useMemo(() => adapted.spec && (fill ? { ...adapted.spec, fit: 'both' as const } : { ...adapted.spec, stretch: 'both' as const }), [adapted.spec, fill]);
     // Inline objects are commonly reconstructed by a host on each render.
-    const scaleKey = typeof colorScale === 'function' ? colorScale : JSON.stringify(colorScale);
-    const scale = useMemo(() => chartColorScale(chart, spec, colorScale, colors.dark ? 'dark' : 'light'), [chart, spec, scaleKey, colors.dark]);
+    const appearance = colors.dark ? 'dark' : 'light';
+    const scale = useMemo(() => chartColorScale(chart, spec, colorScale, appearance), [chart, spec, scaleKey(colorScale), appearance]);
+    const resolve = useMemo(() => chartChannelScales(chart, channelScales, appearance), [
+        chart, appearance, scaleKey(channelScales?.row), scaleKey(channelScales?.column),
+        scaleKey(channelScales?.size), scaleKey(channelScales?.opacity),
+        scaleKey(channelScales?.theta), scaleKey(channelScales?.radius),
+    ]);
     const aggregated = chart.config.defaultAggregated;
     // Everything the editor would run before its own view step: row filters, computed fields, filters on
     // those. The aggregate expressions as it would send them. And what it would run after: filters on
@@ -141,7 +147,7 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, local
     return (
         <div ref={host} style={{ position: 'relative', height: '100%', padding: showActions ? '8px 44px 8px 8px' : 8, color: theme.text, overflow: 'hidden', boxSizing: 'border-box' }}>
             {showActions && spec && <WorksheetActions key={chart.visId} sheet={sheet} spec={spec} renderer={renderer} />}
-            {spec ? <Worksheet ref={sheet} spec={spec} renderer={renderer} computation={run} colorScale={scale} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
+            {spec ? <Worksheet ref={sheet} spec={spec} renderer={renderer} computation={run} colorScale={scale} channelScales={resolve} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
                 renderColorError={(reason, retry) => <ChartNotice notice={{ state: 'failed', reason }} onRetry={retry} />}
                 onError={(message) => { if (message) onError(message); }}
                 onWarningsChange={(warnings) => {

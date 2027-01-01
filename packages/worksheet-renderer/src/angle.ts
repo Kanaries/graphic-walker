@@ -1,4 +1,4 @@
-import { compareCategory, compareValue, isBin, valueKey } from './keys';
+import { compareCategory, compareValue, isBin, orderedMembers, valueKey } from './keys';
 import { fieldTime, periodEnd } from './time';
 import { position as scaled } from './warp';
 import type { FieldInstance, PaneMark, PolarScaleOptions, Row, Value } from './types';
@@ -61,7 +61,8 @@ export function angleDomain(field: FieldInstance, options?: PolarScaleOptions) {
         },
         resolve(): AnglePosition {
             if (members) {
-                const slots = new Map([...members.values()].sort(compareCategory).map((value, i) => [valueKey(value), i]));
+                const domain = options?.members ? orderedMembers(options.members, members) : [...members.values()].sort(compareCategory);
+                const slots = new Map(domain.map((value, i) => [valueKey(value), i]));
                 return record => {
                     const i = slots.get(valueKey(record[field.field]))!;
                     return { start: i / slots.size, end: (i + 1) / slots.size };

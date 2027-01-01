@@ -51,7 +51,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 // The saved Vega charts use a 20 px default step. A point's size is its area,
 // a bar uses the step minus one pixel, and a line uses a stroke width.
 // Only fill in a missing endpoint when the user supplied the other one.
-function sizeRange(mark: WorksheetSpec['mark'], zero: boolean): [number, number] {
+export function sizeRange(mark: WorksheetSpec['mark'], zero: boolean): [number, number] {
     switch (mark) {
         case 'bar': case 'tick': case 'boxplot': return [zero ? 0 : 2, 19];
         case 'line': case 'trail': return [zero ? 0 : 1, 4];

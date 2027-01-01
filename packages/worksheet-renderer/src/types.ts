@@ -52,6 +52,8 @@ export interface ScaleOptions {
      * the length of a tick, the width of a line, the font size of text.
      */
     range?: [number, number];
+    /** Explicit member order for a discrete channel, including unobserved members. */
+    members?: Value[];
     /** Each populated pane gets its own members or numeric range and a labelled legend. */
     independent?: boolean;
 }
@@ -258,7 +260,17 @@ export interface Ranking {
     direction: 'ascending' | 'descending';
     taskId: string;
 }
+/** Resolve host settings after executing the query. Values include duplicates
+ * and use the result alias of the exact measure, also on repeated shelves. */
+export type ScaleResolver = (
+    spec: WorksheetSpec,
+    axes: { rows: FieldInstance[]; columns: FieldInstance[] },
+    values: (field: FieldInstance) => Value[]
+) => Pick<WorksheetSpec, 'scales' | 'views' | 'order'> & { axisScales?: Record<string, AxisScaleOptions> };
+
 export interface Plan {
+    /** Position settings specific to one measure on a repeated shelf. */
+    axisScales?: Record<string, AxisScaleOptions>;
     /** Bound to the query result, so resizing, scrolling and image exports share the same mapping. */
     colorMapping?: ColorMapping;
     spec: WorksheetSpec;

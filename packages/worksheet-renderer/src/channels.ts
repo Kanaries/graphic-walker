@@ -1,7 +1,25 @@
 import { valueKey } from './keys';
 import { positionValue } from './time';
-import { resultKey, type ColorScale, type FieldInstance, type Pane, type Row, type Value, type WorksheetSpec } from './types';
+import { resultKey, type ColorScale, type AxisBranch, type FieldInstance, type Pane, type Plan, type Row, type ScaleResolver, type Value, type WorksheetSpec } from './types';
 import { position, type ScaleType } from './warp';
+
+/** Resolve only against the plotted tasks. Ranking queries can have a
+ * different grain, and several bindings may reuse a single raw projection. */
+export function withChannelScales(plan: Plan, results: ReadonlyMap<string, Row[]>, resolve?: ScaleResolver): Plan {
+    if (!resolve) return plan;
+    const positions = (branches: AxisBranch[]) => branches.flatMap(b => b.position ? [b.position] : []);
+    const axes = { rows: positions(plan.rows), columns: positions(plan.columns) };
+    const fields = new Set([...axes.rows, ...axes.columns]);
+    const values = (field: FieldInstance) => {
+        const ids = new Set(plan.bindings
+            .filter(b => !fields.has(field) || b.row.position === field || b.column.position === field)
+            .map(b => b.taskId));
+        const key = resultKey(field);
+        return [...ids].flatMap(id => (results.get(id) ?? []).map(row => row[key]));
+    };
+    const { axisScales, ...settings } = resolve(plan.spec, axes, values);
+    return { ...plan, axisScales, spec: { ...plan.spec, ...settings } };
+}
 
 /**
  * Shape has members. For size and opacity, a discrete field has members, ranked in value order; a

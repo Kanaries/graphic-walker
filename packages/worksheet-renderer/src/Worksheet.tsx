@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { parse, View } from 'vega';
+import { withChannelScales } from './channels';
 import { darkTheme, lightTheme, withColorScale, type Theme } from './color';
 import { compileWorksheet, executePlan } from './compiler';
 import { planQueryKey } from './keys';
@@ -11,7 +12,7 @@ import { buildScene, type Primitive, type Scene } from './scene';
 import { exportVegaSpec, sceneData, vegaSpec } from './vegaBackend';
 import { WorksheetExportError, worksheetImage, worksheetImageGrid, worksheetImageScene, worksheetImageSize, type WorksheetImageGrid } from './imageExport';
 import { resultTables, type ResultTable } from './export';
-import type { ColorSource, Computation, MarkQuery, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
+import type { ColorSource, Computation, MarkQuery, Row, ScaleResolver, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
 export interface WorksheetHandle {
     /** The whole sheet, not only the part in the window, with headers, axes and legend. */
@@ -42,6 +43,8 @@ export interface WorksheetProps {
     computation: Computation;
     /** A palette or a function of the color field's values in query order. */
     colorScale?: ColorSource;
+    /** Resolve position, size, opacity and polar scales without changing the query. */
+    channelScales?: ScaleResolver;
     /** A palette error can be corrected or retried without remounting the sheet or repeating its query. */
     renderColorError?: (message: string, retry: () => void) => React.ReactNode;
     /**
@@ -189,7 +192,7 @@ function selectionText(selection: ReadonlyMap<string, Selection>): string {
     }, 2);
 }
 
-export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, renderer = 'canvas', computation, colorScale, renderColorError, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
+export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, renderer = 'canvas', computation, colorScale, channelScales, renderColorError, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
     const theme = useMemo<Theme>(() => themeProp === 'light' ? lightTheme : themeProp === 'dark' ? darkTheme : themeProp,
         [typeof themeProp === 'string' ? themeProp : JSON.stringify(themeProp)]);
     const compiled = useMemo(() => {
@@ -219,11 +222,6 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     // Axis ranges the viewer zoomed or panned to. They belong to one set of queries and go when it changes.
     const [zoom, setZoom] = useState<Zoom>({});
     useEffect(() => setZoom({}), [queryKey]);
-    // Editing a fixed range does not change the query. Only discard the
-    // affected interaction ranges, preserving zoom on the other shelf.
-    const xSettings = JSON.stringify(spec.scales?.columns), ySettings = JSON.stringify(spec.scales?.rows);
-    useEffect(() => setZoom(current => withoutAxis(current, 'x')), [xSettings]);
-    useEffect(() => setZoom(current => withoutAxis(current, 'y')), [ySettings]);
     useEffect(() => { if (!zoomable) setZoom({}); }, [zoomable]);
     useEffect(() => {
         const plan = latestPlan.current;
@@ -258,13 +256,36 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const scrollbar = stretch ? viewport.bar : 0;
     // Row headers get at most 40% of the window. Rounded so that dragging a window edge does not rebuild the layout on every pixel.
     const headerWidth = Math.max(96, Math.round(viewport.width * 0.4 / 24) * 24);
-    // Resolve once per result and color setting, independently of layout and zoom.
+    // Resolve once per result and scale setting, independently of layout and zoom.
     const [colorAttempt, retryColor] = useState(0);
     const colored = useMemo(() => {
         if (!compiled.plan || result?.key !== queryKey || !result.data) return undefined;
-        try { return { plan: withColorScale(compiled.plan, result.data, colorScale), error: '' }; }
+        try {
+            const plan = withChannelScales(compiled.plan, result.data, channelScales);
+            return { plan: withColorScale(plan, result.data, colorScale), error: '' };
+        }
         catch (error) { return { plan: undefined, error: message(error) }; }
-    }, [compiled.plan, result, queryKey, colorScale, colorAttempt]);
+    }, [compiled.plan, result, queryKey, colorScale, channelScales, colorAttempt]);
+    // Editing a fixed range does not change the query. Compare the resolved
+    // bounds per shelf so an equivalent inline callback preserves both zooms.
+    const settings = (shelf: 'rows' | 'columns') => {
+        const plan = colored?.plan;
+        const saved = spec.scales?.[shelf];
+        return JSON.stringify(plan?.[shelf].map(({ position }) =>
+            (position && plan.axisScales?.[position.id]) ?? saved
+        ));
+    };
+    const xSettings = settings('columns'), ySettings = settings('rows');
+    const lastSettings = useRef({ x: xSettings, y: ySettings });
+    useEffect(() => {
+        // A failed callback temporarily has no plan. A retry with the same
+        // bounds should return the viewer to the same part of their chart.
+        if (!xSettings || !ySettings) return;
+        const { x, y } = lastSettings.current;
+        lastSettings.current = { x: xSettings, y: ySettings };
+        if (x !== xSettings) setZoom(current => withoutAxis(current, 'x'));
+        if (y !== ySettings) setZoom(current => withoutAxis(current, 'y'));
+    }, [xSettings, ySettings]);
     // A palette change can repaint the same result without starting a new
     // rendering/idle cycle. Hosts may create an inline palette on each status.
     const layout = useMemo(() => ({

@@ -1,7 +1,7 @@
 import { colorValue } from './color';
 import { polarOrder } from './angle';
 import { placeArcs } from './polar';
-import { compareCategory, compareValue, isBin, isStructured, pathKey, typed, valueKey } from './keys';
+import { compareCategory, compareValue, isBin, isStructured, orderedMembers, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { axisOutput, buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, valueAt, warp } from './warp';
@@ -321,15 +321,15 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     const extents = new Map<string, [number, number]>();
     // A log axis can show one sign. Keep the negative extent separately until every
     // pane sharing this scale has contributed, so the choice is independent of row order.
-    const logs = new Map<string, { field: string; label: string; extent: [number, number]; zero: number; negative: number; positive: number }>();
+    const logs = new Map<string, { id: string; field: string; label: string; extent: [number, number]; zero: number; negative: number; positive: number }>();
     const positions = new Map<string, Set<number>>();
     const narrowWidths = new Map<string, number>();
     const boxes = plan.spec.mark === 'boxplot';
     const modes = new Map<string, 'stack' | 'none' | 'normalize' | 'center'>();
     const stackPrefix = plan.spec.stack === 'normalize' ? 'share|' : plan.spec.stack === 'center' ? 'center|' : '';
     // A time axis uses display timestamps as bounds and always has linear spacing.
-    const options = plan.spec.scales?.[axis === 'x' ? 'columns' : 'rows'];
-    const pixelRange = options?.range?.some(Number.isFinite);
+    const shelf = plan.spec.scales?.[axis === 'x' ? 'columns' : 'rows'];
+    const settings = (id: string) => plan.axisScales?.[id] ?? shelf;
     for (const pane of panes) {
         const group = axis === 'x' ? pane.column : pane.row;
         const f = group.branch.position;
@@ -357,8 +357,10 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             group.push({ leaf, key, pane });
             byLeaf.set(leaf, group);
         }
+        const options = settings(f.id);
+        const pixelRange = options?.range?.some(Number.isFinite);
         const log = !time && options?.type === 'log' ? logs.get(key) ?? {
-            field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
+            id: f.id, field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
         } : undefined;
         let populated = false;
         // A known position preserves a line gap or the spacing of an interval with no length.
@@ -462,6 +464,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         if (invalid) warnings.push({ code: 'axis-value-omitted', axis, field, label, reason: time ? 'invalid-date' : 'invalid-number', count: invalid });
     }
     for (const [key, log] of logs) {
+        const options = settings(log.id);
         // A maximum at or below zero excludes positives. A negative minimum alone
         // does not: mixed data and other measures sharing the shelf still prefer positives.
         const noPositive = extents.get(key)![1] === -Infinity;
@@ -473,6 +476,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         }
     }
     return () => { for (const { leaf, key, pane } of targets) {
+        const options = settings(leaf.branch.position!.id);
         const time = leaf.branch.position!.scale === 'time';
         let [min, max] = extents.get(key) ?? [0, 1];
         const empty = min > max || omissions.get(leaf.branch.position!.id)?.hasValue === false;
@@ -1003,7 +1007,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
     const palette = source?.colors ?? (color?.display === 'discrete' ? mapping?.domain ?? members : []);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
-        const scale: ChannelScale = span.discrete ? { field: span.field, members: [...span.members.values()].sort(categoryOrder) }
+        const scale: ChannelScale = span.discrete ? { field: span.field, members: options?.members ? orderedMembers(options.members, span.members) : [...span.members.values()].sort(categoryOrder) }
             : { field: span.field, ...continuousRange(span.field, span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
@@ -1110,6 +1114,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
             if (channel === 'shape' && !viewSpec(spec, pane.row.branch, pane.column.branch).shape) continue;
             if (channel === 'shape' || field.display === 'discrete') {
                 if (channel === 'color' && mapping?.domain) continue;
+                if ((channel === 'size' || channel === 'opacity') && spec.scales[channel]?.members) continue;
                 const members = new Map<string, Value>();
                 const key = resultKey(field);
                 for (const record of pane.records) {

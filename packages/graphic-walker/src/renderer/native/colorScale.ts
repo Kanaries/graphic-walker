@@ -23,7 +23,7 @@ function painted(field: IViewField): ColorMapping | undefined {
     if (colors.size) return { domain: [...colors.keys()], range: [...colors.values()] };
 }
 
-function bound(value: unknown, temporal: boolean): number | undefined {
+export function bound(value: unknown, temporal: boolean): number | undefined {
     if (value == null || (typeof value === 'string' && !value.trim())) return;
     const n = temporal && typeof value === 'string' ? Date.parse(value) : Number(value);
     return Number.isFinite(n) && (!temporal || Math.abs(n) <= 8.64e15) ? n : undefined;

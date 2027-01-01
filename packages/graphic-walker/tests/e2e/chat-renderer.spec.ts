@@ -156,6 +156,30 @@ test('a pending map cannot mount the previous Vega chart as a native preview or 
     await expect(sheet(page)).toHaveCount(0);
 });
 
+test('a native preview receives the same host scales as its editor chart', async ({ page }) => {
+    await ask(page, 'native&palette');
+    const bars = sheet(page).locator('svg .mark-rect').nth(1).locator('path');
+    await expect(bars).toHaveCount(2);
+    const count = await queries(page);
+    await page.evaluate(() => window.gw.setScales({
+        color: { domain: ['East', 'West'], range: ['#114466', '#bb6622'] },
+        column: ({ values }) => {
+            document.body.dataset.previewValues = JSON.stringify(values);
+            return { domain: [0, 100], range: [0, 200] };
+        },
+    }));
+    const values = () => page.evaluate(() => JSON.parse(document.body.dataset.previewValues ?? 'null'));
+    await expect.poll(values).toEqual([47, 28]);
+    await expect.poll(() => bars.evaluateAll(nodes => nodes.map(n => (n as SVGGraphicsElement).getBBox().width))).toEqual([94, 56]);
+    await expect(bars.first()).toHaveCSS('fill', 'rgb(17, 68, 102)');
+    await expect(bars.last()).toHaveCSS('fill', 'rgb(187, 102, 34)');
+    expect(await queries(page)).toBe(count);
+    await page.evaluate(() => { delete document.body.dataset.previewValues; });
+    await editor(page).click();
+    await expect.poll(values).toEqual([47, 28]);
+    await expect.poll(() => status(page)).toBe('idle');
+});
+
 test('a chat preview and its editor use the same host color scale', async ({ page }) => {
     await ask(page, 'native&palette');
     const bars = sheet(page).locator('svg .mark-rect').nth(1).locator('path');

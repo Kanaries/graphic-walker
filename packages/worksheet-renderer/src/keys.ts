@@ -51,6 +51,13 @@ export function typed(value: Value): [string, string | number | boolean | null] 
     return [typeof value, value];
 }
 export const valueKey = (value: Value) => JSON.stringify(typed(value));
+/** Host domains fix the first slots. Append unlisted observations once per
+ * typed value, even for independently decoded bins and dates. */
+export function orderedMembers(domain: Value[], observed: Map<string, Value>): Value[] {
+    const result = new Map(domain.map(value => [valueKey(value), value]));
+    for (const [key, value] of observed) if (!result.has(key)) result.set(key, value);
+    return [...result.values()];
+}
 export const pathKey = (axis: 'row' | 'column', path: PathPart[]) => JSON.stringify([axis, path.map(p => [p.instanceId, typed(p.value)])]);
 // Without a sheet's formats to go by, as in an error message.
 const rangeNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
