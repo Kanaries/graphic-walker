@@ -35,10 +35,18 @@ test('editing a time range recovers from invalid bounds and resets interactive z
     await expect.poll(plot).toHaveLength(7);
     const initial = await plot();
     const area = (await canvas.boundingBox())!;
-    await canvas.dispatchEvent('wheel', { clientX: area.x + area.width * 0.6, clientY: area.y + area.height / 2, deltaY: -550, deltaMode: 0 });
+    await canvas.dispatchEvent('wheel', { clientX: area.x + area.width * 0.6, clientY: area.y + area.height / 2, deltaY: 350, deltaMode: 0 });
     await expect.poll(plot).not.toEqual(initial);
+    const zoomed = await plot();
     await dates(2026, 2027);
     await expect.poll(plot).toHaveLength(0);
     await dates(2023, 2025);
+    await expect.poll(plot).toHaveLength(7);
+    // The date range replaces X zoom without undoing the zoom on Sales.
+    const coordinates = (marks: (string | null)[], index: number) => marks.map(m => Number(m?.match(/translate\(([^,]+),([^)]+)\)/)?.[index]));
+    const restored = await plot();
+    expect(coordinates(restored, 2)).toEqual(coordinates(zoomed, 2));
+    expect(coordinates(restored, 1)).not.toEqual(coordinates(zoomed, 1));
+    await canvas.dispatchEvent('dblclick', { clientX: area.x + area.width * 0.6, clientY: area.y + area.height / 2 });
     await expect.poll(plot).toEqual(initial);
 });

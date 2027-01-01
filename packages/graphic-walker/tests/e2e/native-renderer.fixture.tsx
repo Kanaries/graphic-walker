@@ -72,6 +72,7 @@ const data: IRow[] = [
 function chartOf(request: ChartRequest, index: number): IChart {
     const pick = (ids: string[] = []) => ids.map((id) => byId.get(id)!);
     const { renderer, ...layout } = emptyVisualLayout;
+    if (params.has('dates')) layout.interactiveScale = true;
     return {
         visId: `chart-${index}`,
         name: request.name,
@@ -81,7 +82,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...layout, ...(params.has('dates') && { interactiveScale: true }), ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
+        layout: { ...layout, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
 

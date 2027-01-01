@@ -53,6 +53,15 @@ export function panned(leaf: AxisLeaf, from: readonly [number, number], pixels: 
     const low = to(from[0]), high = to(from[1]), shift = -pixels / inner(leaf) * (high - low);
     return [back(low + shift), back(high + shift)];
 }
+/** Remove the per-pane and shared overrides on a single shelf. */
+export function withoutAxis(zoom: Zoom, axis: 'x' | 'y'): Zoom {
+    const keys = Object.keys(zoom).filter(key => key.startsWith(axis + '|'));
+    if (!keys.length) return zoom;
+    const remaining = { ...zoom };
+    for (const key of keys) delete remaining[key];
+    return remaining;
+}
+
 /** `zoom` with the range of one axis replaced. Returning to the range the data asks for drops the entry. */
 export function withRange(zoom: Zoom, leaf: AxisLeaf, range: [number, number]): Zoom {
     const { key, full } = leaf.scale!;

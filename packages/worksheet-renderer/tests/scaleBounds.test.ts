@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileWorksheet, executePlan } from '../src/compiler';
-import { zoomed } from '../src/zoom';
+import { panned, withoutAxis, zoomed } from '../src/zoom';
 import { buildModel } from '../src/model';
 import { field, nest, type WorksheetSpec } from '../src/types';
 import { fields, model, reference } from './helpers';
@@ -40,6 +40,13 @@ test('descending time axes keep calendar ticks in screen order through zoom and 
     assert.deepEqual(range, [start + 6 * day, start + 2 * day]);
     const zoom = buildModel(plan, result, undefined, undefined, { [scale.key!]: range });
     assert.deepEqual(zoom.panes[0].xDomain, range);
+    const shifted = panned(leaf, range, 5);
+    assert.ok(shifted[0] > range[0] && shifted[1] > range[1]);
+    assert.equal(shifted[0] - shifted[1], 4 * day);
+    const original = { 'x|date': range, 'y|sales': [0, 50] as const };
+    const remaining = withoutAxis(original, 'x');
+    assert.deepEqual(remaining, { 'y|sales': [0, 50] });
+    assert.equal(withoutAxis(remaining, 'x'), remaining);
 });
 
 test('unrepresentable date settings leave a usable chart at its data extent', async () => {

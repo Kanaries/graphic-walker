@@ -7,7 +7,7 @@ import { defaultFont, setTextMeasure } from './layout';
 import type { Formats } from './formats';
 import { memberLabel } from './time';
 import { buildModel, type Zoom } from './model';
-import { axesAt, panned, withRange, zoomed } from './zoom';
+import { withoutAxis, axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
 import { sceneData, vegaSpec } from './vegaBackend';
 import { worksheetImage, worksheetImageGrid, worksheetImageSize, type WorksheetImageGrid } from './imageExport';
@@ -157,10 +157,12 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const select = (next: ReadonlyMap<string, Selection>) => { setSelection(next); notify.current?.([...next.values()]); };
     // Axis ranges the viewer zoomed or panned to. They belong to one set of queries and go when it changes.
     const [zoom, setZoom] = useState<Zoom>({});
-    // Editing a fixed axis range does not change the query. Discard a previous
-    // interaction range so it cannot hide the new bounds.
-    const axisSettings = JSON.stringify([spec.scales?.rows, spec.scales?.columns]);
-    useEffect(() => setZoom({}), [queryKey, axisSettings]);
+    useEffect(() => setZoom({}), [queryKey]);
+    // Editing a fixed range does not change the query. Only discard the
+    // affected interaction ranges, preserving zoom on the other shelf.
+    const xSettings = JSON.stringify(spec.scales?.columns), ySettings = JSON.stringify(spec.scales?.rows);
+    useEffect(() => setZoom(current => withoutAxis(current, 'x')), [xSettings]);
+    useEffect(() => setZoom(current => withoutAxis(current, 'y')), [ySettings]);
     useEffect(() => { if (!zoomable) setZoom({}); }, [zoomable]);
     useEffect(() => {
         const plan = latestPlan.current;
