@@ -5,7 +5,7 @@ import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
-import { memberLabel, periodEnd, positionValue, timeLabel, timeScale } from './time';
+import { memberLabel, periodEnd, periodSamples, positionValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
 import { groupsMarks, resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
@@ -488,7 +488,10 @@ function continuousRange(field: FieldInstance, extent: [number, number], options
     const type = field.scale !== 'time' && options?.type && options.type !== 'linear' ? options.type : undefined;
     // A log range needs a positive start.
     if (type === 'log' && !(low > 0) && high > 0) low = high / 1000;
-    return { domain: Number.isFinite(low) && Number.isFinite(high) && low <= high ? [low, high] : undefined, ...(type ? { type } : {}), ...(fixed ? { fixed } : {}) };
+    // A manual bound can pass the far end of the data. Keep that reversed domain
+    // distinct from the invalid extent of an entirely missing field.
+    const valid = Number.isFinite(low) && Number.isFinite(high) && (type !== 'log' || (low < 0 ? high < 0 : low > 0 && high > 0));
+    return { domain: valid ? [low, high] : undefined, ...(type ? { type } : {}), ...(fixed ? { fixed } : {}) };
 }
 
 // What explains each channel, in the order the strip shows it: color, size, opacity, shape.
@@ -518,7 +521,8 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
             // The ends of the range and the middle are enough to read a size or an opacity against.
             const [low, high] = scale.domain;
             const own = spec.scales?.[channel as 'size' | 'opacity']?.independent;
-            const samples = own ? [0, 1] : low === high ? [low] : [low, (low + high) / 2, high];
+            const samples = own ? [0, 1] : scale.field.timeUnit ? periodSamples(low, high, scale.field.timeUnit)
+                : low === high ? [low] : [low, low / 2 + high / 2, high];
             list(channel, scale.field.label, own ? samples.map((level, i) => ({ label: ends[i], level }))
                 : labels(scale.field, samples).map((label, i) => ({ label, level: levelOf(scale, samples[i], channel === 'size') })), channel === 'size' ? 22 : 18);
         }

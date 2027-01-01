@@ -113,9 +113,11 @@ test('drilled dates use the distance between calendar periods and still group th
             { type: 'field', value: 'Date' }, { type: 'value', value: timeUnit }, { type: 'offset', value: 0 },
         ] },
     });
-    const result = (period: typeof cat) => drawn(chart({
+    const result = (period: typeof cat, records = data) => drawn(chart({
         columns: [cat], rows: [sales], ...channels(period), dimensions: [date, period, cat], measures: [sales],
-    }, { geoms: ['circle'], timezoneDisplayOffset: 0 }), data);
+    }, { geoms: ['circle'], timezoneDisplayOffset: 0 }), records);
+    const adjacent = await result(drill('month'), data.slice(0, 2));
+    for (const legend of adjacent.model.legends) expect(legend.entries.map(e => e.label)).toEqual(['2024-01', '2024-02']);
     const month = await result(drill('month'));
     expect(month.plan.tasks[0].groupBy).toEqual(['Cat', 'Period']);
     expect(spacing(points(month.model).map(p => p.size!))).toBeCloseTo(31 / 91, 10);
@@ -132,4 +134,15 @@ test('drilled dates use the distance between calendar periods and still group th
         expect(p.size).toBe(134);
         expect(p.fill).toBe('rgb(117,148,196)');
     }
+});
+
+test.each([
+    [{ domainMin: 5 }, [5, 4]],
+    [{ domainMax: 0 }, [1, 0]],
+    [{ domainMin: 4, domainMax: 1 }, [4, 1]],
+] as const)('explicit descending color bounds %o preserve a continuous scale', async (bounds, domain) => {
+    const c = chart({ columns: [cat], rows: [sales], color: [quantity] }, { geoms: ['point'] }, { scale: { color: bounds } });
+    const { model } = await drawn(c, data);
+    expect(model.colorScale?.domain).toEqual(domain);
+    expect(model.legends[0].entries.map(e => e.label)).toEqual(domain.map(String));
 });
