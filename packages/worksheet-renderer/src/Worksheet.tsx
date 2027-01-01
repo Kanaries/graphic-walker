@@ -15,6 +15,8 @@ import { resultTables, type ResultTable } from './export';
 import type { ColorSource, Computation, MarkQuery, Row, ScaleResolver, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
 export interface WorksheetHandle {
+    /** Return keyboard focus to the scrollable chart after a nearby control closes. */
+    focus?(options?: FocusOptions): void;
     /** The whole sheet, not only the part in the window, with headers, axes and legend. */
     exportSVG(): Promise<string>;
     /**
@@ -52,6 +54,8 @@ export interface WorksheetProps {
      * that is fitted or stretched in height takes all of it.
      */
     height?: number;
+    /** Available chart area before host controls take up space. Image exports default to the live chart size. */
+    exportSize?: { width: number; height: number };
     /** Called with every selected mark. Click selects one, Ctrl or Cmd click adds or removes, a click on empty space or Escape clears. */
     onSelectionChange?: (selections: Selection[]) => void;
     /**
@@ -192,7 +196,7 @@ function selectionText(selection: ReadonlyMap<string, Selection>): string {
     }, 2);
 }
 
-export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, renderer = 'canvas', computation, colorScale, channelScales, renderColorError, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
+export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, renderer = 'canvas', computation, colorScale, channelScales, renderColorError, height = 570, exportSize, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
     const theme = useMemo<Theme>(() => themeProp === 'light' ? lightTheme : themeProp === 'dark' ? darkTheme : themeProp,
         [typeof themeProp === 'string' ? themeProp : JSON.stringify(themeProp)]);
     const compiled = useMemo(() => {
@@ -244,7 +248,9 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const fit = compiled.plan?.spec.fit;
     const stretch = fit ? undefined : compiled.plan?.spec.stretch;
     // A stretched sheet decides for itself where scroll bars come, so it is told the window without them.
-    const targetWidth = stretch ? viewport.outer : fit === 'width' || fit === 'both' ? viewport.width : 0;
+    const layoutWidth = (outer: number, content: number) => stretch ? outer : fit === 'width' || fit === 'both' ? content : 0;
+    const targetWidth = layoutWidth(viewport.outer, viewport.width);
+    const layoutHeight = (size: number) => stretch ? size - (compact ? 0 : 2) : fit === 'height' || fit === 'both' ? size - 2 : 0;
     // Reserving the link bar changes tick density and the width of the y
     // labels. Keep the reservation for this host size and query so that a
     // narrower set of ticks cannot immediately switch the bar off again.
@@ -252,10 +258,11 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         [height, viewport.outer, viewport.bar, compact, result, compiled.plan, theme.font]);
     const [reserved, reserve] = useState<typeof legendSpace>();
     const legendBar = reserved === legendSpace ? legendSpace.height : 0;
-    const targetHeight = stretch ? height - legendBar - (compact ? 0 : 2) : fit === 'height' || fit === 'both' ? height - legendBar - 2 : 0;
+    const targetHeight = layoutHeight(height - legendBar);
     const scrollbar = stretch ? viewport.bar : 0;
     // Row headers get at most 40% of the window. Rounded so that dragging a window edge does not rebuild the layout on every pixel.
-    const headerWidth = Math.max(96, Math.round(viewport.width * 0.4 / 24) * 24);
+    const headerLimit = (width: number) => Math.max(96, Math.round(width * 0.4 / 24) * 24);
+    const headerWidth = headerLimit(viewport.width);
     // Resolve once per result and scale setting, independently of layout and zoom.
     const [colorAttempt, retryColor] = useState(0);
     const colored = useMemo(() => {
@@ -339,11 +346,26 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const selected = useMemo(() => new Set(selection.keys()), [selection]);
     const scene = useMemo(() => model ? buildScene(model, viewport, { selected, theme }) : emptyScene(theme.paper), [model, viewport, selected, theme]);
     useImperativeHandle(ref, () => {
+        // Relayout lazily once for exports. model.plan already contains the resolved host color
+        // scale, so sizing and downloading never rerun a query or call the host's scale function.
+        // The on-screen legend links and chart notices are navigation controls.
+        // Neither should consume any of the exported chart's height.
+        const sameSize = !exportSize || (exportSize.width === viewport.outer && exportSize.height === height && !legendBar);
+        let imageModel = sameSize ? model : undefined;
         const ready = () => {
             if (!model || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
-            return { model, data: result.data };
+            if (!imageModel && exportSize) {
+                // A vertical scrollbar caused by the controls disappears at the full height.
+                // Keep its width only when the sheet itself (e.g. a tall legend) still overflows.
+                const bar = model.height > exportSize.height ? viewport.outer - viewport.width : 0;
+                const content = exportSize.width - bar;
+                const target = { ...layout.target, width: layoutWidth(exportSize.width, content), height: layoutHeight(exportSize.height), headerWidth: headerLimit(content) };
+                imageModel = buildModel(model.plan, result.data, target, formats, zoom);
+            }
+            return { model: imageModel ?? model, data: result.data };
         };
         return {
+            focus: options => scrollHost.current?.focus(options),
             async exportSVG() {
                 return (await worksheetImage(ready().model, theme, 'svg')).data;
             },
@@ -363,7 +385,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
                 return worksheetImageSize(ready().model, theme);
             },
         };
-    }, [model, loading, theme, compiled.plan, result, queryKey, formats, zoom]);
+    }, [model, loading, theme, compiled.plan, result, queryKey, formats, zoom, layout, exportSize, height, legendBar, viewport.outer, viewport.width, compact]);
     const error = compiled.error || colored?.error || built?.error || (result?.key === queryKey ? result.error : '');
     const [painted, setPainted] = useState<typeof layout>();
     // A sheet whose queries have changed is waiting from that very render on, before the new ones are sent.

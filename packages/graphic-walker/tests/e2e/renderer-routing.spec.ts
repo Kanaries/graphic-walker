@@ -33,10 +33,45 @@ test('changing a log axis reports omissions only for the new result', async ({ p
     const first: ChartRequest = { ...bars, geom: 'point', scale: { column: { type: 'log', domainMax: 0 } } };
     await open(page, [first]);
     await expect.poll(() => reports.length).toBe(1);
+    const warnings = page.getByTestId('worksheet-warnings');
+    await expect(warnings).toContainText('sum(Sales)');
+    await expect(warnings).toContainText('positive');
+    await expect(warnings).toContainText('linear scale');
     const second = { ...first, columns: ['Cost'] };
     await page.evaluate(chart => window.gw.load([chart]), second);
     await expect.poll(() => reports.at(-1)).toContain('sum(Cost)');
+    await expect(warnings).toContainText('sum(Cost)');
+    await expect(warnings).not.toContainText('sum(Sales)');
+    await page.evaluate(chart => window.gw.load([chart]), bars);
+    await expect.poll(() => status(page)).toBe('idle');
+    await expect(warnings).toHaveCount(0);
     expect(reports).toEqual([expect.stringContaining('sum(Sales)'), expect.stringContaining('sum(Cost)')]);
+});
+
+test('invalid axis values are explained beside live SVG and its action menu, then cleared on replacement', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?dates&invalidValues');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    const points: ChartRequest = {
+        name: 'Points', geom: 'point', renderer: 'native', columns: ['Date'], rows: ['Cost'],
+        aggregate: false, useSvg: true, showActions: true,
+    };
+    await page.evaluate(chart => window.gw.load([chart]), points);
+    const warnings = page.getByTestId('worksheet-warnings');
+    await expect(sheet(page).locator('svg.marks')).toBeVisible();
+    await warnings.getByRole('button', { name: 'Details (3)' }).press('Enter');
+    for (const text of ['Date', 'invalid dates (1)', 'Cost', 'missing values (1)', 'invalid numbers (1)', 'source data']) {
+        await expect(warnings).toContainText(text);
+    }
+    await expect.poll(() => status(page)).toBe('idle');
+    await page.getByRole('button', { name: 'Click to view actions' }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(warnings.getByRole('button', { name: 'Collapse' })).toBeVisible();
+    expect((await page.evaluate(() => window.gw.host.exportChart())).images).toBe(1);
+    await page.evaluate(chart => window.gw.load([chart]), bars);
+    await expect(sheet(page).locator('canvas.marks')).toBeVisible();
+    await expect(warnings).toHaveCount(0);
+    await expect.poll(() => status(page)).toBe('idle');
 });
 
 test('base64 export reports the outcome of the clipboard write', async ({ page }) => {
@@ -397,4 +432,192 @@ test('an empty app and cleared shelves stay blank and idle in the production pac
     await expect(sheet(page)).toHaveCount(0);
     await expect.poll(() => status(page)).toBe('idle');
     expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ images: 0, data: '' });
+});
+
+test('worksheet field warnings stay beside a usable chart, then clear on switch or repair', async ({ page }) => {
+    const area: ChartRequest = { ...bars, name: 'Ignored size', geom: 'area', sizeFields: ['Cost'] };
+    await open(page, [area, { ...bars, name: 'Other chart' }]);
+    const warnings = page.getByTestId('worksheet-warnings');
+    await expect(warnings).toBeVisible();
+    await expect(warnings.getByRole('status')).toContainText('Cost');
+    await expect(warnings).toContainText('Size');
+    await expect(warnings).toContainText('scatter plot');
+    await expect(sheet(page)).toBeVisible();
+    await expect.poll(() => status(page)).toBe('idle');
+    const chart = await saved(page);
+    const button = warnings.getByRole('button', { name: /Details/ });
+    await button.press('Enter');
+    await expect(button).toHaveCount(0);
+    await expect(warnings.getByRole('button', { name: /Collapse/ })).toHaveAttribute('aria-expanded', 'true');
+    const noteBox = await warnings.boundingBox();
+    const canvas = await sheet(page).boundingBox();
+    expect(noteBox!.y + noteBox!.height).toBeLessThanOrEqual(canvas!.y + 1);
+    expect((await page.evaluate(() => window.gw.host.exportChart())).images).toBeGreaterThan(0);
+    expect(await saved(page)).toEqual(chart);
+    await page.evaluate(() => window.gw.host.openChart(1));
+    await expect(warnings).toHaveCount(0);
+    await page.evaluate(() => window.gw.host.openChart(0));
+    await expect(warnings.getByRole('button', { name: /Details/ })).toHaveAttribute('aria-expanded', 'false');
+    await page.evaluate(() => window.gw.setGeom('point'));
+    await expect(warnings).toHaveCount(0);
+    await expect.poll(() => status(page)).toBe('idle');
+    const [corrected] = await saved(page);
+    expect(corrected.layout.renderer).toBe('native');
+    expect(corrected.encodings.size[0].fid).toBe('Cost');
+});
+
+test('a keyboard user can fix a rejected format in the editor without changing renderer', async ({ page }) => {
+    await open(page, [{ ...bars, format: { numberFormat: 'invalid-pattern' } }]);
+    const warnings = page.getByTestId('worksheet-warnings');
+    await expect(warnings).toContainText('invalid-pattern');
+    await warnings.getByRole('button', { name: /Details/ }).press('Space');
+    await warnings.getByRole('button', { name: 'Open chart settings' }).press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.locator('#format_numberFormat').fill('$.2f');
+    await dialog.getByRole('button', { name: 'Confirm' }).press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(warnings).toHaveCount(0);
+    await expect(sheet(page)).toBeFocused();
+    await expect.poll(() => status(page)).toBe('idle');
+    expect((await saved(page))[0].layout).toMatchObject({ renderer: 'native', format: { numberFormat: '$.2f' } });
+    await expect.poll(() => page.evaluate(async () => (await window.gw.host.exportChart()).data)).toContain('$');
+});
+
+test('a viewer can read all fixes without a dead editor action', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?viewer');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(chart => window.gw.load([chart]), { ...bars, geom: 'area', sizeFields: ['Cost'], format: { numberFormat: 'bad-pattern' } });
+    const warnings = page.getByTestId('worksheet-warnings');
+    await expect(warnings).toContainText('Cost');
+    await warnings.getByRole('button', { name: 'Details (2)' }).click();
+    await expect(warnings.getByText(/bad-pattern/)).toBeVisible();
+    await expect(warnings).toContainText('source chart');
+    await expect(warnings.getByRole('button', { name: 'Open chart settings' })).toHaveCount(0);
+    await expect(sheet(page)).toBeVisible();
+    await expect.poll(() => status(page)).toBe('idle');
+});
+
+test('an expression-only chart explains disabled aggregation while cleared shelves remain blank', async ({ page }) => {
+    const expression: ChartRequest = { name: 'Margin', renderer: 'native', rows: ['f_ratio'], aggregate: false };
+    await open(page, [expression]);
+    await expect(notice(page)).toHaveAttribute('data-state', 'unsupported');
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('Ratio');
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('Turn on aggregation');
+    await page.evaluate(chart => window.gw.load([chart]), { ...expression, aggregate: true });
+    await expect(sheet(page)).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+    await page.evaluate(chart => window.gw.load([chart]), { ...expression, rows: [] });
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(notice(page)).toHaveCount(0);
+    await expect(page.getByTestId('worksheet-warnings')).toHaveCount(0);
+    await expect.poll(() => status(page)).toBe('idle');
+});
+
+test('independent log axes count omissions together across panes', async ({ page }) => {
+    await open(page, [{
+        ...bars, geom: 'point', columns: ['Region', 'Sales'], rows: ['Category'], resolve: { x: true },
+        scale: { column: { type: 'log', domainMax: 0 } },
+    }]);
+    const warnings = page.getByTestId('worksheet-warnings');
+    await expect(warnings.getByRole('button', { name: 'Details (1)' })).toBeVisible();
+    await expect(warnings).toContainText('sum(Sales)');
+    await expect(warnings).toContainText('positive values (4)');
+});
+
+test('expanded notes reserve their space during a refresh without showing obsolete omissions', async ({ page }) => {
+    // The fixture holds queries for Lat, so only the second request pauses.
+    await page.goto('/tests/e2e/native-renderer.html?dates&invalidValues&holdMap');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    const chart: ChartRequest = { name: 'Costs', renderer: 'native', geom: 'point', columns: ['Sales'], rows: ['Cost'], aggregate: false };
+    await page.evaluate(c => window.gw.load([c]), chart);
+    const warnings = page.getByTestId('worksheet-warnings');
+    await warnings.getByRole('button', { name: 'Details (2)' }).click();
+    const collapse = warnings.getByRole('button', { name: 'Collapse' });
+    await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+    const height = () => warnings.evaluate(el => el.getBoundingClientRect().height);
+    const before = await height();
+    await collapse.focus();
+    await page.evaluate(c => window.gw.load([c]), { ...chart, columns: ['Lat'] });
+    await expect.poll(() => status(page)).toBe('computing');
+    await expect(warnings).toHaveCount(1);
+    await expect(warnings).toHaveAttribute('aria-busy', 'true');
+    await expect(collapse).toBeFocused();
+    await expect(warnings.getByText(/invalid numbers/).first()).toBeHidden();
+    await expect(warnings.getByText(/missing values/).first()).toBeHidden();
+    expect(await height()).toBe(before);
+    await page.evaluate(() => window.gw.releaseQueries());
+    await expect.poll(() => status(page)).toBe('idle');
+    await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+    await expect(warnings).toContainText('invalid numbers (1)');
+    await expect(warnings).toContainText('missing values (1)');
+    await expect(collapse).toBeFocused();
+});
+
+test('refreshing omissions keeps independent format notes visible', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?dates&invalidValues&holdMap');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    const chart: ChartRequest = { name: 'Costs', renderer: 'native', geom: 'point', columns: ['Sales'], rows: ['Cost'], aggregate: false,
+        format: { numberFormat: 'bad-format' } };
+    await page.evaluate(c => window.gw.load([c]), chart);
+    const warnings = page.getByTestId('worksheet-warnings');
+    await warnings.getByRole('button', { name: 'Details (3)' }).click();
+    await page.evaluate(c => window.gw.load([c]), { ...chart, columns: ['Lat'] });
+    await expect.poll(() => status(page)).toBe('computing');
+    await expect(warnings.locator('p').first()).toContainText('bad-format');
+    await expect(warnings.locator('p').first()).toBeVisible();
+    await expect(warnings.getByRole('listitem')).toHaveCount(0);
+    await page.evaluate(() => window.gw.releaseQueries());
+    await expect.poll(() => status(page)).toBe('idle');
+    await expect(warnings.getByRole('listitem')).toHaveCount(2);
+});
+
+test('a pie with only ignored fields explains why it cannot draw, and hidden polar settings stay quiet after switching marks', async ({ page }) => {
+    const pie: ChartRequest = { ...bars, geom: 'arc', pieFacets: true, columns: [], rows: ['Sales'] };
+    await open(page, [pie]);
+    await expect(notice(page)).toHaveAttribute('data-state', 'unsupported');
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('Sales');
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('Angle');
+    expect(await page.evaluate(() => window.gw.queries().length)).toBe(0);
+    await page.evaluate(c => window.gw.load([c]), { ...pie, rows: [], sizeFields: ['Cost'] });
+    await expect(sheet(page)).toBeVisible();
+    await expect(page.getByTestId('worksheet-warnings')).toContainText('Cost');
+    await page.evaluate(c => window.gw.load([c]), { ...pie, aggregate: false, theta: ['f_ratio'] });
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('Turn on aggregation');
+    await page.evaluate(c => window.gw.load([c]), { ...bars, geom: 'bar', scale: { radius: { domainMin: 1 }, theta: { domainMax: 60 } } });
+    await expect(sheet(page)).toBeVisible();
+    await expect(page.getByTestId('worksheet-warnings')).toHaveCount(0);
+    await expect.poll(() => status(page)).toBe('idle');
+});
+
+test('a short auto viewer stays compact and keeps focus on the chart when its final note clears', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?viewer');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    const chart: ChartRequest = { ...bars, geom: 'bar', size: { mode: 'auto', width: 640, height: 320 } };
+    const load = async (c: ChartRequest) => {
+        await page.evaluate(request => window.gw.load([request]), c);
+        await expect(sheet(page)).toBeVisible();
+        await expect.poll(() => status(page)).toBe('idle');
+    };
+    const whitespace = () => sheet(page).evaluate(scroll => scroll.parentElement!.parentElement!.getBoundingClientRect().height - scroll.getBoundingClientRect().height);
+    const dimensions = () => page.evaluate(async () => {
+        const { data } = await window.gw.host.exportChart();
+        const doc = new DOMParser().parseFromString(data, 'image/svg+xml');
+        return [doc.documentElement.getAttribute('width'), doc.documentElement.getAttribute('height')];
+    });
+    await load(chart);
+    await expect.poll(whitespace).toBeLessThan(20);
+    const original = await dimensions();
+    await load({ ...chart, format: { numberFormat: 'bad-pattern' } });
+    const warnings = page.getByTestId('worksheet-warnings');
+    await warnings.getByRole('button', { name: /Details/ }).click();
+    const collapse = warnings.getByRole('button', { name: 'Collapse' });
+    await collapse.focus();
+    await expect.poll(whitespace).toBeLessThan(20);
+    expect(await dimensions()).toEqual(original);
+    await load(chart);
+    await expect(warnings).toHaveCount(0);
+    await expect(sheet(page)).toBeFocused();
+    await expect.poll(whitespace).toBeLessThan(20);
+    expect(await dimensions()).toEqual(original);
 });

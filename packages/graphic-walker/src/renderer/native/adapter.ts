@@ -1,4 +1,5 @@
 import type { Aggregate, AxisExpr, FieldInstance, PolarScaleOptions, ScaleOptions, Selection, WorksheetSpec } from '@kanaries/worksheet-renderer';
+import type { ChartWarning } from './warnings';
 import type { NativeUnsupported } from '../nativeTypes';
 import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
@@ -18,6 +19,8 @@ export interface AdaptedChart {
     empty?: boolean;
     /** Parts of the chart that were left out or approximated. */
     notes: string[];
+    /** The same diagnostics for the chart area, with unmodified field names. */
+    warnings: ChartWarning[];
     /** The fields the worksheet queries, split the way the editor's workflow builder takes them. */
     viewDimensions: IViewField[];
     viewMeasures: IViewField[];
@@ -89,17 +92,28 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         ...(geom === 'arc' && !shown.has('rows') && { rows: [], columns: [] }),
     };
     const notes: string[] = [];
+    const warnings: ChartWarning[] = [];
+    function warn(text: string, warning: ChartWarning) {
+        notes.push(text);
+        warnings.push(warning);
+    }
     // A measure made from other aggregates, such as sum(Sales) / sum(Cost), has no value per source row.
     // Without aggregation the editor greys its pill out and no renderer draws it; it is left out here too.
     const idle = aggregated ? [] : shelves.flatMap((shelf) => active[shelf].filter((f) => f.aggName === 'expr'));
-    if (idle.length) notes.push(`${[...new Set(idle.map((f) => f.name))].join(', ')}: an aggregate expression is not drawn while aggregation is off.`);
+    // Hidden shelves can retain old pills. Explain only the visible fields, including pie facets.
+    const activeShelves = shelves.filter(shelf => shown.has(shelf) || shelf === 'rows' || shelf === 'columns');
+    const disabled = activeShelves.filter(shelf => active[shelf].some(f => idle.includes(f)));
+    const expressions = [...new Set(disabled.flatMap(shelf => active[shelf].filter(f => idle.includes(f)).map(f => f.name)))].join(', ');
+    if (disabled.length) {
+        warn(`${expressions}: an aggregate expression is not drawn while aggregation is off.`, { key: 'aggregation', field: expressions, channel: disabled });
+    }
     const encodings = { ...chart.encodings, ...Object.fromEntries(shelves.map((shelf) => [shelf, active[shelf].filter((f) => !idle.includes(f))])) } as IChart['encodings'];
     // The dataset's own entry for a field is what the editor's workflow builder reads an expression from.
     const defined = new Map([...chart.encodings.dimensions, ...chart.encodings.measures].map((f) => [f.fid, f]));
     const used: IViewField[] = [];
     const instances: Record<string, FieldInstance> = {};
     const result = (extra: Partial<AdaptedChart>): AdaptedChart => ({
-        notes,
+        notes, warnings,
         viewDimensions: unique(used.filter((f) => !isMeasure(f))),
         viewMeasures: unique(used.filter(isMeasure)),
         ...extra,
@@ -192,7 +206,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     function shelf(name: string, fields: IViewField[]): Shelf | Unsupported {
         const dimensions = fields.filter((f) => !isMeasure(f));
         const measures = geom === 'arc' ? [] : fields.filter(isMeasure);
-        if (geom === 'arc' && fields.some(isMeasure)) notes.push(`Measures on the ${name} shelf are not part of a pie. The angle shelf sizes the slices.`);
+        if (geom === 'arc' && fields.some(isMeasure)) warn(`Measures on the ${name} shelf are not part of a pie. The angle shelf sizes the slices.`, { key: 'pie_axis', field: fields.filter(isMeasure).map(f => f.name).join(', '), channel: name === 'row' ? 'rows' : 'columns' });
         let spans = measures.length > 0;
         const items: AxisExpr[] = [];
         const sorted: Shelf['sorted'] = [];
@@ -297,13 +311,13 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
         const retained = channel === 'size' ? unsized : channel === 'shape' && !hasSymbols;
-        if (channel === 'shape' && hasSymbols && views) {
-            for (const kind of new Set(views.flat().map(view => view.mark))) {
-                if (!symbols(kind)) notes.push(`Shape is not drawn on ${kind} marks.`);
+        if (channel === 'shape') {
+            for (const kind of new Set(views?.flat().map(view => view.mark) ?? [mark])) {
+                if (!symbols(kind)) warn(`Shape is not drawn on ${kind} marks.`, { key: 'shape', field: f.name, mark: kind });
             }
         }
         if (retained) {
-            notes.push(`${channel === 'size' ? 'Size' : 'Shape'} is not drawn on ${mark} marks.`);
+            if (channel === 'size') warn(`Size is not drawn on ${mark} marks.`, { key: 'size', field: f.name, mark });
             // The query drops an unpaired virtual field. A stale pill here must
             // not start a fold or invalidate the mark's actual coordinates.
             const partner = f.fid === MEA_VAL_ID ? MEA_KEY_ID : f.fid === MEA_KEY_ID ? MEA_VAL_ID : undefined;
@@ -319,7 +333,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (retained) {
             tooltip.push(made.id);
         } else {
-            if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape uses a symbol per distinct value. Use Size to show magnitude.`);
+            if (channel === 'shape' && isMeasure(f)) warn(`${f.name} on Shape uses a symbol per distinct value. Use Size to show magnitude.`, { key: 'shape_measure', field: f.name });
             channels[channel] = made.id;
         }
     }
@@ -375,10 +389,18 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         fold = { key: MEA_KEY_ID, value: MEA_VAL_ID, fields };
     }
 
+    // An expression can be the entire chart. Keep truly empty charts blank and
+    // let any remaining active channel follow the normal drawing rules below.
+    if (disabled.length && !used.length) {
+        return result({
+            error: `${expressions} requires aggregation. Turn on aggregation or choose a field with a value for each row.`,
+            message: { key: 'aggregation_required', values: { fields: expressions } },
+        });
+    }
     // An empty pair of axes still gives the other encodings a cell to draw in.
     // Unsupported pills on a visible shelf should show their reason, even when they stand alone.
     if (!used.length) {
-        if (all.length) return result({ error: notes.join(' ') });
+        if (warnings.length) return result({ error: notes.join(' '), message: { key: 'worksheet_warning', issues: warnings } });
         return result({ error: 'There is nothing on rows or columns to draw yet.', empty: true });
     }
     // The editor's sort orders a dimension by the measure across from it, the first one where there are
@@ -410,7 +432,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const measure = (id?: string) => id && instances[id].display === 'continuous' && !instances[id].dimension ? instances[id] : undefined;
         const candidates = [other.values[0], own.values[0], measure(angle), measure(radius), text && isMeasure(encodings.text[0]) ? measure(text) : undefined, measure(color)];
         let by = candidates.find((f): f is FieldInstance => Boolean(f)) ?? (ranked?.by ? instances[ranked.by] : undefined);
-        if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
+        if (!by) { warn('There is no measure to sort by; members are in value order.', { key: 'sort', field: own.sorted.map(f => instances[f.id].label).join(', ') }); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };
         for (const { id, direction } of own.sorted) {
             if (instances[id].display !== 'discrete') continue;
@@ -453,7 +475,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         }
         if (channel && Object.keys(options).length && id && !continuous(id)) {
             // Only the output range applies to discrete members.
-            if (options.type || options.min !== undefined || options.max !== undefined) notes.push(`The ${to} scale type and domain apply to a measure, not to a dimension.`);
+            if (options.type || options.min !== undefined || options.max !== undefined) warn(`The ${to} scale type and domain apply to a measure, not to a dimension.`, { key: 'scale_dimension', field: instances[id].label, channel: to });
             delete options.type; delete options.min; delete options.max;
         }
         if (channel && id && layout.resolve?.[to]) options.independent = true;
@@ -463,7 +485,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     for (const [channel, id] of [['theta', angle], ['radius', radius]] as const) {
         const set = layout.scale?.[channel] ?? {};
         if (!id) {
-            if (Object.keys(set).length) notes.push(`The ${channel} scale is not applied.`);
+            if (mark === 'arc' && Object.keys(set).length) warn(`The ${channel} scale is not applied.`, { key: 'scale', channel, field: encodings[channel]?.[0]?.name });
             continue;
         }
         const options: PolarScaleOptions = {};
@@ -473,7 +495,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             if (isNumber(set.domainMin)) options.min = set.domainMin;
             if (isNumber(set.domainMax)) options.max = set.domainMax;
         } else if (set.type || isNumber(set.domainMin) || isNumber(set.domainMax)) {
-            notes.push(`The ${channel} scale type and domain do not apply to categories.`);
+            warn(`The ${channel} scale type and domain do not apply to categories.`, { key: 'scale_dimension', field: field.label, channel });
         }
         const min = isNumber(set.rangeMin) ? set.rangeMin : undefined, max = isNumber(set.rangeMax) ? set.rangeMax : undefined;
         if (min !== undefined || max !== undefined) options.range = [min, max];

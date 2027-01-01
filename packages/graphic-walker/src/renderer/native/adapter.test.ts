@@ -195,9 +195,9 @@ describe('chartToWorksheet', () => {
             // A discrete opacity retains its range and is ranked separately within each pane.
             opacity: { range: [0.3, 0.9], independent: true },
         });
+        // Theta is stored for a future pie. It has no effect on this scatter plot.
         expect(notes).toEqual([
             'The opacity scale type and domain apply to a measure, not to a dimension.',
-            'The theta scale is not applied.',
         ]);
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).spec!.scales).toBeUndefined();
     });

@@ -1,5 +1,6 @@
 import type { ComponentType, Ref } from 'react';
 import type { MarkSource } from '../store/storeStateLib';
+import type { ChartWarning } from './native/warnings';
 import type { IChannelScales, IChart, IChartExportResult, IComputationFunction, IRenderStatus, IViewField } from '../interfaces';
 
 /**
@@ -29,6 +30,8 @@ export interface NativeRendererProps {
      * scrolls inside the box.
      */
     fill: boolean;
+    /** The editor can open chart settings. Viewers and previews provide instructions without an editor action. */
+    onOpenChartSettings?: (restoreFocus: () => void) => void;
     /**
      * Report that this chart could not be drawn after all, for a reason `check` could not see
      * in the chart alone, such as a query that fails or an expression the data source rejects.
@@ -108,7 +111,7 @@ export interface NativeUnsupported {
     /** For the person looking at the chart. It names the field, calculation or mark type in the way. */
     reason: string;
     /** Optional translation key and original field names. Custom renderers can supply only reason. */
-    message?: { key: string; values?: Record<string, string> };
+    message?: { key: string; values?: Record<string, string> } | { key: 'worksheet_warning'; issues: readonly ChartWarning[]; values?: never };
     /** The chart has nothing on its shelves to draw yet. That is not a fault, and the chart area stays blank. */
     empty?: boolean;
 }

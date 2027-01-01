@@ -165,6 +165,7 @@
             "missing_expression": "“{{field}}”是聚合字段，但数据集中缺少对应的表达式。",
             "expression_dimension": "“{{field}}”是聚合表达式，每组只有一个值。请将它用作度量。",
             "aggregation": "“{{field}}”使用了暂不支持的聚合方式“{{aggregate}}”。",
+            "aggregation_required": "“{{fields}}”需要聚合。请开启聚合，或选择每行都有值的字段。",
             "aggregate_filter": "“{{fields}}”的聚合筛选条件适用于分组后的数据，当前图表未使用这些分组。"
         },
         "failed_title": "图表绘制失败",
@@ -175,6 +176,37 @@
         "levels_desc": "继续绘制会漏掉层级，所以没有绘制。图表配置保持不变。请从该栏移除维度，或在图表设置里选择支持多层嵌套的渲染器。",
         "shelf_rows": "行",
         "shelf_columns": "列"
+    },
+    "worksheet_warning": {
+        "title": "图表提示",
+        "details": "查看详情（{{n}}）",
+        "less": "收起",
+        "settings": "打开图表设置",
+        "host": "请在原图或保存的图表配置中进行调整。",
+        "issues": {
+            "aggregation": "聚合已关闭，{{channel}}的“{{field}}”依赖聚合，未绘制。请开启聚合或移除该表达式。",
+            "pie_axis": "饼图不使用{{channel}}的度量“{{field}}”。请将度量移到角度。",
+            "size": "{{mark}}不使用大小字段“{{field}}”。可改用散点图展示大小，或移除该大小字段。",
+            "shape": "{{mark}}不使用形状字段“{{field}}”。请改用散点图，并将维度放在形状上。",
+            "shape_measure": "形状会为“{{field}}”的不同取值分配符号。若要显示数值大小，请将度量移到大小。",
+            "sort": "没有可用于排序的度量，“{{field}}”按自身取值排序。请添加度量或清除排序。",
+            "scale_dimension": "{{channel}}的比例尺类型和定义域对维度“{{field}}”无效。请清除这些设置或改用度量。",
+            "scale": "{{channel}}的自定义比例尺未生效。请清除自定义设置，使用默认比例尺。",
+            "format": "{{format}}“{{value}}”无效，已使用默认格式。请在图表设置中清除或修正格式。",
+            "spacing": "“{{field}}”的{{channel}}无法使用指定范围。{{n}} 个分面已自动调整间距。请调整或重置范围。",
+            "slots": "“{{field}}”的{{channel}}已略去 {{n}} 个空类别。请缩短类别列表或筛选分面。",
+            "export_limit": "“{{field}}”的{{channel}}包含 {{n}} 个空类别，超出 {{value}} 的导出上限。请移除未使用的类别。",
+            "log": "“{{field}}”的{{channel}}使用对数比例尺，已略去 {{n}} 个{{reason}}。请改用线性比例尺或筛除这些值。",
+            "value": "“{{field}}”的{{channel}}已略去 {{n}} 个{{reason}}。请在数据源中修正这些值或将它们筛除。"
+        },
+        "reasons": {
+            "zero": "零值",
+            "negative": "负值",
+            "positive": "正值",
+            "missing": "缺失值",
+            "invalid-number": "无效数值",
+            "invalid-date": "无效日期"
+        }
     },
     "geo_notice": {
         "no_data_title": "这张地图还没有区域形状",
