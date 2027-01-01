@@ -102,6 +102,8 @@ export interface NativeRendererColors {
 export interface NativeUnsupported {
     /** For the person looking at the chart. It names the field, calculation or mark type in the way. */
     reason: string;
+    /** Optional translation key and original field names. Custom renderers can supply only reason. */
+    message?: { key: string; values?: Record<string, string> };
     /** The chart has nothing on its shelves to draw yet. That is not a fault, and the chart area stays blank. */
     empty?: boolean;
 }

@@ -8,7 +8,7 @@ import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
-import { fieldTime, memberLabel as labelMember, positionValue } from './time';
+import { memberLabel as labelMember, positionValue } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
@@ -218,14 +218,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const boxPredicates = groups.filter(f => !f.aggregate);
         const outlierKeys = spec.mark === 'boxplot' ? [...dimensions, ...groups.filter(f => f.aggregate)] : dimensions;
         // What a value of a field reads as: a moment or a period for a time field, a number for a continuous one, the member's name otherwise.
-        const read = (f: FieldInstance, value: unknown): string => {
-            if (f.display === 'continuous' && f.scale === 'time') {
-                const ms = fieldTime(f, value);
-                return Number.isFinite(ms) ? format.time(ms) : words.missing;
-            }
-            return f.display === 'continuous' && typeof value === 'number' ? format.number(value) : memberLabel(f, value as Value);
-        };
-        const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value)}`;
+        const read = (f: FieldInstance, value: unknown, number = format.number): string =>
+            f.display === 'continuous' && f.scale !== 'time' && typeof value === 'number' ? number(value) : memberLabel(f, value as Value);
+        const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value, format.tooltipNumber)}`;
         const endpoint = normalizedAxis(spec, xField, yField);
         const lengthAxis = endpoint ?? valueAxis(spec.mark, xField, yField);
         const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea || isTrail;
@@ -346,9 +341,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const extra: Partial<Primitive> = { selection, tooltip: described.map(f => {
                 const value = record[resultKey(f)];
                 return mark.stackTotal !== undefined && f.field === yField!.field && !f.aggregate
-                    ? `${words.recordValue(f.label)}: ${read(f, value)}` : describe(f, value);
+                    ? `${words.recordValue(f.label)}: ${read(f, value, format.tooltipNumber)}` : describe(f, value);
             }).join('\n') };
-            if (mark.stackTotal !== undefined) extra.tooltip += `\n${words.stackTotal}: ${format.number(mark.stackTotal)}`;
+            if (mark.stackTotal !== undefined) extra.tooltip += `\n${words.stackTotal}: ${format.tooltipNumber(mark.stackTotal)}`;
             if (mark.share !== undefined) extra.tooltip += `\n${words.share}: ${format.share(mark.share)}`;
             const fade = alpha * (selecting && !selected ? dimmed : 1);
             if (fade < 1) extra.opacity = fade;
@@ -357,7 +352,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A positioned sector can be shared by several records. Its width is not a data share.
                 if (!angleIsPosition) {
                     const shareLabel = mark.magnitudeTotal === undefined ? words.share
-                        : `${words.magnitudeShare ?? words.share} (${format.number(mark.magnitudeTotal)})`;
+                        : `${words.magnitudeShare ?? words.share} (${format.tooltipNumber(mark.magnitudeTotal)})`;
                     extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.end - mark.start)}`;
                 }
                 items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
@@ -394,7 +389,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 }
                 const box = mark.box!, measure = flat ? xField! : yField!;
                 const tooltip = [...groups.map(f => describe(f, record[resultKey(f)])), measure.label,
-                    ...([[words.upperWhisker, box.high], [words.upperQuartile, box.q3], [words.median, box.median], [words.lowerQuartile, box.q1], [words.lowerWhisker, box.low]] as const).map(([name, value]) => `${name}: ${format.number(value)}`),
+                    ...([[words.upperWhisker, box.high], [words.upperQuartile, box.q3], [words.median, box.median], [words.lowerQuartile, box.q1], [words.lowerWhisker, box.low]] as const).map(([name, value]) => `${name}: ${format.tooltipNumber(value)}`),
                     `${words.records}: ${box.count}`].join('\n');
                 // A stretch along the value axis, `across` px wide and at least `least` px long.
                 const stretch = (from: number, to: number, across: number, color: string, least = 1, opacity = extra.opacity) => {
@@ -478,7 +473,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const f = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
                 const raw = f ? record[resultKey(f)] : undefined;
                 const cell = !xContinuous && !yContinuous;
-                const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
+                const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
                 text('body', x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown, { align: 'center', fill: colorField ? color : ink.text, fontSize, ...extra });
             } else if (spec.mark === 'rect') {
