@@ -23,13 +23,14 @@ export function resultTables(plan: Plan, results: Map<string, Row[]>): ResultTab
         const discrete = (field: string) => instances.some(f => f.field === field && !f.aggregate && f.display === 'discrete');
         const position = (field: string) => { const index = shelf.indexOf(field); return (discrete(field) ? 0 : 1e6) + (index < 0 ? shelf.length : index); };
         const dimensions = plan.spec.shareRawRows ? task.groupBy : [...task.groupBy].sort((a, b) => position(a) - position(b));
+        // Details and polar channels can repeat a measure under different query aliases.
+        // Keep distinct aggregations and labels, and prefer the main encoding to a duplicate on Details.
+        const repeated = (id: string) => plan.spec.mark === 'arc' || plan.spec.detail?.includes(id);
         return {
             columns: [
                 ...dimensions.map(field => ({ key: field, label: instances.find(f => f.field === field && !f.aggregate)?.label ?? field })),
-                // A measure repeated on Details may have its own query alias. Export it once,
-                // retaining distinct aggregations and user-provided display names.
-                ...task.measures.filter((f, i, all) => !plan.spec.detail?.includes(f.id) || !all.some((other, j) =>
-                    (j < i || !plan.spec.detail?.includes(other.id)) &&
+                ...task.measures.filter((f, i, all) => !repeated(f.id) || !all.some((other, j) =>
+                    (j < i || !repeated(other.id)) &&
                     other.field === f.field && other.aggregate === f.aggregate && other.label === f.label
                 )).map(f => ({ key: resultKey(f), label: f.label })),
             ],

@@ -1,4 +1,4 @@
-import type { Aggregate, AxisExpr, FieldInstance, ScaleOptions, Selection, WorksheetSpec } from '@kanaries/worksheet-renderer';
+import type { Aggregate, AxisExpr, FieldInstance, PolarScaleOptions, ScaleOptions, Selection, WorksheetSpec } from '@kanaries/worksheet-renderer';
 import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
 import { getMeaAggName } from '../../utils';
@@ -53,7 +53,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
  *   member when nominal or ordinal, a linear axis when quantitative, a time axis when temporal.
  *
  * Two mark types read the shelves differently. A pie has no axes: every dimension on rows and
- * columns is a header, one pie is drawn per cell, and the angle shelf places its slices. A radius alone sizes concentric rings.
+ * columns is a header, each cell has its own arcs. Angle and radius can act separately or together.
  * A box plot has one axis, its measure, so its dimensions are all headers too.
  */
 export function chartToWorksheet(chart: IChart): AdaptedChart {
@@ -117,14 +117,15 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // timestamp. It is shifted to the display time zone, as the editor's other renderers do, and
         // its members are named after the period.
         const drilled = f.semanticType === 'temporal' && f.computed && f.timeUnit;
-        const stored = f.semanticType === 'temporal' && (!f.computed || id === 'angle');
+        const polar = id === 'angle' || id === 'radius';
+        const stored = f.semanticType === 'temporal' && (!f.computed || polar ||
+            (geom === 'arc' && [encodings.theta[0], encodings.radius[0]].some(field => field?.fid === f.fid)));
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
-        // A quantitative dimension on angle still groups by its original value,
-        // but the magnitude of that value determines the angular span.
-        if (id === 'angle') {
+        // Quantitative dimensions keep their own grain while sizing a polar interval.
+        if (polar) {
             if ((defined.get(f.fid) ?? f).expression?.op === 'bin') return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', scale: 'bin' });
-            if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true });
+            if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true, zero });
         }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
@@ -241,12 +242,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
 
     let radius: string | undefined;
     if (mark === 'arc' && encodings.radius[0]) {
-        if (angle || !isMeasure(encodings.radius[0])) notes.push('Not drawn yet: radius.');
-        else {
-            const made = instance('radius', encodings.radius[0], 'encoding');
-            if (typeof made === 'string') return result({ error: made });
-            radius = made.id;
-        }
+        const made = instance('radius', encodings.radius[0], 'encoding');
+        if (typeof made === 'string') return result({ error: made });
+        radius = made.id;
     }
 
     // Use active instances, including Size and Angle. A stale virtual field on
@@ -311,8 +309,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
     for (const [own, other] of [[rows, columns], [columns, rows]] as const) {
         if (!own.sorted.length) continue;
-        const angleMeasure = angle && instances[angle].display === 'continuous' && !instances[angle].dimension ? instances[angle] : undefined;
-        const candidates = [other.values[0], own.values[0], angleMeasure, text ? instances[text] : undefined, color && instances[color].display === 'continuous' ? instances[color] : undefined];
+        const measure = (id?: string) => id && instances[id].display === 'continuous' && !instances[id].dimension ? instances[id] : undefined;
+        const candidates = [other.values[0], own.values[0], measure(angle), measure(radius), measure(text), measure(color)];
         let by = candidates.find((f): f is FieldInstance => Boolean(f)) ?? (ranked?.by ? instances[ranked.by] : undefined);
         if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };
@@ -349,7 +347,26 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (Object.keys(options).length) scales[to] = options;
     }
     if (layout.resolve?.shape && channels.shape) notes.push('An independent shape scale is not applied; each member keeps its symbol in every pane.');
-    for (const unused of ['theta', 'radius'] as const) if (layout.scale?.[unused] && Object.keys(layout.scale[unused]!).length) notes.push(`The ${unused} scale is not applied.`);
+    for (const [channel, id] of [['theta', angle], ['radius', radius]] as const) {
+        const set = layout.scale?.[channel] ?? {};
+        if (!id) {
+            if (Object.keys(set).length) notes.push(`The ${channel} scale is not applied.`);
+            continue;
+        }
+        const options: PolarScaleOptions = {};
+        const field = instances[id];
+        if (field.display === 'continuous' || field.scale === 'time' || field.scale === 'bin') {
+            if (set.type && set.type !== 'linear' && field.scale !== 'time') options.type = set.type;
+            if (isNumber(set.domainMin)) options.min = set.domainMin;
+            if (isNumber(set.domainMax)) options.max = set.domainMax;
+        } else if (set.type || isNumber(set.domainMin) || isNumber(set.domainMax)) {
+            notes.push(`The ${channel} scale type and domain do not apply to categories.`);
+        }
+        const min = isNumber(set.rangeMin) ? set.rangeMin : undefined, max = isNumber(set.rangeMax) ? set.rangeMax : undefined;
+        if (min !== undefined || max !== undefined) options.range = [min, max];
+        if (layout.resolve?.[channel] !== undefined) options.independent = layout.resolve[channel];
+        if (Object.keys(options).length) scales[channel] = options;
+    }
     if (layout.useSvg) notes.push('The sheet is always drawn on a canvas.');
 
     // Visual continuity does not imply that a column is a measure. For example, dates

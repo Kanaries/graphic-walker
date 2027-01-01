@@ -1,7 +1,7 @@
-import { positionedAngle } from './angle';
 import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
 import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, shapes, thicknessShare } from './channels';
 import { position } from './warp';
+import { sectorGeometry } from './polar';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
@@ -51,23 +51,33 @@ export interface Scene {
 }
 /** Opacity of marks outside a non-empty selection. */
 const dimmed = 0.25;
-/** Outline of a pie slice around the origin, from share `start` to share `end` of a turn, clockwise from twelve o'clock. */
-function slice(radius: number, start: number, end: number): string {
-    const point = (share: number) => `${(Math.sin(share * 2 * Math.PI) * radius).toFixed(2)},${(-Math.cos(share * 2 * Math.PI) * radius).toFixed(2)}`;
-    const arc = (to: number, large: boolean) => `A${radius},${radius} 0 ${large ? 1 : 0} 1 ${point(to)}`;
-    // Keep zero-angle categories in the scene without painting a radial stroke.
-    if (start === end) return 'M0,0Z';
-    // A whole disc cannot be one arc, because its start and end coincide.
-    if (end - start > 1 - 1e-9) return `M${point(0)}${arc(.5, false)}${arc(1, false)}Z`;
-    return `M0,0L${point(start)}${arc(end, end - start > .5)}Z`;
+/** A clockwise sector, from twelve o'clock. The inner arc winds back so
+ * the central hole is transparent and hit tests reach the marks below it. */
+function sector(inner: number, outer: number, start: number, end: number): string {
+    if (end === start || outer === inner) return 'M0,0Z';
+    const point = (r: number, t: number) => `${(Math.sin(t * 2 * Math.PI) * r).toFixed(2)},${(-Math.cos(t * 2 * Math.PI) * r).toFixed(2)}`;
+    const arc = (r: number, to: number, large: boolean, sweep: number) => `A${r},${r} 0 ${large ? 1 : 0} ${sweep} ${point(r, to)}`;
+    if (end - start >= 1 - 1e-9) {
+        // A whole circle needs two arcs because its start and end coincide.
+        const circle = (r: number, sweep: number) => `M${point(r, 0)}${arc(r, .5, false, sweep)}${arc(r, 1, false, sweep)}Z`;
+        return circle(outer, 1) + (inner ? circle(inner, 0) : '');
+    }
+    const large = end - start > .5;
+    const rim = point(outer, start) + arc(outer, end, large, 1);
+    return inner ? `M${rim}L${point(inner, end)}${arc(inner, start, large, 0)}Z` : `M0,0L${rim}Z`;
 }
-// The inner circle winds the other way, leaving the previous records visible and selectable.
-function ring(inner: number, outer: number): string {
-    if (inner === outer) return 'M0,0Z';
-    const disc = slice(outer, 0, 1);
-    if (!inner) return disc;
-    const arc = `A${inner},${inner} 0 0 0`;
-    return `${disc}M0,-${inner}${arc} 0,${inner}${arc} 0,-${inner}Z`;
+
+interface Sector { inner: number; outer: number; start: number; end: number }
+
+// A positive margin keeps a label inside its sector. A negative one also
+// detects labels partly covered by the boundary of a later sector.
+function inSector({ inner, outer, start, end }: Sector, angle: number, distance: number, margin: number) {
+    if (distance > outer - margin || (inner && distance < inner + margin)) return false;
+    if (end - start >= 1 - 1e-9) return true;
+    if (distance <= Math.abs(margin)) return margin < 0;
+    const gap = Math.asin(margin / distance) / (2 * Math.PI);
+    const offset = angle - start - gap;
+    return offset - Math.floor(offset) <= end - start - 2 * gap;
 }
 export interface SceneState {
     /** Selection ids. While any is set, every other mark is dimmed. */
@@ -131,13 +141,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const textField = spec.mark === 'text' && spec.text ? spec.instances[spec.text] : undefined;
     // On other marks the text field is a label next to the mark. A box stands for many records and gets none.
     const labelField = spec.mark !== 'text' && spec.mark !== 'boxplot' && spec.text ? spec.instances[spec.text] : undefined;
-    const polarField = spec.mark === 'arc' ? spec.angle ?? spec.radius : undefined;
-    const angleField = spec.mark === 'arc' && spec.angle ? spec.instances[spec.angle] : undefined;
-    const angleIsPosition = positionedAngle(angleField);
+    const geometry = spec.mark === 'arc' ? sectorGeometry(spec) : undefined;
+    const polarFields = spec.mark === 'arc' ? [spec.angle, spec.radius] : [];
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
     const sizeRange = sizeScale?.range, opacityRange = opacityScale?.range;
-    const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, polarField, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
+    const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, ...polarFields, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
     // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
     const seriesFields = encodingFields.filter(f => f.display === 'discrete' && f !== textField);
     // Label boxes already written, so that a later label does not run into them.
@@ -271,7 +280,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (raw == null) return '';
             return read(labelField!, raw);
         };
-        const sectorLabels = new Map<string, { label: string; width: number; spot: Spot }>();
+        const sectorLabels = new Map<string, (Sector & { x: number; y: number; color: string; label: string; width: number })[]>();
         const cellsToPaint: { x: number; y: number; width: number; height: number; color: string;
             label: string; labelWidth: number; extra: Partial<Primitive> }[] = [];
         for (const mark of pane.marks) {
@@ -333,28 +342,25 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const fade = alpha * (selecting && !selected ? dimmed : 1);
             if (fade < 1) extra.opacity = fade;
             if (spec.mark === 'arc') {
-                const radius = Math.max(4, Math.min(columnLeaf.size, rowLeaf.size) / 2 - 10);
-                if (spec.radius) {
-                    const inner = radius * mark.start, outer = radius * mark.end;
-                    items.push({ kind: 'shape', layer: 'body', x, y, path: ring(inner, outer), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
-                    if (label && outer - inner >= 12) write(label, labelWidth, [{ x, y: y - (inner + outer) / 2 + 4, align: 'center', fill: inkOn(color) }]);
-                    continue;
-                }
-                // A positioned sector can be shared by several records. Its width is not a data share.
-                if (!angleIsPosition) {
+                const half = Math.min(columnLeaf.size, rowLeaf.size) / 2;
+                const span = geometry!(mark, Math.max(4, half - 10));
+                // A custom range can extend past the usual padding. Keep the
+                // rim, including its stroke, out of neighbouring facets.
+                const limit = rows.leaves.length > 1 || columns.leaves.length > 1 ? half - .5 : Infinity;
+                const inner = Math.min(span.inner, limit), outer = Math.min(span.outer, limit);
+                const { start, end } = span;
+                if (![inner, outer, start, end].every(Number.isFinite)) continue;
+                if (mark.angleShare !== undefined) {
                     const shareLabel = mark.magnitudeTotal === undefined ? words.share
                         : `${words.magnitudeShare ?? words.share} (${format.number(mark.magnitudeTotal)})`;
-                    extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.end - mark.start)}`;
+                    extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.angleShare)}`;
                 }
-                items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
-                // Inside the slice, where it is wide enough to hold the text.
-                const middle = (mark.start + mark.end) * Math.PI;
-                if (labelField && mark.end > mark.start) {
-                    const spot: Spot = { x: x + Math.sin(middle) * radius * 0.62, y: y - Math.cos(middle) * radius * 0.62 + 4, align: 'center', fill: inkOn(color) };
-                    // Coincident sectors are drawn in query order. Only the last can
-                    // supply its label, even if that label is missing or too wide.
-                    if (angleIsPosition) sectorLabels.set(`${x}|${y}|${mark.start % 1}`, { label: mark.end - mark.start >= 0.05 ? label : '', width: labelWidth, spot });
-                    else if (label && mark.end - mark.start >= 0.05) write(label, labelWidth, [spot]);
+                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
+                if (labelField && outer > inner && end > start && fade > 0) {
+                    const key = `${mark.row}|${mark.column}`;
+                    const sectors = sectorLabels.get(key) ?? [];
+                    sectors.push({ inner, outer, start, end, x, y, color, label, width: labelWidth });
+                    sectorLabels.set(key, sectors);
                 }
             } else if (spec.mark === 'boxplot') {
                 // The box sits in the member step across the value axis. Several colors share the step side by side.
@@ -479,7 +485,26 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (label) write(label, labelWidth, [{ x: x + reach, y: y + 4, align: 'left' }, { x, y: y - reach - 1, align: 'center' }, { x: x - reach, y: y + 4, align: 'right' }]);
             }
         }
-        for (const { label, width, spot } of sectorLabels.values()) if (label) write(label, width, [spot]);
+        // A label must belong to a visible part of its own sector. Work from
+        // the top down, including any covering sectors that have no label.
+        for (const sectors of sectorLabels.values()) {
+            const above: Sector[] = [];
+            for (let i = sectors.length - 1; i >= 0; i--) {
+                const s = sectors[i];
+                const { inner, outer, start, end, x, y, color, label, width } = s;
+                if (label && outer - inner >= 12 && end - start >= .05) {
+                    const margin = Math.hypot(width / 2, 6);
+                    const sweep = Math.min(1, end - start);
+                    const spots = [[.5, .55], [.5, .8], [.5, .3], [.25, .55], [.75, .55]].map(([part, ratio]): Spot | false => {
+                        const angle = start + part * sweep, r = inner + (outer - inner) * ratio;
+                        if (!inSector(s, angle, r, margin) || above.some(next => inSector(next, angle, r, -margin))) return false;
+                        return { x: x + Math.sin(angle * 2 * Math.PI) * r, y: y - Math.cos(angle * 2 * Math.PI) * r + 4, align: 'center', fill: inkOn(color) };
+                    });
+                    write(label, width, spots);
+                }
+                above.push(s);
+            }
+        }
         if (cellsToPaint.length) {
             // The smallest bar is on top. Only that bar may label its centre,
             // even if its own text is absent or too wide to fit.

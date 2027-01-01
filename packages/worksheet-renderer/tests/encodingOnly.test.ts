@@ -48,7 +48,8 @@ test('a radius measure stacks full rings, or draws from zero with stacking disab
     assert.deepEqual(signed.panes[0].marks.slice(0, 3).map(m => [m.start, m.end]), [[.25, 1], [0, .25], [1, 1]]);
     assert.ok(marks.every(p => !/NaN|Infinity|Share/.test(p.path! + p.tooltip!)));
     assert.equal(marks[2].path, 'M0,0Z');
-    assert.throws(() => compileWorksheet({ ...radius, radius: 'region' }), /Radius takes a measure/);
+    const invalid = { ...radius.instances.region, aggregate: 'sum' as const };
+    assert.throws(() => compileWorksheet({ ...radius, radius: 'region', instances: { ...radius.instances, region: invalid } }), /numeric radius/);
 });
 
 test('standalone text expands for a long total or name unless the host sets a width', async () => {

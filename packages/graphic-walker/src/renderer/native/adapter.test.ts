@@ -72,8 +72,9 @@ describe('chartToWorksheet', () => {
         expect(ids(spec!.rows).map((id) => spec!.instances[id])).toMatchObject([{ field: 'Region', display: 'discrete' }, { field: 'Order Date', display: 'discrete' }]);
         expect(ids(spec!.columns).map((id) => spec!.instances[id].field)).toEqual(['Category']);
         expect(spec!.instances[spec!.angle!]).toMatchObject({ field: 'Profit', aggregate: 'mean' });
-        expect(viewMeasures.map((f) => f.fid)).toEqual(['Profit']);
-        expect(notes).toEqual(['Measures on the row shelf are not part of a pie. The angle shelf sizes the slices.', 'Not drawn yet: radius.']);
+        expect(spec!.instances[spec!.radius!]).toMatchObject({ field: 'Quantity', aggregate: 'sum' });
+        expect(viewMeasures.map((f) => f.fid)).toEqual(['Profit', 'Quantity']);
+        expect(notes).toEqual(['Measures on the row shelf are not part of a pie. The angle shelf sizes the slices.']);
         expect(chartToWorksheet(chart({ color: [dim('Segment')] }, { geoms: ['arc'] })).spec!.angle).toBeUndefined();
         const category = chartToWorksheet(chart({ theta: [dim('Segment')] }, { geoms: ['arc'] }));
         expect(category.spec!.instances[category.spec!.angle!]).toMatchObject({ field: 'Segment', display: 'discrete' });
@@ -160,7 +161,7 @@ describe('chartToWorksheet', () => {
         expect([box.spec!.size, box.spec!.opacity, box.spec!.text]).toEqual([undefined, undefined, undefined]);
         expect(box.notes).toEqual(['Labels are not drawn on box plots.', 'Size is not drawn on box plot marks.', 'Opacity is not drawn on box plots.']);
         expect(chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] })).notes).toEqual(['Profit on Shape is ignored: only a dimension picks symbols.']);
-        expect(chartToWorksheet(chart({ color: [dim('Segment')], theta: [mea('Sales')], radius: [mea('Profit')] }, { geoms: ['arc'] })).notes).toEqual(['Not drawn yet: radius.']);
+        expect(chartToWorksheet(chart({ color: [dim('Segment')], theta: [mea('Sales')], radius: [mea('Profit')] }, { geoms: ['arc'] })).notes).toEqual([]);
     });
     test('a stored date is shifted to the display time zone by the kind of value it holds', () => {
         const local = new Date().getTimezoneOffset() * 60000;

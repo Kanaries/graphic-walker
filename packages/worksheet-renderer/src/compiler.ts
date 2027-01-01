@@ -100,8 +100,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     if (spec.radius && spec.mark === 'arc') {
         const f = instance(spec.radius, 'Radius');
-        if (spec.angle) throw new Error('Concentric rings take radius alone.');
-        if (f.display !== 'continuous' || f.scale === 'time') throw new Error('Radius takes a measure.');
+        if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new Error('Only a numeric radius can be aggregated.');
         encodings.push(f);
     }
     const tasks = new Map<string, QueryTask>();
