@@ -1067,8 +1067,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             text('legend', x + 12, titleY + 17, fitText(block.title, inner, metrics.fontSize, 600), { fontWeight: 600, tooltip: block.title });
             block.facets.forEach((line, i) => text('legend', x + 12, titleY + 17 + (i + 1) * legendFacetHeight, fitText(line, inner), { fill: ink.muted, tooltip: line }));
             if (block.kind === 'ramp' && block.colorScale) {
-                const [low, high] = block.colorScale.domain, steps = 40;
-                for (let i = 0; i < steps; i++) rect('legend', x + 12 + i * inner / steps, y + header, inner / steps + .5, 10, continuousColor(block.colorScale, low + (high - low) * (i + .5) / steps, ink, cells));
+                const scale = block.colorScale;
+                const { domain: [low, high], stops } = scale;
+                // On an asymmetric ramp the middle color may occupy less
+                // than a regular sample. Paint its exact value at its pixel,
+                // keeping the number of rectangles bounded by the strip.
+                const steps = stops?.length ? Math.max(40, Math.floor(inner)) : 40;
+                const samples = Array.from({ length: steps }, (_, i) => low + (high - low) * (i + .5) / steps);
+                for (const stop of stops ?? []) {
+                    const t = (stop - low) / (high - low);
+                    if (t >= 0 && t <= 1) samples[Math.min(steps - 1, Math.floor(t * steps))] = stop;
+                }
+                samples.forEach((value, i) => rect('legend', x + 12 + i * inner / steps, y + header,
+                    inner / steps + .5, 10, continuousColor(scale, value, ink, cells)));
                 const [first, last] = block.entries;
                 text('legend', x + 12, y + facetHeight + 52, fitText(first.label, inner, 10), { fontSize: 10, fill: ink.muted, tooltip: first.label });
                 if (last) text('legend', x + 12 + inner, y + block.height - 12, fitText(last.label, inner, 10), { fontSize: 10, fill: ink.muted, align: 'right', tooltip: last.label });
