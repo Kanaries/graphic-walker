@@ -25,6 +25,7 @@ export interface RendererFixture {
     /** The charts as the editor would save them. */
     saved(): IChart[];
     setRenderer(renderer: NonNullable<IChart['layout']['renderer']>): void;
+    setScale(scale: IChart['layout']['scale']): void;
     setMap(on: boolean): void;
     setGeom(geom: string): void;
     /** Makes every query fail from now on, or work again. */
@@ -48,6 +49,7 @@ declare global {
     }
 }
 
+const params = new URLSearchParams(window.location.search);
 const dimension = (fid: string, extra: Partial<IViewField> = {}): IViewField => ({ fid, name: fid, semanticType: 'nominal', analyticType: 'dimension', ...extra });
 const measure = (fid: string): IViewField => ({ fid, name: fid, semanticType: 'quantitative', analyticType: 'measure', aggName: 'sum' });
 const ratio: IViewField = {
@@ -67,10 +69,17 @@ const data: IRow[] = [
     { Region: 'West', Category: 'A', Subcategory: 'a2', Sales: 15, Cost: 5, Lat: 34.1, Lon: -118.2 },
     { Region: 'West', Category: 'B', Subcategory: 'b1', Sales: 7, Cost: 2, Lat: 47.6, Lon: -122.3 },
 ];
+if (params.has('dates')) {
+    const date = dimension('Date', { semanticType: 'temporal' });
+    dimensions.push(date);
+    byId.set(date.fid, date);
+    data.forEach((row, index) => { row.Date = Date.UTC(2024, index, 1); });
+}
 
 function chartOf(request: ChartRequest, index: number): IChart {
     const pick = (ids: string[] = []) => ids.map((id) => byId.get(id)!);
     const { renderer, ...layout } = emptyVisualLayout;
+    if (params.has('dates')) layout.interactiveScale = true;
     return {
         visId: `chart-${index}`,
         name: request.name,
@@ -84,7 +93,6 @@ function chartOf(request: ChartRequest, index: number): IChart {
     };
 }
 
-const params = new URLSearchParams(window.location.search);
 const pure = params.has('pure');
 const local = getComputation(params.has('no-data') ? [] : data);
 const queries: IDataQueryPayload[] = [];
@@ -136,6 +144,7 @@ window.gw = {
     setRenderer: (renderer) => store().setVisualLayout('renderer', renderer),
     setMap: (on) => store().setCoordSystem(on ? 'geographic' : 'generic'),
     setGeom: (geom) => store().setVisualConfig('geoms', [geom]),
+    setScale: (scale) => store().setVisualLayout('scale', scale),
     failQueries: (on) => void (failing = on),
     releaseQueries: async () => {
         releaseQueries();
