@@ -288,6 +288,8 @@ export interface PaneMark {
     end: number;
     /** Sum of the raw Y values at this X position in this pane. */
     stackTotal?: number;
+    /** Sum of absolute angle values for a signed pie, or zero if the pie has no angular extent. */
+    magnitudeTotal?: number;
     /** Under a normalized stack: the mark's share of its pile, between 0 and 1. */
     share?: number;
     /** Set on the one mark that stands for a whole box. Its record holds the dimensions and the median. */
