@@ -185,6 +185,10 @@ type RowCount = {
     count: number;
 };
 
+// A refetched bin is a new array. Compare its key, but write the original
+// member to the saved rule so a later query sees the same type.
+const indexMembers = (values: unknown[]) => new Map(values.map((value) => [_unstable_encodeRuleValue(value), value]));
+
 export const useVisualCount = (
     field: IFilterField,
     sortBy: 'value' | 'value_dsc' | 'count' | 'count_dsc' | 'none',
@@ -335,8 +339,7 @@ export const useVisualCount = (
 
             const { values } = result;
             if (!values || values.length === 0) return;
-            // by code, so that the rule holds the values themselves: the code of null is a text
-            const existingValues = new Map(field.rule.value.map((v) => [_unstable_encodeRuleValue(v), v]));
+            const existingValues = indexMembers(field.rule.value);
             let totalCount = 0;
             values.forEach((item) => {
                 if (existingValues.has(_unstable_encodeRuleValue(item.value))) return; // Skip if already selected
@@ -374,18 +377,14 @@ export const useVisualCount = (
     const handleSelect = useCallback(
         (value: string | number, checked: boolean, itemNum: number) => {
             if (!field.rule || (field.rule.type !== 'one of' && field.rule.type !== 'not in')) return;
-            const newValue = new Set(field.rule.value);
-            if (checked === (field.rule.type === 'one of')) {
-                setSelectedValueSum((x) => x + itemNum);
-                newValue.add(value);
-            } else {
-                setSelectedValueSum((x) => x - itemNum);
-                newValue.delete(value);
-            }
-            onChange({
-                type: field.rule.type,
-                value: Array.from(newValue),
-            });
+            const members = indexMembers(field.rule.value);
+            const key = _unstable_encodeRuleValue(value);
+            const add = checked === (field.rule.type === 'one of');
+            if (members.has(key) === add) return;
+            if (add) members.set(key, value);
+            else members.delete(key);
+            setSelectedValueSum((x) => x + (add ? itemNum : -itemNum));
+            onChange({ type: field.rule.type, value: Array.from(members.values()) });
         },
         [field.rule, onChange]
     );

@@ -58,7 +58,7 @@ Bounds are inclusive. A nullish row value fails the predicate. A null bound is o
 
 ### `one of`
 
-`{ type: 'one of', value }` passes when the encoded row value is equal to one encoded member of `value`. Encoding is `_unstable_encodeRuleValue`: objects and arrays are compared by their encoded representation, not by reference identity. Nullish values pass only when the set contains the same nullish encoded value.
+`{ type: 'one of', value }` passes when the encoded row value is equal to one encoded member of `value`. The client uses `_unstable_encodeRuleValue` for comparisons. Objects and arrays compare by their JSON serialization within the set of structured values. A refetched bin `[1, 2]` matches an independently decoded bin with the same endpoints and stays distinct from the string `"[1,2]"`. Nullish values match only the same nullish value. In particular, `null` and `"null"` select different rows. Pass the original members in the payload. The comparison keys are local to the client.
 
 ### `not in`
 
