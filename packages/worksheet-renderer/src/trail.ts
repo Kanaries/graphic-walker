@@ -9,7 +9,9 @@ const at = ([x, y]: Point) => round(x) + ',' + round(y);
 export function trailPath(points: Vertex[], clip?: Box): string {
     const path: string[] = [];
     for (let i = points.length === 1 ? 0 : 1; i < points.length; i++) {
-        const a = points[Math.max(0, i - 1)], b = points[i];
+        const previous = points[Math.max(0, i - 1)], b = points[i];
+        // A zero-length segment is a disk at the new width, including when clipped.
+        const a = previous.x === b.x && previous.y === b.y ? b : previous;
         const r = a.width / 2, s = b.width / 2;
         if (!(r || s)) continue;
         const angle = Math.atan2(b.y - a.y, b.x - a.x);
