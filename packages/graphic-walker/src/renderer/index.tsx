@@ -20,7 +20,7 @@ import SpecRenderer from './specRenderer';
 import { runInAction } from 'mobx';
 import { useVizStore } from '../store';
 import { IReactVegaHandler } from '../vis/react-vega';
-import { lineSeries, selectedMark } from '../vis/spec/selection';
+import { scopeMark, selectedMark } from '../vis/spec/selection';
 import { unstable_batchedUpdates } from 'react-dom';
 import { useRenderer } from './hooks';
 import { download } from '../utils/save';
@@ -149,14 +149,14 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
     }, [waiting, data, vizStore]);
 
     const handleGeomClick = useCallback(
-        (values: any, e: MouseEvent & { item: Item }) => {
+        (values: any, e: MouseEvent & { item: Item }, member?: IRow) => {
             e.stopPropagation();
             if (GLOBAL_CONFIG.EMBEDED_MENU_LIST.length > 0) {
                 runInAction(() => {
                     vizStore.showEmbededMenu([e.clientX, e.clientY]);
                     vizStore.setFilters(values);
                 });
-                const selectedMarkObject = selectedMark(values);
+                const selectedMarkObject = scopeMark(selectedMark(values), e.item.mark.marktype, encodings, viewConfig.defaultAggregated, member);
                 // check selected fields include temporal, and return temporal timestamp to original data
                 const allFields = viewEncodingKeys(visualConfig.geoms[0]).flatMap((k) => encodings[k] as IViewField[]);
                 const selectedTemporalFields = Object.keys(selectedMarkObject)
@@ -190,11 +190,7 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                         });
                     });
                 }
-                if (e.item.mark.marktype === 'line') {
-                    vizStore.updateSelectedMarkObject(lineSeries(selectedMarkObject, encodings, viewConfig.defaultAggregated));
-                } else {
-                    vizStore.updateSelectedMarkObject(selectedMarkObject);
-                }
+                vizStore.updateSelectedMarkObject(selectedMarkObject);
             }
         },
         [vizStore, viewData, encodings, visualConfig, viewConfig.defaultAggregated]

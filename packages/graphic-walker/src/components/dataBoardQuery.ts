@@ -3,6 +3,7 @@ import type { IChart, IComputationFunction, IRow, IViewField, IVisFilter } from 
 import { getAllFields, getViewEncodingFields, type MarkSource } from '../store/storeStateLib';
 import { _unstable_encodeRuleValue, getMeaAggKey, isNotEmpty } from '../utils';
 import { projectedWorkflow, toWorkflow } from '../utils/workflow';
+import { pathFields } from '../vis/spec/selection';
 
 const virtual = new Set([MEA_KEY_ID, MEA_VAL_ID, COUNT_FIELD_ID]);
 const oneOf = (fid: string, value: unknown[]): IVisFilter => ({ fid, rule: { type: 'one of', value } });
@@ -93,24 +94,32 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         return query => computation({ ...query, workflow: [...steps, ...query.workflow] });
     }
 
-    // HAVING qualified the mark, never its source rows. A complete key already identifies
-    // the contributing group, including the single, ungrouped aggregate.
-    const having = encodings.filters.some(f => f.enableAgg && f.aggName && f.rule);
+    // An aggregate coordinate can split paths after aggregation, and a limit
+    // can remove observations. Neither can be applied as a source row filter.
+    // Auto can draw a line. Its individual points still supply a complete key.
+    const aggregated = config.defaultAggregated !== false;
+    const geom = config.geoms[0];
+    const series = chart.layout.renderer === 'vega-lite' ? pathFields(geom === 'auto' ? 'line' : geom, encodings, aggregated) : undefined;
+    const splitSeries = series && (config.limit > 0 || series.some(f =>
+        (aggregated && f.analyticType === 'measure') || (!virtual.has(f.fid) && !selected.has(f.fid))
+    ));
+    const having = aggregated && encodings.filters.some(f => f.enableAgg && f.aggName && f.rule);
     // Replacing the chart invalidates the private pane request. Missing group keys
     // on a folded box can no longer be resolved from the public dimension filters.
     const expiredFold = config.geoms[0] === 'boxplot' && !source?.box && chart.layout.renderer !== 'vega-lite'
         && !!config.folds?.length && getViewEncodingFields(encodings, 'boxplot').some(f => f.fid === MEA_VAL_ID);
-    const splitBox = config.geoms[0] === 'boxplot' && (source?.box
+    const splitBox = aggregated && geom === 'boxplot' && (source?.box
         ? source.box.aggregates.length > 0 || !!source.box.folded || !!source.request.limit
         : expiredFold || [...encodings.color, ...encodings.size, ...encodings.opacity].some(f => f.analyticType === 'measure'));
-    if (config.defaultAggregated === false || (!having && !splitBox)) return { kind: 'rows', computation: rowsFor() };
+    if (!having && !splitBox && !splitSeries) return { kind: 'rows', computation: rowsFor() };
 
     // The worksheet may drop a channel, reinterpret an expression or rank by a parent.
     // Reuse the request that drew this pane, including the worksheet's own measure aliases.
     const request = source?.request ?? projectedWorkflow(chart);
     const view = request.workflow.find(step => step.type === 'view');
     const query = view?.type === 'view' ? view.query[0] : undefined;
-    const groupBy = query?.op === 'aggregate' ? query.groupBy : [];
+    // A limited raw path omits its positions. A point still has every projected field.
+    const groupBy = query?.op === 'aggregate' ? query.groupBy : query?.op === 'raw' && splitSeries ? query.fields : [];
     const missing = groupBy.filter(fid => !selected.has(fid));
     if (!missing.length) return { kind: 'rows', computation: rowsFor() };
 
