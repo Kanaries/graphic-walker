@@ -206,9 +206,12 @@ export function cn(...inputs: ClassValue[]) {
 
 /** Shared by grouping and inclusion filters. Escape the tag in string values at every
  * depth, so objects and arrays containing BigInts cannot match JSON lookalikes. */
-export function stringifyMember(value: object): string {
-    return JSON.stringify(value, (_, item) => {
-        if (typeof item === 'bigint') return `BigInt(${item})`;
+export function stringifyMember(value: unknown): string {
+    // JSON calls a host's BigInt.prototype.toJSON before the replacer sees the value.
+    const customBigInt = typeof BigInt !== 'undefined' && 'toJSON' in BigInt.prototype;
+    return JSON.stringify(value, function (key, item) {
+        const original = customBigInt ? this[key] : item;
+        if (typeof original === 'bigint') return `BigInt(${original})`;
         if (typeof item === 'string' && (item.startsWith('BigInt(') || item.startsWith('String('))) return `String(${item})`;
         return item;
     });

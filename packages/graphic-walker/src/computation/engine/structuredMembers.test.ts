@@ -18,6 +18,19 @@ const run = (engine: string, rows: IRow[], query: IDataQueryPayload) => engine =
     ? executeWorkflow(rows, query)
     : runQuery(sourceOf(rows, ['member', 'amount'], 3), query).then(rowsOf);
 
+it('keeps member types when a host supplies BigInt.prototype.toJSON', async () => {
+    const prototype = BigInt.prototype;
+    const original = Object.getOwnPropertyDescriptor(prototype, 'toJSON');
+    Object.defineProperty(prototype, 'toJSON', { configurable: true, value() { return String(this); } });
+    try {
+        const rows = [hi, String(hi)].map(id => ({ member: { id }, amount: 1 }));
+        expect(await run('rows', rows, aggregate)).toStrictEqual(rows.map(({ member }) => ({ member, total: 1 })));
+    } finally {
+        if (original) Object.defineProperty(prototype, 'toJSON', original);
+        else Reflect.deleteProperty(prototype, 'toJSON');
+    }
+});
+
 describe.each(['rows', 'columnar'])('%s member identity', engine => {
     it('groups equal copies without merging BigInts with adjacent integers, strings or strings containing a type tag', async () => {
         const values = members();

@@ -115,6 +115,12 @@ if (params.has('millisecond-members')) {
 if (params.has('bigint-members')) {
     data.forEach(row => { row.Region = BigInt(row.Region === 'East' ? '9007199254740992' : '9007199254740993'); });
 }
+if (params.has('nested-members')) {
+    data.forEach(row => {
+        row.Category = row.Region;
+        row.Region = { id: row.Region === 'East' ? BigInt(1) : '1n' };
+    });
+}
 if (params.has('typed-members')) {
     const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
     data.forEach((row, index) => { row.Region = members[index]; });
@@ -136,6 +142,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
         encodings: {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
             ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns),
+            filters: params.has('nested-members') ? [{ ...dimensions[0], rule: null }] : [],
             color: pick(request.color), size: pick(request.sizeFields), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
@@ -154,7 +161,7 @@ let releaseQueries = () => {};
 const gate = params.has('hold') || params.has('holdMap') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
 const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
-    queries.push(params.has('bigint-members') || params.has('millisecond-members') ? payload : JSON.parse(JSON.stringify(payload)));
+    queries.push(params.has('bigint-members') || params.has('millisecond-members') || params.has('nested-members') ? payload : JSON.parse(JSON.stringify(payload)));
     if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))) {
         const task = gate.then(() => local(payload));
         pending.push(task);

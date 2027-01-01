@@ -1,5 +1,59 @@
 import { expect, test } from '@playwright/test';
 import { openFilterDialog, selectTab } from './issue-501.helpers';
+import type {} from './native-renderer.fixture';
+
+test('a profile filter can select and clear an object containing a BigInt', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?nested-members');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await selectTab(page, 'Data');
+    const rows = page.locator('tbody tr');
+    await expect(rows).toHaveCount(7);
+    const profile = page.locator('thead tr').last().locator('th').first().locator('button[aria-pressed]').first();
+    await profile.click();
+    await expect(rows).toHaveCount(4);
+    await expect(profile).toHaveAttribute('aria-pressed', 'true');
+    await profile.click();
+    await expect(rows).toHaveCount(7);
+});
+
+for (const renderer of ['native', 'vega-lite'] as const) {
+    for (const include of [true, false]) test(`${renderer} can ${include ? 'include' : 'exclude'} a BigInt object in a shelf filter`, async ({ page }) => {
+        await page.goto('/tests/e2e/native-renderer.html?nested-members');
+        await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await page.evaluate(renderer => window.gw.load([{
+            name: 'Filtered orders', geom: 'bar', rows: ['Category'], columns: ['Sales'], useSvg: true, renderer,
+        }]), renderer);
+        const bars = renderer === 'native' ? page.getByTestId('worksheet-scroll').locator('svg .mark-rect').nth(1).locator('path')
+            : page.locator('.vega-embed svg .mark-rect.role-mark path');
+        await expect(bars).toHaveCount(2);
+        const pill = page.locator('div.output');
+        await pill.click();
+        const dialog = page.getByRole('dialog');
+        if (include) await dialog.getByRole('button', { name: 'Unselect All' }).click();
+        const bigint = dialog.getByRole('checkbox', { name: / 4$/ });
+        const text = dialog.getByRole('checkbox', { name: / 3$/ });
+        const save = dialog.getByRole('button', { name: 'Confirm' });
+        await bigint.click();
+        await save.click();
+        await expect(pill).toContainText(`${include ? 'oneOf' : 'notIn'}: [{"id":"BigInt(1)"}]`);
+        await expect(bars).toHaveCount(1);
+        await expect(bars).toHaveAttribute('aria-label', include ? /Category: East/ : /Category: West/);
+        expect(await page.evaluate(() => window.gw.queries().some(query =>
+            query.workflow.some(step => step.type === 'filter' && step.filters.some(f =>
+                f.fid === 'Region' && (f.rule.type === 'one of' || f.rule.type === 'not in') && f.rule.value[0]?.id === BigInt(1)
+            ))
+        ))).toBe(true);
+        await pill.click();
+        await expect(bigint).toBeChecked({ checked: include });
+        await expect(text).toBeChecked({ checked: !include });
+        await bigint.click();
+        await text.click();
+        await save.click();
+        await expect(pill).toContainText('{"id":"1n"}');
+        await expect(bars).toHaveCount(1);
+        await expect(bars).toHaveAttribute('aria-label', include ? /Category: West/ : /Category: East/);
+    });
+}
 
 for (const include of [true, false]) {
     test(`a saved ${include ? 'one of' : 'not in'} filter can remove a bin after its values are refetched`, async ({ page }) => {
