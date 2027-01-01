@@ -396,6 +396,8 @@ export interface ColorMapping {
     max?: number;
     /** Interior values of a numeric domain, such as the center of a diverging scale. */
     stops?: number[];
+    /** Interior samples for a time interpolator that already positions its own stops. */
+    legendFractions?: number[];
     interpolate?: (fraction: number) => string;
 }
 export type ColorSource = ColorMapping | ((values: Value[]) => ColorMapping | undefined);

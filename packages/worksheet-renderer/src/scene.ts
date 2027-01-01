@@ -1067,7 +1067,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             block.facets.forEach((line, i) => text('legend', x + 12, titleY + 17 + (i + 1) * legendFacetHeight, fitText(line, inner), { fill: ink.muted, tooltip: line }));
             if (block.kind === 'ramp' && block.colorScale) {
                 const scale = block.colorScale;
-                const { domain: [low, high], stops } = scale;
+                const [low, high] = scale.domain;
+                // Time interpolators already place stops by elapsed time.
+                // Sample those colors without remapping the marks a second time.
+                const stops = scale.stops ?? (scale.field.scale === 'time' && low !== high
+                    ? model.plan.colorMapping?.legendFractions?.map(t => low + (high - low) * t)
+                    : undefined);
                 // On an asymmetric ramp the middle color may occupy less
                 // than a regular sample. Paint its exact value at its pixel,
                 // keeping the number of rectangles bounded by the strip.
