@@ -56,5 +56,8 @@ test('sharing source rows still checks the mark and rejects aggregated mark fiel
     const spec: WorksheetSpec = { ...base, rows: field('value'), columns: field('region'), mark: 'bar', shareRawRows: true };
     assert.throws(() => compileWorksheet({ ...spec, rows: concat(field('value'), field('sum')) }), /unaggregated/);
     assert.throws(() => compileWorksheet({ ...spec, text: 'sum' }), /unaggregated/);
-    assert.throws(() => compileWorksheet({ ...spec, rows: concat(field('value'), field('product')) }), /need one measure axis/);
+    const mixed = { ...spec, rows: concat(field('value'), field('product')) };
+    // A repeated bar may now combine a value axis and a categorical cell.
+    assert.doesNotThrow(() => compileWorksheet(mixed));
+    assert.throws(() => compileWorksheet({ ...mixed, mark: 'area' }), /need one measure axis/);
 });
