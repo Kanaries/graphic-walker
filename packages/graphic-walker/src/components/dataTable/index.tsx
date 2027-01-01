@@ -9,8 +9,8 @@ import Pagination from './pagination';
 import { getHeaderKey, getHeaders } from './headers';
 import { PureFilterEditDialog } from '../../fields/filterField/filterEditDialog';
 import { ComputationContext } from '../../store';
-import { parsedOffsetDate } from '../../lib/op/offset';
-import { _unstable_encodeRuleValue, cn, formatDate, isNotEmpty, stringifyMember } from '../../utils';
+import { formatTableDate } from './temporal';
+import { _unstable_encodeRuleValue, cn, isNotEmpty, filterCacheKey } from '../../utils';
 import { FieldProfiling, formatNumber } from './profiling';
 import { ColumnHeader, type ISortDirection } from './columnHeader';
 import { addFilterForQuery, createFilter } from '../../utils/workflow';
@@ -109,7 +109,7 @@ function useFilters(metas: IMutField[], valueVersions?: Record<string, number>) 
 function fieldValue(props: { field: IMutField; item: IRow; displayOffset?: number }) {
     const { field, item } = props;
     if (field.semanticType === 'temporal') {
-        return formatDate(parsedOffsetDate(props.displayOffset, field.offset)(item[field.fid]));
+        return formatTableDate(item[field.fid], props.displayOffset, field.offset);
     }
     return `${item[field.fid]}`;
 }
@@ -182,7 +182,7 @@ function useRuleDescription(displayOffset?: number) {
                 case 'range':
                     return `${rule.value[0] === null ? '…' : formatNumber(rule.value[0])} – ${rule.value[1] === null ? '…' : formatNumber(rule.value[1])}`;
                 case 'temporal range': {
-                    const format = (x: number | null) => (x === null ? '…' : formatDate(parsedOffsetDate(displayOffset, rule.offset)(x)));
+                    const format = (x: number | null) => (x === null ? '…' : formatTableDate(x, displayOffset, rule.offset));
                     return `${format(rule.value[0])} – ${format(rule.value[1])}`;
                 }
                 case 'regexp':
@@ -378,7 +378,7 @@ const DataTable = forwardRef(
             const next = new Map<string, { key: string; base: IComputationFunction; fn: IComputationFunction }>();
             for (const meta of metas) {
                 const rules = filterRules.filter((x) => x.fid !== meta.fid);
-                const key = stringifyMember(rules);
+                const key = filterCacheKey(rules);
                 const prev = profileCache.current.get(meta.fid);
                 if (prev && prev.key === key && prev.base === computation) {
                     next.set(meta.fid, prev);

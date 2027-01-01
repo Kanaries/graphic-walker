@@ -122,3 +122,11 @@ test('ordinary measures rank records before the source measures of a folded shel
     expect(sent[0].workflow.at(-1)).toMatchObject({ by: ['__ws_size', '__ws_fold_0', '__ws_fold_1'], sort: 'ascending' });
     expect(marks.map(m => m.cat)).toEqual(['A', 'A']);
 });
+
+test.each(['line', 'area', 'trail'] as const)('implicit Measure Names on Details separate folded %s paths', async mark => {
+    const { model, marks } = await drawn(chart({ ...shelves, color: [], details: [key] }, { ...config, geoms: [mark] }), rows);
+    expect(marks).toHaveLength(6);
+    const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+    const paths = items.filter(p => p.layer === 'body' && !p.under && p.kind === (mark === 'line' ? 'path' : 'shape'));
+    expect(paths).toHaveLength(2);
+});
