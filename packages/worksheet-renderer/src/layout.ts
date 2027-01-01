@@ -1,4 +1,4 @@
-import { pathKey, valueKey } from './keys';
+import { isStructured, pathKey, valueKey } from './keys';
 import type { AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, HeaderSpan, PathPart, Value, WorksheetSpec } from './types';
 
 /** The only place layout sizes are defined. CSS px. */
@@ -113,6 +113,22 @@ export function fitText(text: string, width: number, fontSize = metrics.fontSize
         result += char;
     }
     return result ? `${result}…` : '';
+}
+
+/** Deep IDs often differ at the end. Keep both ends of a structured header,
+ * while the tooltip and selection retain the entire member. */
+export function fitMemberText(label: string, width: number, value: Value): string {
+    if (!isStructured(value)) return fitText(label, width);
+    if (textWidth(label) <= width) return label;
+    const chars = Array.from(label);
+    let start = chars.length, used = 0;
+    while (start > 0) {
+        const next = used + textWidth(chars[start - 1]);
+        if (next > width / 2) break;
+        used = next;
+        start--;
+    }
+    return fitText(label, width - used) + chars.slice(start).join('');
 }
 
 /**

@@ -1,5 +1,5 @@
-/** A pair of numbers is a bin: the range of values one member of a binned field covers. */
-export type Value = string | number | boolean | Date | null | undefined | readonly number[];
+/** Discrete members may be acyclic arrays or plain records. Numeric pairs retain their bin semantics. */
+export type Value = string | number | bigint | boolean | Date | null | undefined | readonly Value[] | { readonly [key: string]: Value };
 export type Row = Record<string, any>;
 /**
  * 'expr' is an aggregate the host defines, such as a ratio of two sums. `field` names it; the host's

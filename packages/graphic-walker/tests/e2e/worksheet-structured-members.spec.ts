@@ -1,0 +1,46 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test } from '@playwright/test';
+import type {} from './native-renderer.fixture';
+
+test('object members with an integer and its spelling stay separate in the worksheet, selection and exports', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?nested-members');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Members', geom: 'bar', renderer: 'native', rows: ['Region'], columns: ['Sales'], useSvg: true,
+    }]));
+    const view = page.getByTestId('worksheet-scroll');
+    const marks = view.locator('svg .mark-rect').nth(1).locator('path');
+    await expect(marks).toHaveCount(2);
+    const labels = ['{"id":1n}', '{"id":"1n"}'];
+    const image = await page.evaluate(async () => {
+        const { data } = await window.gw.host.exportChart();
+        return new DOMParser().parseFromString(data, 'image/svg+xml').documentElement.textContent;
+    });
+    for (const label of labels) expect(image).toContain(label);
+    const downloaded = page.waitForEvent('download');
+    await page.locator('button').filter({ has: page.locator('svg path[d="M4 9.5h16M4 14.5h8M10 4.5v15"]') }).click();
+    const csv = await readFile(await (await downloaded).path(), 'utf8');
+    expect(csv).toContain('"{""id"":1n}",47');
+    expect(csv).toContain('"{""id"":""1n""}",28');
+
+    const positions = await marks.evaluateAll(nodes => nodes.map(node => {
+        const frame = node.closest('svg')!.getBoundingClientRect();
+        const rect = node.getBoundingClientRect();
+        return { label: node.getAttribute('aria-label'), x: rect.x - frame.x + rect.width / 2, y: rect.y - frame.y + rect.height / 2 };
+    }));
+    for (const [i, label] of labels.entries()) {
+        if (i === 1) await page.evaluate(() => window.gw.setDisplay('useSvg', false));
+        const surface = view.locator(i === 0 ? 'svg' : 'canvas');
+        await expect(surface).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        const { x, y } = positions.find(p => p.label?.includes(label))!;
+        await surface.hover({ position: { x, y } });
+        await expect(view.getByRole('tooltip')).toContainText(label);
+        await surface.click({ position: { x, y } });
+        await expect.poll(() => page.evaluate(() => window.gw.selected().Region)).toEqual({ id: i === 0 ? BigInt(1) : '1n' });
+        await page.getByText('Interpret Data', { exact: true }).click();
+        await expect(page.getByRole('dialog')).toContainText(i === 0 ? 'BigInt(1)' : '1n');
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toBeHidden();
+    }
+});

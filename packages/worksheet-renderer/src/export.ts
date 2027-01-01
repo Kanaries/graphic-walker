@@ -1,5 +1,5 @@
 import { branchFields } from './compiler';
-import { isRange } from './keys';
+import { isRange, isStructured, looksStructured, structuredText } from './keys';
 import { resultKey, type Plan, type Row } from './types';
 
 /** The records behind the marks of a sheet, as a table a host can save. */
@@ -40,10 +40,20 @@ export function resultTables(plan: Plan, results: Map<string, Row[]>): ResultTab
 }
 
 const cell = (value: unknown): string => {
-    const text = value == null ? '' : value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString() : isRange(value) ? value.join(' – ') : String(value);
+    const text = value == null ? '' : value instanceof Date ? (Number.isFinite(value.getTime()) ? value.toISOString() : String(value))
+        : isRange(value) ? value.join(' – ') : typeof value === 'object' ? structuredText(value) : String(value);
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 /** Comma-separated text with a header line. Values are written as stored; a bin is written as its two bounds. */
 export function tableToCSV(table: ResultTable): string {
-    return [table.columns.map(c => cell(c.label)), ...table.rows.map(row => table.columns.map(c => cell(row[c.key])))].map(line => line.join(',')).join('\n');
+    // Only check for mixed columns if a literal label might read like a structured member.
+    const readers = table.columns.map(({ key }) => {
+        let structured: boolean | undefined;
+        return (row: Row) => {
+            const value = row[key];
+            if (looksStructured(value) && (structured ??= table.rows.some(r => isStructured(r[key])))) return cell(JSON.stringify(value));
+            return cell(value);
+        };
+    });
+    return [table.columns.map(c => cell(c.label)), ...table.rows.map(row => readers.map(read => read(row)))].map(line => line.join(',')).join('\n');
 }
