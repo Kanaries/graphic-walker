@@ -5,13 +5,13 @@ import { compileWorksheet, executePlan } from './compiler';
 import { valueKey } from './keys';
 import { defaultFont, setTextMeasure } from './layout';
 import type { Formats } from './formats';
-import { buildModel, type Zoom } from './model';
+import { buildModel, markQuery, type Zoom } from './model';
 import { withoutAxis, axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
 import { exportVegaSpec, sceneData, vegaSpec } from './vegaBackend';
 import { WorksheetExportError, worksheetImage, worksheetImageGrid, worksheetImageScene, worksheetImageSize, type WorksheetImageGrid } from './imageExport';
 import { resultTables, type ResultTable } from './export';
-import type { Computation, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
+import type { Computation, MarkQuery, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
 export interface WorksheetHandle {
     /** The whole sheet, not only the part in the window, with headers, axes and legend. */
@@ -51,7 +51,7 @@ export interface WorksheetProps {
      * Called with the mark under a plain click, after the sheet's own selection, and with the DOM
      * event, whose position places a menu and whose propagation the host may stop.
      */
-    onMarkClick?: (selection: Selection, event: MouseEvent) => void;
+    onMarkClick?: (selection: Selection, event: MouseEvent, query?: MarkQuery) => void;
     onStatusChange?: (status: WorksheetStatus) => void;
     /** Data-dependent omissions in the current sheet. An empty list clears earlier warnings. */
     onWarningsChange?: (warnings: readonly WorksheetWarning[]) => void;
@@ -91,6 +91,9 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
     const host = useRef<HTMLDivElement>(null);
     const tip = useRef<HTMLDivElement>(null);
     const instance = useRef<View | null>(null);
+    // Undefined means no touch. Null means a rejected gesture whose browser
+    // click must not be mistaken for a click on the empty canvas.
+    const tap = useRef<{ x: number; y: number; datum?: Primitive } | null | undefined>(undefined);
     const click = useRef(onClick);
     click.current = onClick;
     const painted = useRef(onPainted);
@@ -99,9 +102,37 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
     useEffect(() => {
         const view = new View(parse(vegaSpec(emptyScene(scene.background))), { renderer }).initialize(host.current!);
         instance.current = view;
+        tap.current = undefined;
+        // On canvas, pointerout clears the hovered mark before a touch's
+        // compatibility click arrives. Retain Vega's touch pick for that
+        // click only. Scrolling, cancellation and new gestures invalidate it.
+        const touchPick = (point: MouseEvent | Touch) => {
+            const picked = tap.current;
+            return picked && Math.hypot(point.clientX - picked.x, point.clientY - picked.y) < 4 ? picked : undefined;
+        };
+        if (renderer === 'canvas') {
+            const cancel = () => { tap.current = null; };
+            view.addEventListener('pointerdown', () => { tap.current = undefined; });
+            view.addEventListener('touchstart', (event, item) => {
+                const { touches } = event as TouchEvent;
+                tap.current = touches.length === 1
+                    ? { x: touches[0].clientX, y: touches[0].clientY, datum: item?.datum as Primitive | undefined }
+                    : null;
+            });
+            view.addEventListener('touchmove', event => {
+                const { touches } = event as TouchEvent;
+                if (touches.length !== 1 || !touchPick(touches[0])) cancel();
+            });
+            view.addEventListener('touchcancel', cancel);
+        }
         view.addEventListener('click', (event, item) => {
             const mouse = event as MouseEvent;
-            click.current(item?.datum as Primitive | undefined, mouse.ctrlKey || mouse.metaKey, mouse);
+            const wasTouch = tap.current !== undefined;
+            const picked = touchPick(mouse);
+            tap.current = undefined;
+            if (wasTouch && !picked) return;
+            const datum = picked ? picked.datum : item?.datum as Primitive | undefined;
+            click.current(datum, mouse.ctrlKey || mouse.metaKey, mouse);
         });
         // The tooltip follows the pointer and is moved without a React render.
         const hide = () => { if (tip.current) tip.current.style.visibility = 'hidden'; };
@@ -123,6 +154,7 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
         let active = true;
         const view = instance.current;
         // What was under the pointer may have moved or gone; the next pointer move brings the tooltip back.
+        if (tap.current) tap.current = null;
         if (tip.current) tip.current.style.visibility = 'hidden';
         if (view) {
             view.width(scene.width).height(scene.height).background(scene.background);
@@ -396,7 +428,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
                         const next = new Map(additive ? selection : []);
                         if (additive && next.has(hit.id)) next.delete(hit.id); else next.set(hit.id, hit);
                         select(next);
-                        if (!additive) markClick.current?.(hit, event);
+                        if (!additive) markClick.current?.(hit, event, model && markQuery(model, hit));
                     }} />
                 </div>
             </div>

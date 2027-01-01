@@ -1,4 +1,5 @@
 import type { ComponentType, Ref } from 'react';
+import type { MarkSource } from '../store/storeStateLib';
 import type { IChart, IChartExportResult, IComputationFunction, IRenderStatus, IViewField } from '../interfaces';
 
 /**
@@ -39,7 +40,7 @@ export interface NativeRendererProps {
      * A mark was clicked. `mark` holds the value of every dimension that identifies it, by field id,
      * as stored in the data. The editor opens its menu at the event's position.
      */
-    onMarkClick?: (mark: Record<string, unknown>, event: MouseEvent) => void;
+    onMarkClick?: (mark: Record<string, unknown>, event: MouseEvent, source?: MarkSource) => void;
 }
 
 /** Each function rejects or throws while the chart is still loading. */
