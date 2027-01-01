@@ -81,6 +81,18 @@ if (params.has('dates')) {
     data.forEach((row, index) => { row.Date = Date.UTC(2024, index, 1); });
 }
 
+if (params.has('mixed-measures')) {
+    const fields: IViewField[] = [
+        { ...measure('Customer'), semanticType: 'nominal', aggName: 'distinctCount' },
+        { ...measure('Rating'), semanticType: 'ordinal', aggName: 'mean' },
+    ];
+    for (const field of fields) {
+        measures.push(field);
+        byId.set(field.fid, field);
+    }
+    data.forEach((row, i) => { row.Customer = 1 + i % 3; row.Rating = 1 + i % 4; });
+}
+
 function chartOf(request: ChartRequest, index: number): IChart {
     const pick = (ids: string[] = []) => ids.map((id) => byId.get(id)!);
     const { renderer, ...layout } = emptyVisualLayout;

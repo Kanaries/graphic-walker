@@ -5,7 +5,7 @@ import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
-import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
+import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis, viewSpec } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, periodEnd, positionValue, timeLabel } from './time';
@@ -114,7 +114,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const barAt = (leaf: AxisLeaf, slots = 1) => {
         const field = leaf.branch.position;
         // Leave room for in-bar labels when an aggregated series has a measured time step.
-        if (spec.mark === 'bar' && (field?.aggregate || (field?.scale === 'time' && !(spec.text && leaf.scale?.step)))) return metrics.aggregateBarWidth;
+        if (spec.mark !== 'boxplot' && (field?.aggregate || (field?.scale === 'time' && !(spec.text && leaf.scale?.step)))) return metrics.aggregateBarWidth;
         const { step, domain, type } = leaf.scale!;
         const pixels = Math.max(1, leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
         if (!step) return spec.mark === 'boxplot' ? Math.min(12, pixels * metrics.barFill / slots) : 12;
@@ -134,27 +134,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const angleIsPosition = positionedAngle(angleField);
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
-    const sizeRange = sizeScale?.range, opacityRange = opacityScale?.range;
+    const opacityRange = opacityScale?.range;
     // Fit an explicit pixel range into a slot without mapping all large sizes to one width.
-    const fitSize = (step: number, t: number) => {
-        const low = Math.min(...sizeRange!), high = Math.max(...sizeRange!);
-        const px = inRange(sizeRange!, t);
+    const fitSize = (step: number, t: number, range: [number, number]) => {
+        const low = Math.min(...range), high = Math.max(...range);
+        const px = inRange(range, t);
         if (high <= step) return Math.max(1, px);
         const min = low < step ? low : low * step / high;
         return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
     };
-    const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, angleField?.id, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
-    // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
     const isTrail = spec.mark === 'trail';
-    // A trail's size varies along the same series, even when it is a category.
-    const seriesFields = encodingFields.filter(f => (f.display === 'discrete' || (isTrail && f === colorField && !f.aggregate)) && f !== textField &&
-        (!isTrail || f.id !== spec.size || f.id === spec.color || f.id === spec.opacity || spec.detail?.includes(f.id)));
     const trailWidth = (t: number, scale = sizeScale) => {
         if (!Number.isFinite(t)) return 2;
         const count = scale?.members?.length;
         // Nominal sizes have an ordinal range from 1 to 4. Measures scale from zero.
         const ratio = count && !scale?.range ? count === 1 ? .5 : (t * count - 1) / (count - 1) : t;
-        return Math.max(0, inRange(sizeRange ?? [count || scale?.type === 'log' || scale?.field.scale === 'time' ? 1 : 0, 4], ratio));
+        return Math.max(0, inRange(sizeScale?.range ?? [count || scale?.type === 'log' || scale?.field.scale === 'time' ? 1 : 0, 4], ratio));
     };
     // Label boxes already written, so that a later label does not run into them.
     const written: [number, number, number, number][] = [];
@@ -164,7 +159,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // Labels of members squeezed below one line of text are thinned out, the members themselves stay.
     const stride = (size: number, room: number) => Math.max(1, Math.ceil(room / size));
 
-    const stackPositions = spec.mark === 'bar' && stackMode(model.plan) ? model.plan.columns.map(column => column.position) : undefined;
+    const stackColumns = spec.stack !== false && (spec.mark === 'bar' || spec.views) ? model.plan.columns : undefined;
+    const pointLegend = spec.mark === 'point' || spec.views?.some(row => row.some(view => view.mark === 'point'));
     const paneAt = (row: AxisGroup, column: AxisGroup) => model.paneIndex.get(JSON.stringify([row.id, column.id]));
     // Keep the axes of partially scrolled facets readable in the fixed strips.
     const firstColumn = c0 < c1 ? columns.groups[columns.leaves[c0].group] : undefined;
@@ -211,6 +207,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         drawMarks(pane);
     }
     function drawMarks(pane: Pane) {
+        const spec = viewSpec(model.plan.spec, pane.row.branch, pane.column.branch);
+        const sizeRange = spec.scales?.size?.range ?? sizeScale?.range;
+        const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, angleField?.id, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
+        // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
+        // A trail's size varies along the same series, even when it is a category.
+        const seriesFields = encodingFields.filter(f => (f.display === 'discrete' || (isTrail && f === colorField && !f.aggregate)) && f !== textField &&
+            (!isTrail || f.id !== spec.size || f.id === spec.color || f.id === spec.opacity || spec.detail?.includes(f.id)));
         const xField = pane.column.branch.position, yField = pane.row.branch.position;
         const xContinuous = xField?.display === 'continuous', yContinuous = yField?.display === 'continuous';
         const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields];
@@ -234,7 +237,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
         // Complete a sparse stack at every continuous position. A missing
         // series adds zero to the underlying stack, without creating a record.
-        const stack = stackMode(model.plan, xField, yField);
+        const stack = stackMode(spec, xField, yField);
         const stackedArea = isArea && stack && lengthAxis && xContinuous && yContinuous;
         const levels = ((isLine && endpoint) || stackedArea) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
         const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
@@ -399,7 +402,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const room = group.kind === 'continuous' ? barAt(group, slots) : group.size * metrics.barFill / slots;
                 const available = slots > 1 ? room - Math.min(1, room / 4) : room;
                 // Fit and the automatic sheet limit can leave less than one pixel per group.
-                const thickness = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel)
+                const thickness = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel, sizeRange)
                     : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1));
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
                 const reach = mark.outlier ? 4 : thickness / 2;
@@ -461,7 +464,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (!member) return step;
                     if (!resize || !sized) return step * .9;
                     if (!sizeRange) return step * .9 * thicknessShare(sizeLevel);
-                    return fitSize(step, sizeLevel);
+                    return fitSize(step, sizeLevel, sizeRange);
                 };
                 const width = extent(columnLeaf.size, !!xField, xContinuous, !yContinuous);
                 const height = extent(rowLeaf.size, !!yField, yContinuous, !xField);
@@ -671,8 +674,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         });
         const y0 = Math.max(sy(leaf.offset), top), y1 = Math.min(sy(leaf.offset + leaf.size), axisY);
         const yField = leaf.branch.position!;
-        const title = stackPositions?.every(x => isRawNumericBar(spec.mark, x, yField))
-            ? words.stackedBy(yField.label, [...new Set(stackPositions.map(x => x!.label))].join(', ')) : yField.label;
+        const title = stackColumns?.every(column => isRawNumericBar(viewSpec(spec, leaf.branch, column).mark, column.position, yField))
+            ? words.stackedBy(yField.label, [...new Set(stackColumns.map(column => column.position!.label))].join(', ')) : yField.label;
         if (y1 - y0 > 40) text(layer, edge - frame.yAxisWidth + 11, (y0 + y1) / 2, fitText(title, y1 - y0 - 8, 10, 600), { angle: 270, align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
     }
     rect('rowHeader', left - 1, top, 1, axisY - top, ink.line);
@@ -802,7 +805,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 }
                 else if (block.channel === 'size') items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size: (4 + 14 * entry.level) ** 2 * Math.PI / 4, fill: ink.muted });
                 else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
-                else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
+                else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(pointLegend ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
                 text('legend', x + 12 + gutter, middle + 4, fitText(entry.label, inner - gutter), { tooltip: entry.label });
             });
             if (shown < block.entries.length) text('legend', x + 12, y + legendTitleHeight + shown * block.step + block.step / 2, words.more(block.entries.length - shown), { fill: ink.muted });

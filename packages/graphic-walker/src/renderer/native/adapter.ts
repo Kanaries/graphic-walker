@@ -152,7 +152,14 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', ...time });
     }
 
-    interface Shelf { expr: AxisExpr; measures: number; terminal?: FieldInstance; values: FieldInstance[]; sorted: { id: string; direction: 'ascending' | 'descending' }[] }
+    interface Shelf {
+        expr: AxisExpr;
+        measures: number;
+        positions: (IViewField | undefined)[];
+        terminal?: FieldInstance;
+        values: FieldInstance[];
+        sorted: { id: string; direction: 'ascending' | 'descending' }[];
+    }
     function shelf(name: string, fields: IViewField[]): Shelf | Unsupported {
         const dimensions = fields.filter((f) => !isMeasure(f));
         const measures = geom === 'arc' ? [] : fields.filter(isMeasure);
@@ -179,7 +186,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         }
         const axes: AxisExpr[] = values.map((made) => ({ kind: 'field', instanceId: made.id }));
         if (axes.length) items.push(axes.length === 1 ? axes[0] : { kind: 'concat', items: axes });
-        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, terminal, values, sorted };
+        // Each measure has its own view. Without measures only the last dimension chooses the mark.
+        const positions = measures.length ? measures : [dimensions[dimensions.length - 1]];
+        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, positions, terminal, values, sorted };
     }
 
     const rows = shelf('row', encodings.rows);
@@ -210,11 +219,13 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
 
     let mark = marks[geom];
+    let views: WorksheetSpec['views'];
     if (geom === 'auto') {
-        // Use the same terminal fields as the editor's per-view mark chooser.
-        // Facet headers and inactive channels never determine the mark.
-        const types = [encodings.columns, encodings.rows].flatMap(fields => fields.slice(-1).map(f => f.semanticType));
-        mark = marks[autoMark(types, aggregated)];
+        const choices = rows.positions.map(y => columns.positions.map(x => ({
+            mark: autoMark([x, y].flatMap(f => f ? [f.semanticType] : []), aggregated),
+        })));
+        mark = choices[0][0].mark;
+        if (choices.some(row => row.some(view => view.mark !== mark))) views = choices;
     }
     if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.`, message: { key: 'mark', values: { mark: geom } } });
 
@@ -227,11 +238,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
     const channels: { size?: string; opacity?: string; shape?: string } = {};
     const unsized = mark === 'area' || mark === 'arc';
+    const hasSymbols = mark === 'point' || mark === 'circle' || views?.some(row => row.some(view => view.mark === 'point'));
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
         if (channel === 'size' && unsized) notes.push(`Size is not drawn on ${mark} marks.`);
-        else if (channel === 'shape' && mark !== 'point' && mark !== 'circle') notes.push(`Shape is not drawn on ${mark} marks.`);
+        else if (channel === 'shape' && !hasSymbols) notes.push(`Shape is not drawn on ${mark} marks.`);
         else if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape is ignored: only a dimension picks symbols.`);
         else {
             const made = instance(channel, f, 'encoding');
@@ -338,8 +350,16 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (isNumber(set?.domainMax)) options.max = set!.domainMax;
         if ((to === 'size' || to === 'opacity') && set && (isNumber(set.rangeMin) || isNumber(set.rangeMax))) {
             const zero = continuous(id) && options.type !== 'log' && (!id || instances[id].scale !== 'time');
-            const [min, max] = to === 'opacity' ? [0.3, 0.8] : sizeRange(mark, zero);
-            options.range = [isNumber(set.rangeMin) ? set.rangeMin : min, isNumber(set.rangeMax) ? set.rangeMax : max];
+            const { rangeMin, rangeMax } = set;
+            const range = (kind: WorksheetSpec['mark']): [number, number] => {
+                const [min, max] = to === 'opacity' ? [0.3, 0.8] : sizeRange(kind, zero);
+                return [isNumber(rangeMin) ? rangeMin : min, isNumber(rangeMax) ? rangeMax : max];
+            };
+            options.range = range(mark);
+            // A missing endpoint is a stroke width on a line and an area on a point.
+            if (views && to === 'size' && !(isNumber(rangeMin) && isNumber(rangeMax))) {
+                for (const row of views) for (const view of row) view.sizeRange = range(view.mark);
+            }
         }
         if (channel && Object.keys(options).length && id && !continuous(id)) {
             // A dimension has members, not a range; only what the levels turn into applies to it.
@@ -365,7 +385,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         rows: rows.expr, columns: columns.expr,
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
-        mark, color, detail, text, angle, ...channels,
+        mark, ...(views && { views }), color, detail, text, angle, ...channels,
         ...(fold ? { fold } : {}),
         // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.
         stack: geom === 'trail' || layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,

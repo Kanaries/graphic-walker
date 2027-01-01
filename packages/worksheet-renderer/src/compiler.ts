@@ -41,6 +41,14 @@ export function compileAxis(expr: AxisExpr, instances: WorksheetSpec['instances'
     });
 }
 
+/** The original branch positions survive faceting, sorting and single-view image exports. */
+export function viewSpec(spec: WorksheetSpec, row: AxisBranch, column: AxisBranch): WorksheetSpec {
+    const view = spec.views?.[row.order]?.[column.order];
+    if (!view) return spec;
+    const scales = view.sizeRange ? { ...spec.scales, size: { ...spec.scales?.size, range: view.sizeRange } } : spec.scales;
+    return { ...spec, views: undefined, mark: view.mark, shape: view.mark === 'point' ? spec.shape : undefined, scales };
+}
+
 export function branchFields(branch: AxisBranch): FieldInstance[] {
     return branch.position ? [...branch.facets, branch.position] : branch.facets;
 }
@@ -128,13 +136,14 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         tasks.set(shared.id, shared);
     }
     for (const row of rows) for (const column of columns) {
+        const { mark } = viewSpec(spec, row, column);
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
-        const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
-        if (spec.mark === 'area' && !continuous.length) {
+        const rawBar = isRawNumericBar(mark, column.position, row.position);
+        if (mark === 'area' && !continuous.length) {
             throw new WorksheetValidationError('area_axis', 'Area marks need one measure axis or a continuous date axis.');
         }
-        if (spec.mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
-        if (spec.mark === 'boxplot' && !continuous.length) {
+        if (mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
+        if (mark === 'boxplot' && !continuous.length) {
             throw new WorksheetValidationError('box_axis', 'A box plot needs at least one continuous axis, such as a number or a date.');
         }
         if (shared) {
@@ -146,10 +155,10 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         // Each source row contributes its own bar segment or observation to a box.
         // With dimensions alone the usual group-by query returns distinct tuples.
         // A host in raw mode requests those fields per row, as it does for points.
-        const rawBox = spec.mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
+        const rawBox = mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
         const raw = (rawBar && !used.some(f => f.aggregate)) || rawBox;
         // Only fields used to split boxes have to exist on each raw observation.
-        if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
+        if (mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
             throw new WorksheetValidationError('box_raw_channels', 'A box plot of individual records takes unaggregated fields on its channels.');
         }
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);

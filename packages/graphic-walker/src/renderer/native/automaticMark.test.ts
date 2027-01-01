@@ -4,7 +4,9 @@ import { buildScene } from '../../../../worksheet-renderer/src/scene';
 import { chart, dim as category, drawn, mea } from './testing';
 
 const dim = (id: string, semanticType: ReturnType<typeof category>['semanticType'] = 'nominal') => ({ ...category(id), semanticType });
-const fields = [undefined, dim('Cat'), dim('Rank', 'ordinal'), dim('X', 'quantitative'), dim('Date', 'temporal'), mea('Sales')];
+const rating = { ...mea('Rating', 'mean'), semanticType: 'ordinal' as const };
+const customer = { ...mea('Customer', 'distinctCount'), semanticType: 'nominal' as const };
+const fields = [undefined, dim('Cat'), dim('Rank', 'ordinal'), dim('X', 'quantitative'), dim('Date', 'temporal'), mea('Sales'), rating, customer];
 
 test.each([true, false])('automatic marks use the terminal semantic types in either orientation, aggregated = %s', async defaultAggregated => {
     for (const x of fields) for (const y of fields) {
@@ -13,7 +15,7 @@ test.each([true, false])('automatic marks use the terminal semantic types in eit
         const original = JSON.stringify(stored);
         const expected = autoMark([x, y].flatMap(f => f ? [f.semanticType] : []), defaultAggregated);
         expect(chartToWorksheet(stored).spec?.mark).toBe(expected);
-        const result = await drawn(stored, [{ Cat: 'A', Rank: 1, X: 5, Date: '2024-01-01', Sales: 100 }]);
+        const result = await drawn(stored, [{ Cat: 'A', Rank: 1, X: 5, Date: '2024-01-01', Sales: 100, Rating: 4, Customer: 8 }]);
         expect(result.model.panes.flatMap(pane => pane.marks)).toHaveLength(1);
         expect(JSON.stringify(stored)).toBe(original);
     }

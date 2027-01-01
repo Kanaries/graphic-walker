@@ -93,6 +93,8 @@ export interface WorksheetSpec {
      * boxplot summarises one continuous axis at each position of the other axis.
      */
     mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'trail' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
+    /** Repeated views can select different automatic marks. Indexed by row and column branch, before faceting. */
+    views?: { mark: 'bar' | 'point' | 'tick' | 'line'; sizeRange?: [number, number] }[][];
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
     color?: string;
     /**
