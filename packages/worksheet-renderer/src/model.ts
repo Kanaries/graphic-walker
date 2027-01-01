@@ -1092,6 +1092,18 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     for (const pane of panes) {
         pane.xDomain = (pane.xAxis ?? columns.leaves[pane.column.start]).scale?.domain ?? [0, 1];
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
+        // Positive log bars on a descending scale grow from the largest value.
+        // Sort by painted length without changing which records belong to the pane.
+        const view = viewSpec(spec, pane.row.branch, pane.column.branch);
+        const x = pane.column.branch.position, y = pane.row.branch.position;
+        if (view.mark === 'bar' && !cartesianStack(view, x, y)) {
+            const axis = valueAxis(view.mark, x, y);
+            const scale = axis === 'x' ? (pane.xAxis ?? columns.leaves[pane.column.start]).scale
+                : axis === 'y' ? (pane.yAxis ?? rows.leaves[pane.row.start]).scale : undefined;
+            if (scale?.type === 'log' && scale.domain[0] > scale.domain[1] && scale.domain[1] > 0) {
+                pane.marks.sort((a, b) => a.end - b.end);
+            }
+        }
     }
     return { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
         height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, legendHeight, format, boxSlotCount, boxSlots: slots, ...(warnings.length ? { warnings } : {}) };
