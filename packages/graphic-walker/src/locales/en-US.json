@@ -1,6 +1,7 @@
 {
     "config": {
         "split_paths_by_details": "Split paths by Details",
+        "pie_facets": "Split pies by rows and columns",
         "scheme": "Scheme",
         "primary_color": "Primary Color",
         "color_palette": "Color Palette",

@@ -3,7 +3,7 @@ import { Methods, PropsMap, VisActionOf, VisSpecWithHistory, reducer } from './v
 import type { IAggregator, IChart, IChatMessage, IFilterField, IViewField } from '@/interfaces';
 import { GLOBAL_CONFIG } from '@/config';
 import { autoMark } from '@/vis/spec/mark';
-import { viewEncodingKeys } from './visSpec';
+import { shelfFields, viewEncodingKeys } from './visSpec';
 import { MEA_KEY_ID, MEA_VAL_ID } from '@/constants';
 
 function transformFilter(filter: IFilterField) {
@@ -36,7 +36,7 @@ export function toVegaSimplified(chart: IChart) {
 
     const fieldNames = new Map(dimensions.concat(measures).map((f) => [f.fid, f.name]));
 
-    const viewEncodingFields = viewEncodingKeys(geoms[0] ?? 'auto').flatMap<IViewField>((k) => chart.encodings?.[k] ?? []);
+    const viewEncodingFields = viewEncodingKeys(geoms[0] ?? 'auto', chart.layout).flatMap(k => shelfFields(geoms[0], k, chart.encodings?.[k]));
 
     const viewDimensions = viewEncodingFields.filter((x) => x.analyticType === 'dimension');
     const viewMeasures = viewEncodingFields.filter((x) => x.analyticType === 'measure');
@@ -312,7 +312,7 @@ export function toChatMessage(history: VisSpecWithHistory): IChatMessage[] {
             if (now.config.geoms[0] === 'auto') {
                 message += `\nChange the geom type to ${autoMark(now.encodings.rows.concat(now.encodings.columns).map((x) => x.semanticType))}.`;
             }
-            const viewEncodingFields = viewEncodingKeys(now.config.geoms[0] ?? 'auto').flatMap<IViewField>((k) => now.encodings?.[k] ?? []);
+            const viewEncodingFields = viewEncodingKeys(now.config.geoms[0] ?? 'auto', now.layout).flatMap(k => shelfFields(now.config.geoms[0], k, now.encodings?.[k]));
             const isEmptyChart = viewEncodingFields.length === 0;
             if (!isEmptyChart) {
                 result.push({ role: 'user', content: message, type: 'generated' });
