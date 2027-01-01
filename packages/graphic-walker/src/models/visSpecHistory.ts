@@ -23,7 +23,7 @@ import {
 } from '../interfaces';
 import type { FeatureCollection } from 'geojson';
 import { arrayEqual, getFieldIdentifier, createCountField, createVirtualFields, isNotEmpty } from '../utils';
-import { emptyEncodings, emptyVisualConfig, emptyVisualLayout, visSpecDecoder, forwardVisualConfigs } from '../utils/save';
+import { emptyEncodings, emptyVisualConfig, emptyVisualLayout, visSpecDecoder, forwardVisualConfigs, withoutRenderer } from '../utils/save';
 import { AssertSameKey, KVTuple, insert, mutPath, remove, replace, uniqueId } from './utils';
 import { WithHistory, atWith, create, freeze, performWith, redoWith, undoWith } from './withHistory';
 import { GLOBAL_CONFIG } from '../config';
@@ -495,10 +495,10 @@ const actions: {
         );
     },
     [Methods.replaceWithNLPQuery]: (data, _query, response) => {
-        return { ...JSON.parse(response), visId: data.visId, name: data.name };
+        return fillChart({ ...JSON.parse(response), visId: data.visId, name: data.name }, data.layout);
     },
     [Methods.replaceChart]: (data, chart) => {
-        return fillChart({ ...chart, visId: data.visId, name: chart.name ?? data.name });
+        return fillChart({ ...chart, visId: data.visId, name: chart.name ?? data.name }, data.layout);
     },
 };
 
@@ -648,7 +648,14 @@ export function newChart(fields: IMutField[], name: string, visId?: string, defa
             .concat(extraMeasures),
     }));
 }
-export function fillChart(chart: PartialChart): IChart {
+
+// Other new-chart defaults (limits, aggregation, formatting, etc.) never change imported charts.
+// The single-argument overloads preserve use as callbacks such as raw.map(importFull).
+type RendererDefaults = Pick<IVisualLayout, 'renderer'>;
+
+export function fillChart(chart: PartialChart, defaults: RendererDefaults | undefined): IChart;
+export function fillChart(chart: PartialChart): IChart;
+export function fillChart(chart: PartialChart, defaults?: RendererDefaults): IChart {
     const result = emptyChart(chart.visId || uniqueId(), chart.name || 'Chart');
     result.config = {
         ...result.config,
@@ -661,6 +668,7 @@ export function fillChart(chart: PartialChart): IChart {
     result.layout = {
         ...result.layout,
         ...chart.layout,
+        renderer: chart.layout?.renderer ?? defaults?.renderer ?? result.layout.renderer,
         size: {
             ...result.layout.size,
             ...chart.layout?.size,
@@ -668,8 +676,10 @@ export function fillChart(chart: PartialChart): IChart {
     };
     return result;
 }
-export function fromSnapshot(snapshot: PartialChart): VisSpecWithHistory {
-    return create(fillChart(snapshot));
+export function fromSnapshot(snapshot: PartialChart, defaults: RendererDefaults | undefined): VisSpecWithHistory;
+export function fromSnapshot(snapshot: PartialChart): VisSpecWithHistory;
+export function fromSnapshot(snapshot: PartialChart, defaults?: RendererDefaults): VisSpecWithHistory {
+    return create(fillChart(snapshot, defaults));
 }
 export function fromFields(fields: IMutField[], name: string, defaultConfig?: IDefaultConfig): VisSpecWithHistory {
     return create(newChart(fields, name, undefined, defaultConfig));
@@ -690,13 +700,18 @@ export function exportNow(data: VisSpecWithHistory) {
     return data.now;
 }
 
-export function importNow(data: IChart) {
-    return fromSnapshot(data);
+export function importNow(data: IChart | IVisSpec, defaults: RendererDefaults | undefined): VisSpecWithHistory;
+export function importNow(data: IChart | IVisSpec): VisSpecWithHistory;
+export function importNow(data: IChart | IVisSpec, defaults?: RendererDefaults) {
+    const chart = parseChart(data);
+    return fromSnapshot('layout' in data ? chart : withoutRenderer(chart), defaults);
 }
 
-export function importFull(data: string): VisSpecWithHistory {
+export function importFull(data: string, defaults: RendererDefaults | undefined): VisSpecWithHistory;
+export function importFull(data: string): VisSpecWithHistory;
+export function importFull(data: string, defaults?: RendererDefaults): VisSpecWithHistory {
     const result: VisSpecHistoryInfoForExport = JSON.parse(data);
-    const base = fromSnapshot(result.base);
+    const base = fromSnapshot(result.base, defaults);
     return result.timeline.reduce(perform, base);
 }
 

@@ -17,6 +17,10 @@ const rangeNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 export function isRange(value: unknown): value is readonly number[] {
     return Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'number');
 }
+/** Only a pair of ordered finite bounds defines an interval on a numeric axis. */
+export function isBin(value: unknown): value is readonly [number, number] {
+    return Array.isArray(value) && value.length === 2 && Number.isFinite(value[0]) && Number.isFinite(value[1]) && value[0] <= value[1];
+}
 export const displayValue = (value: Value) => value == null ? '(null)' : isRange(value) ? value.map(v => rangeNumber.format(v)).join(' – ') : value instanceof Date ? (Number.isNaN(value.getTime()) ? '(invalid date)' : value.toISOString().replace(/T00:00:00\.000Z$/, '')) : String(value);
 export function compareValue(a: Value, b: Value): number {
     if (typeof a === 'number' && typeof b === 'number') return a - b;

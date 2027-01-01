@@ -1,5 +1,6 @@
 import {
     DraggableFieldState,
+    IChart,
     IStoInfoOld,
     IVisSpec,
     IVisualConfig,
@@ -64,6 +65,13 @@ export function initVisualConfig(): IVisualConfig {
         },
         limit: -1,
     };
+}
+
+// Mapping a legacy spec or preparing an empty dataset fills in the library
+// renderer before the host is known. It is not a saved per-chart choice.
+export function withoutRenderer(chart: IChart): IChart {
+    const { renderer, ...layout } = chart.layout;
+    return { ...chart, layout };
 }
 
 export const emptyVisualLayout: IVisualLayout = {
