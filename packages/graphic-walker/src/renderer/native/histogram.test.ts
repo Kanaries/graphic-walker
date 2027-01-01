@@ -50,9 +50,28 @@ describe.each([false, true])('histogram, transposed = %s', horizontal => {
         expect(bars.every(bar => Array.isArray(bar.selection!.values.Bin))).toBe(true);
     });
 
+    test.each(['ascending', 'descending'] as const)('sorts by count before limiting bins (%s)', async sort => {
+        const sorted = { ...bin, sort };
+        const shelves = { rows: [horizontal ? sorted : count], columns: [horizontal ? count : sorted], measures: [mea('Sales'), count], dimensions: [bin] };
+        const { csv, sent, model } = await drawn(chart(shelves, { geoms: ['bar'], limit: 1 }), [20, 22, 23, 0, 59, 60].map(Sales => ({ Sales })));
+        const expected = sort === 'ascending' ? [0, 10] : [20, 30];
+        expect(sent[0].workflow.at(-1)).toMatchObject({ type: 'sort', sort, by: [horizontal ? '__ws_columnm0' : '__ws_rowm0'] });
+        expect(sent[0].limit).toBe(1);
+        expect(csv[0].split('\n')[1]).toBe(sort === 'ascending' ? '0 – 10,1' : '20 – 30,3');
+        expect(model.panes[0].marks.map(m => m.record.Bin)).toEqual([expected]);
+    });
+
+    test('aggregating two dimensions preserves the distinct interval and number pairs', async () => {
+        const qty = { ...dim('Qty'), semanticType: 'quantitative' as const };
+        const shelves = { rows: [horizontal ? bin : qty], columns: [horizontal ? qty : bin], measures: [mea('Sales')], dimensions: [bin, qty] };
+        const { model, sent } = await drawn(chart(shelves, { geoms: ['bar'] }), [0, 0, 60].map(Sales => ({ Sales, Qty: 5 })));
+        expect(sent[0].workflow).toContainEqual({ type: 'view', query: [{ op: 'aggregate', groupBy: ['Bin', 'Qty'], measures: [] }] });
+        expect(model.panes[0].marks.map(mark => mark.end)).toEqual([5, 5]);
+    });
+
     test('raw records stack within their own interval', async () => {
-        const { bars, pane, bounds, counts, csv, plan } = await histogram(sparse, horizontal, false);
-        expect(plan.tasks[0].raw).toBe(true);
+        const { bars, pane, bounds, counts, csv, sent } = await histogram(sparse, horizontal, false);
+        expect(sent[0].workflow).toContainEqual({ type: 'view', query: [{ op: 'raw', fields: ['Bin', count.fid] }] });
         expect(bounds).toEqual([0, 60]);
         expect(counts).toEqual([0, 3]);
         expect(bars).toHaveLength(sparse.length);

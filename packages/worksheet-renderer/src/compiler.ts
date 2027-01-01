@@ -101,8 +101,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     for (const row of rows) for (const column of columns) {
         const axes = [row.position, column.position];
         const continuous = axes.filter(isScalarAxis);
-        const rawBar = isRawNumericBar(spec.mark, column.position, row.position)
-            || (spec.mark === 'bar' && axes.some(f => f?.scale === 'bin') && isRawNumber(continuous[0]));
+        const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
         if (!rawBar && (spec.mark === 'bar' || spec.mark === 'area') && (!continuous.length || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
             throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }

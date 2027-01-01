@@ -362,6 +362,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     else x = (a + b) / 2;
                     // Keep a one-pixel gap when there is room. A constant field has a single bin of width zero.
                     const span = Math.abs(b - a);
+                    if (!Number.isFinite(span) || (!span && bounds[0] !== bounds[1])) continue;
                     const full = span ? span - Math.min(1, span / 2) : 12;
                     thickness = thick(full, full);
                 } else {

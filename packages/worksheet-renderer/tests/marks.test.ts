@@ -196,6 +196,13 @@ test('a histogram projects both bounds of each interval through the scale', asyn
     }
 });
 
+test('a log interval collapsed outside its valid domain does not become a constant bar', async () => {
+    const data = [{ bin: [0, 10], value: 1 }, { bin: [10, 20], value: 2 }, { bin: [20, 30], value: 3 }];
+    const m = await model({ ...histogram, scales: { columns: { type: 'log' } } }, data);
+    const bars = fullScene(m).items.filter(p => p.selection);
+    assert.deepEqual(bars.map(bar => bar.selection!.values.bin), [[10, 20], [20, 30]]);
+});
+
 test('a histogram keeps the full source interval for a partially clipped bar', async () => {
     const data = [{ bin: [-10, 0], value: 1 }, { bin: [0, 10], value: 2 }, { bin: [20, 30], value: 3 }];
     const m = await model({ ...histogram, scales: { columns: { min: 8, max: 22 } } }, data);
