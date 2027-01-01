@@ -2,7 +2,7 @@ import { VegaliteMapper } from '../../lib/vl2gw';
 import { chartToWorksheet } from './adapter';
 import { dim, drawn, mea } from './testing';
 
-const fields = [dim('Cat'), mea('Sales'), mea('Cost')];
+const fields = [dim('Region'), dim('Cat'), mea('Sales'), mea('Cost')];
 const observations = [
     { Cat: 'A', Sales: 10, Cost: 1 },
     { Cat: 'A', Sales: 20, Cost: 9 },
@@ -41,4 +41,33 @@ test('a non-aggregated radius with an aggregated angle stays a grouping field', 
         radius: { field: 'Cost', type: 'quantitative' },
     });
     expect(chart.encodings.radius[0].analyticType).toBe('dimension');
+});
+
+const region = { field: 'Region', type: 'nominal' };
+const theta = { field: 'Sales', type: 'quantitative', aggregate: 'sum' };
+const spec = { mark: 'arc', encoding: { theta, color: { field: 'Cat', type: 'nominal' } } };
+
+test.each([
+    ['row', pie({ theta, row: region })],
+    ['column', pie({ theta, column: region })],
+    ['facet', pie({ theta, facet: region })],
+    ['top-level field', VegaliteMapper({ facet: region, spec }, fields, 'pie', 'Sales')],
+    ['top-level row', VegaliteMapper({ facet: { row: region }, spec }, fields, 'pie', 'Sales')],
+    ['top-level column', VegaliteMapper({ facet: { column: region }, spec }, fields, 'pie', 'Sales')],
+] as const)('preserves an explicit %s split in an imported pie', async (_, chart) => {
+    expect(chart.layout.pieFacets).toBe(true);
+    const data = observations.map((row, i) => ({ ...row, Region: i === 0 ? 'East' : 'West' }));
+    const { plan, model, csv } = await drawn(chart, data);
+    expect([...plan.tasks[0].groupBy].sort()).toEqual(['Cat', 'Region']);
+    expect(model.columns.leaves.length * model.rows.leaves.length).toBe(2);
+    const ends = model.panes.flatMap(p => p.marks.map(mark => mark.end));
+    expect(ends).toHaveLength(3);
+    expect(ends.filter(end => end === 1)).toHaveLength(2);
+    expect(csv[0].split('\n').sort()).toEqual(['Region,Cat,sum(Sales)', 'East,A,10', 'West,A,20', 'West,B,8'].sort());
+});
+
+test.each(['x', 'y'])('a leftover %s channel does not opt a pie into faceting', async channel => {
+    const chart = pie({ theta, [channel]: region });
+    expect(chart.layout.pieFacets).not.toBe(true);
+    expect((await drawn(chart, observations)).plan.tasks[0].groupBy).toEqual(['Cat']);
 });
