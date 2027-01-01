@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { compileWorksheet, executePlan } from '../src/compiler';
+import { resultTables, tableToCSV } from '../src/export';
+import { buildModel } from '../src/model';
+import { field, nest, type Row, type WorksheetSpec } from '../src/types';
+import { sceneToSVG } from '../src/vegaBackend';
+import { fields, fullScene, model, near, reference, type Model } from './helpers';
+
+const base: WorksheetSpec = {
+    kind: 'worksheet', specVersion: 2, mark: 'boxplot', columns: field('group'), rows: field('value'),
+    instances: {
+        ...fields(['region', 'series', 'id']),
+        group: { id: 'group', field: 'group', label: 'Group', display: 'continuous', zero: false },
+        value: { id: 'value', field: 'value', label: 'Value', display: 'continuous', zero: false },
+        time: { id: 'time', field: 'time', label: 'Time', display: 'continuous', scale: 'time' },
+    },
+};
+const observations = (groups: number[]) => groups.flatMap(group =>
+    [1, 2, 3, 4, 5, 20].map((value, id) => ({ group, time: Date.UTC(2024, 0, group), value, id })));
+const objects = (m: Model) => fullScene(m).items.filter(p => p.selection);
+const bodies = (m: Model) => objects(m).filter(p => p.kind === 'rect' && p.width! > 2 && p.height! > 2);
+const center = (body: ReturnType<typeof bodies>[number], flat: boolean) => flat ? body.y + body.height! / 2 : body.x + body.width! / 2;
+
+test('numeric and temporal group spacing follows the data, also after a zoom and a transpose', async () => {
+    for (const [group, flat] of [['group', false], ['time', false], ['time', true]] as const) {
+        const spec: WorksheetSpec = { ...base, columns: field(flat ? 'value' : group), rows: field(flat ? group : 'value') };
+        const plan = compileWorksheet(spec);
+        const results = await executePlan(plan, reference(observations([1, 3, 9])));
+        const m = buildModel(plan, results);
+        const scale = (flat ? m.rows : m.columns).leaves[0].scale!;
+        const boxes = bodies(m);
+        assert.equal(boxes.length, 3);
+        const [a, b, c] = boxes.map(p => center(p, flat));
+        assert.ok(near((c - b) / (b - a), 3, 1e-6));
+        assert.equal(b > a, !flat);
+        const zoom = group === 'time' ? [Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 4)] as const : [1, 4] as const;
+        const zoomed = buildModel(plan, results, undefined, undefined, { [scale.key!]: [...zoom] });
+        assert.equal(bodies(zoomed).length, 2);
+        assert.equal(objects(zoomed).filter(p => p.kind === 'symbol').length, 2);
+        assert.equal(tableToCSV(resultTables(plan, results)[0]).split('\n').length, 19);
+        assert.doesNotMatch(await sceneToSVG(fullScene(zoomed)), /NaN|Infinity/);
+    }
+});
+
+test('boxes and outliers share a position within each numeric member, including color and detail predicates', async () => {
+    const spec: WorksheetSpec = { ...base, color: 'series', detail: ['id'], columns: nest(field('region'), field('group')) };
+    const data = ['A', 'B'].flatMap(region => ['East', 'West'].flatMap(series =>
+        observations([1, 3]).map(r => ({ ...r, series, region }))));
+    const m = await model(spec, data);
+    assert.equal(m.panes.length, 2);
+    const boxes = bodies(m);
+    const outliers = objects(m).filter(p => p.kind === 'symbol');
+    assert.equal(boxes.length, 8);
+    assert.equal(outliers.length, 8);
+    assert.equal(new Set(boxes.map(p => p.selection!.id)).size, 8);
+    for (const box of boxes) {
+        const { group, series, region } = box.selection!.values;
+        const outside = outliers.find(p => {
+            const v = p.selection!.values;
+            return v.group === group && v.series === series && v.region === region;
+        })!;
+        assert.ok(near(outside.x, center(box, false), 1e-6));
+        assert.deepEqual(box.selection!.predicates, [{ field: 'region', value: region }, { field: 'group', value: group }, { field: 'series', value: series }]);
+        assert.deepEqual(outside.selection!.values, { region, series, group, value: 20, id: 5 });
+        assert.ok(outside.selection!.predicates.some(p => p.field === 'id' && p.value === 5));
+        assert.match(box.tooltip!, /Median: 3\.5/);
+        assert.match(box.tooltip!, /Records: 6/);
+    }
+    const ordered = boxes.slice().sort((a, b) => a.x - b.x);
+    assert.ok(ordered.slice(1).every((box, i) => box.x >= ordered[i].x + ordered[i].width!));
+});
+
+test('a channel repeating the numeric member does not reserve empty slots', async () => {
+    const rows = observations([1, 3, 9]);
+    const direct = await model(base, rows);
+    const byMember = await model({
+        ...base, instances: { ...base.instances, member: { id: 'member', label: 'Group', field: 'group', display: 'discrete' } }, color: 'member',
+    }, rows);
+    assert.deepEqual(bodies(byMember).map(p => [p.x, p.width]), bodies(direct).map(p => [p.x, p.width]));
+    assert.ok(bodies(byMember).every(p => p.selection!.predicates.length === 1));
+});
+
+test('a logarithmic grouping axis preserves equal decades on either side of zero', async () => {
+    for (const values of [[1, 10, 100, 1000], [-1000, -100, -10, -1]]) {
+        const m = await model({ ...base, scales: { columns: { type: 'log' } } }, observations(values));
+        const boxes = bodies(m);
+        const [a, b, c, d] = boxes.map(p => center(p, false));
+        assert.ok(near(b - a, d - c, 1e-6) && b - a > boxes[0].width!);
+        assert.ok(boxes[0].width! > 4);
+        assert.ok(boxes[0].x >= m.frame.left && boxes[3].x + boxes[3].width! <= m.frame.left + m.columns.size);
+    }
+});
+
+test('dates can be observations and groups in the same box plot, with the display offset applied once', async () => {
+    const hour = 3600000;
+    const spec: WorksheetSpec = { ...base, columns: field('time'), rows: field('end'), instances: {
+        ...base.instances, end: { id: 'end', field: 'end', label: 'End', display: 'continuous', scale: 'time', timeOffset: 8 * hour },
+    } };
+    const data = observations([1, 9]).map(({ time, value }) => ({ time, end: Date.UTC(2024, 0, value) }));
+    const m = await model(spec, data);
+    assert.equal(m.panes[0].marks.filter(p => p.box).length, 2);
+    assert.deepEqual(m.panes[0].yDomain, [Date.UTC(2024, 0, 1, 8), Date.UTC(2024, 0, 20, 8)]);
+    const first = bodies(m)[0];
+    assert.equal(first.selection!.values.median, Date.UTC(2024, 0, 3, 20));
+    assert.match(first.tooltip!, /Median: Jan 3, 2024.*20:00/);
+    assert.deepEqual(first.selection!.predicates, [{ field: 'time', value: Date.UTC(2024, 0, 1) }]);
+    assert.match(objects(m).find(p => p.kind === 'symbol')!.tooltip!, /End: Jan 20, 2024.*08:00/);
+});
+
+test('unusable positions and observations cannot stretch the opposite scale or split a group', async () => {
+    const data: Row[] = [
+        ...observations([1, 3]), { time: 'invalid', value: 999 }, { time: Date.UTC(2030, 0, 1), value: null },
+    ];
+    const m = await model({ ...base, columns: field('time') }, data);
+    assert.deepEqual(m.panes[0].xDomain, [Date.UTC(2024, 0, 0), Date.UTC(2024, 0, 4)]);
+    assert.deepEqual(m.panes[0].yDomain, [1, 20]);
+    assert.deepEqual(m.panes[0].marks.filter(p => p.box).map(p => p.box!.count), [6, 6]);
+});

@@ -53,7 +53,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
  *
  * Two mark types read the shelves differently. A pie has no axes: every dimension on rows and
  * columns is a header, one pie is drawn per cell, and the measure comes from the angle shelf.
- * A box plot has one axis, its measure, so its dimensions are all headers too.
+ * A box plot takes observations from one continuous axis. The other groups the boxes.
  */
 export function chartToWorksheet(chart: IChart): AdaptedChart {
     const { config, layout } = chart;
@@ -80,7 +80,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         ...extra,
     });
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.' });
-    const headersOnly = geom === 'arc' || geom === 'boxplot';
+    const headersOnly = geom === 'arc';
     // A box shows where the records lie, so its axis does not reach back to zero.
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
 
@@ -119,7 +119,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
         // A dimension becomes an axis only where it ends a shelf that has no measure.
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
-            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: time ? 'time' : 'linear', zero: false, ...(time ? { timeOffset: time.timeOffset } : {}) });
+            return (instances[id] = {
+                id, field: f.fid, label: f.name, display: 'continuous', scale: time ? 'time' : 'linear', zero: false,
+                ...(time ? { timeOffset: time.timeOffset } : {}),
+                ...(geom === 'boxplot' ? { dimension: true } : {}),
+            });
         }
         // As a header a stored date is written as a date, a drilled one as its period.
         return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', ...time });

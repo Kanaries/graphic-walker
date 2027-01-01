@@ -52,6 +52,9 @@ export function isRawNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, 
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
     if (isRawNumericBar(mark, x, y)) return 'y';
     const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
+    // A box plot summarises the quantitative axis when paired with a date.
+    // For two numbers or two dates, group by x and summarise y.
+    if (mark === 'boxplot' && xContinuous && yContinuous) return y!.scale === 'time' && x!.scale !== 'time' ? 'x' : 'y';
     if (xContinuous && yContinuous) return y!.aggregate && !x!.aggregate ? 'y' : 'x';
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
 }
@@ -116,8 +119,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
             throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }
         if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
-        if (spec.mark === 'boxplot' && (continuous.length !== 1 || continuous[0]!.scale === 'time')) {
-            throw new Error('A box plot needs exactly one measure axis. The other axis takes dimensions.');
+        if (spec.mark === 'boxplot' && !continuous.length) {
+            throw new Error('A box plot needs at least one continuous axis, such as a number or a date.');
         }
         if (shared) {
             bindings.push({ row, column, taskId: shared.id });
@@ -126,7 +129,10 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
         // Each source row contributes its own bar segment or observation to a box.
-        const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
+        // With dimensions alone the usual group-by query returns distinct tuples.
+        // A host in raw mode requests those fields per row, as it does for points.
+        const rawBox = spec.mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
+        const raw = (rawBar && !used.some(f => f.aggregate)) || rawBox;
         if (spec.mark === 'boxplot' && raw && encodings.some(f => f.aggregate)) {
             throw new Error('A box plot of individual records takes unaggregated fields on its channels.');
         }

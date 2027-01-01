@@ -1,6 +1,6 @@
 import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
 import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, shapes, thicknessShare } from './channels';
-import { position } from './warp';
+import { position, warp } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
@@ -109,10 +109,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
     // Width of a bar placed at a continuous position: a share of the smallest gap between positions, so
     // neighbours never touch and every pane on the same scale gets the same width.
-    const barAt = (leaf: AxisLeaf) => {
-        const { step, domain } = leaf.scale!;
+    const barAt = (leaf: AxisLeaf, slots = 1) => {
+        const { step, domain, type } = leaf.scale!;
         if (!step) return 12;
-        return Math.min(28, Math.max(1, step / (domain[1] - domain[0]) * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd) * metrics.barFill));
+        const { to } = warp(spec.mark === 'boxplot' ? type : undefined, domain[0]);
+        const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
+        const room = step / (to(domain[1]) - to(domain[0])) * pixels * metrics.barFill / slots;
+        return Math.min(28, Math.max(1, room));
     };
 
     const colorField = spec.color ? spec.instances[spec.color] : undefined;
@@ -263,8 +266,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
             const { record } = mark;
             const rowLeaf = pane.yAxis ?? rows.leaves[mark.row], columnLeaf = pane.xAxis ?? columns.leaves[mark.column];
-            const xValue = xContinuous ? positionValue(xField!, record) : 0;
-            const yValue = yContinuous ? positionValue(yField!, record) : 0;
+            const xValue = mark.box && lengthAxis === 'x' ? mark.box.median : xContinuous ? positionValue(xField!, record) : 0;
+            const yValue = mark.box && lengthAxis === 'y' ? mark.box.median : yContinuous ? positionValue(yField!, record) : 0;
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue)) || (yContinuous && !placed(rowLeaf, yValue));
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
@@ -324,12 +327,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             } else if (spec.mark === 'boxplot') {
                 // The box sits in the member step across the value axis. Groups share the step side by side.
                 const flat = lengthAxis === 'x';
-                const step = flat ? rowLeaf.size : columnLeaf.size;
+                const group = flat ? rowLeaf : columnLeaf;
                 const [index, count] = mark.slot ?? [0, 1];
                 // Size must mean the same thickness at sparse and crowded members.
                 // Use the same step for each box but center only the slots present here.
                 const slots = sizeScale && model.boxSlotCount ? model.boxSlotCount : count;
-                const room = step * metrics.barFill / slots;
+                const room = group.kind === 'continuous' ? barAt(group, slots) : group.size * metrics.barFill / slots;
                 const available = slots > 1 ? room - Math.min(1, room / 4) : room;
                 const thickness = sized && sizeRange ? Math.min(available, Math.max(1, inRange(sizeRange, sizeLevel)))
                     : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1);
@@ -341,8 +344,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     continue;
                 }
                 const box = mark.box!, measure = flat ? xField! : yField!;
+                const statistic = measure.scale === 'time' ? format.time : format.number;
                 const tooltip = [...groups.map(f => describe(f, record[resultKey(f)])), measure.label,
-                    ...([[words.upperWhisker, box.high], [words.upperQuartile, box.q3], [words.median, box.median], [words.lowerQuartile, box.q1], [words.lowerWhisker, box.low]] as const).map(([name, value]) => `${name}: ${format.number(value)}`),
+                    ...([[words.upperWhisker, box.high], [words.upperQuartile, box.q3], [words.median, box.median], [words.lowerQuartile, box.q1], [words.lowerWhisker, box.low]] as const).map(([name, value]) => `${name}: ${statistic(value)}`),
                     `${words.records}: ${box.count}`].join('\n');
                 // A stretch along the value axis, `across` px wide and at least `least` px long.
                 const stretch = (from: number, to: number, across: number, color: string, least = 1) => {

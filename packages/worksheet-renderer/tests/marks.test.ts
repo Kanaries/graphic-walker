@@ -228,9 +228,9 @@ test('detail sets the grain of an aggregated box plot without splitting the boxe
     assert.equal(marks[0].box!.count, 10);
     assert.equal(marks[0].box!.median, 111);
 });
-test('a box plot needs one measure axis and cannot mix raw observations with aggregate channels', () => {
-    assert.throws(() => compileWorksheet({ ...base, rows: field('value'), columns: field('sum'), mark: 'boxplot' }), /exactly one measure axis/);
-    assert.throws(() => compileWorksheet({ ...base, rows: field('category'), columns: field('region'), mark: 'boxplot' }), /exactly one measure axis/);
+test('a box plot needs a continuous axis and cannot mix raw observations with aggregate channels', () => {
+    assert.doesNotThrow(() => compileWorksheet({ ...base, rows: field('value'), columns: field('sum'), mark: 'boxplot' }));
+    assert.throws(() => compileWorksheet({ ...base, rows: field('category'), columns: field('region'), mark: 'boxplot' }), /at least one continuous axis/);
     for (const channel of ['color', 'size', 'opacity']) {
         assert.throws(() => compileWorksheet({ ...boxes, [channel]: 'sum' }), /unaggregated/);
     }
