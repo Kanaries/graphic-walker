@@ -157,7 +157,8 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const select = (next: ReadonlyMap<string, Selection>) => { current.current = next; setSelection(next); notify.current?.([...next.values()]); };
     // Moving a field from a grouping channel to Detail can keep the same raw query
     // while changing which records identify each box.
-    const boxGroups = spec.mark === 'boxplot' ? JSON.stringify([spec.rows, spec.columns, spec.color, spec.size, spec.opacity]) : '';
+    const boxGroups = spec.mark === 'boxplot' ? JSON.stringify([spec.rows, spec.columns, spec.color, spec.size, spec.opacity,
+        Object.values(spec.instances).map(f => [f.id, f.field, f.aggregate, f.display])]) : '';
     useEffect(() => { if (current.current.size) select(new Map()); }, [boxGroups]);
     // Axis ranges the viewer zoomed or panned to. They belong to one set of queries and go when it changes.
     const [zoom, setZoom] = useState<Zoom>({});

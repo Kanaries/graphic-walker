@@ -510,7 +510,19 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const observation = spec.mark === 'boxplot' ? (valueAxis(spec.mark, x, y) === 'x' ? x : y) : undefined;
         for (const record of results.get(binding.taskId) ?? []) {
             // Filter before collecting either local or shared slots. An empty distribution takes no space.
-            if (observation && !Number.isFinite(positionValue(observation, record))) continue;
+            if (observation && !Number.isFinite(positionValue(observation, record))) {
+                // Keep a repeated measure's axis and title even if its distribution is empty.
+                // Do not introduce an empty category, pane, legend entry or mark.
+                if (observation === x && plan.columns.length > 1) {
+                    const column = draft('column', binding.column, record);
+                    columnDrafts.set(column.id, column);
+                }
+                if (observation === y && plan.rows.length > 1) {
+                    const row = draft('row', binding.row, record);
+                    rowDrafts.set(row.id, row);
+                }
+                continue;
+            }
             const row = draft('row', binding.row, record);
             const column = draft('column', binding.column, record);
             if (!rowDrafts.has(row.id)) rowDrafts.set(row.id, row);
@@ -624,7 +636,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         panes.push(pane);
         paneIndex.set(id, pane);
     }
-    if (boxSlotCount > 1) {
+    if (boxSlotCount > 1 && rows.leaves.length && columns.leaves.length) {
         // Give dense groups room in the default layout. Explicit band sizes and fit requests still win.
         const flat = columns.leaves[0]?.kind === 'continuous';
         const axis = flat ? rows : columns;
