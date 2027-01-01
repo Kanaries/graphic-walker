@@ -18,6 +18,8 @@ export interface NativeRendererProps {
     colors: NativeRendererColors;
     /** The host's optional color scale, resolved from the worksheet's query result. */
     colorScale?: IChannelScales['color'];
+    /** Host scales for the position and other mark channels. */
+    channelScales?: Omit<IChannelScales, 'color'>;
     /** The editor's interface language, such as 'en-US' or 'zh-CN'. */
     locale: string;
     /**

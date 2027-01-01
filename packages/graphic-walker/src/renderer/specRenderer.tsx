@@ -54,6 +54,7 @@ const WorksheetPreview = forwardRef<IReactVegaHandler, Omit<SpecRendererProps, '
                 <Native
                     {...worksheet}
                     colorScale={scales?.color}
+                    channelScales={scales}
                     locale={locale ?? 'en-US'}
                     fill={layout.size.mode !== 'auto'}
                     onMarkClick={onGeomClick && ((mark, event) => onGeomClick(markFilters(mark), event))}

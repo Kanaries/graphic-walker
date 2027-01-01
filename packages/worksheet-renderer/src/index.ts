@@ -5,6 +5,7 @@ export { buildModel } from './model';
 export { timeInput, timeValue } from './time';
 export type { Zoom } from './model';
 export type { ScaleType } from './warp';
+export { withChannelScales } from './channels';
 export { darkTheme, lightTheme, withColorScale } from './color';
 export { englishWords, resolveFormats } from './formats';
 export type { Formats, Words } from './formats';
