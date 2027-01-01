@@ -9,16 +9,20 @@ export function selectionProjection(ids: string[], rows: readonly IRow[]) {
     const aliases: Record<string, string> = {};
     const transforms: { calculate: string; as: string }[] = [];
     let serial = 0;
-    const fields = Array.from(reserved, fid => {
-        if (/^[\w -]+$/.test(fid) && fid !== 'vlPoint' && !(fid in Object.prototype)) return fid;
+    const nextAlias = () => {
         let alias: string;
         do { alias = '__gw_selected_' + serial++; }
         while (reserved.has(alias) || rows.some(row => Object.prototype.hasOwnProperty.call(row, alias)));
+        return alias;
+    };
+    const fields = Array.from(reserved, fid => {
+        if (/^[\w -]+$/.test(fid) && fid !== 'vlPoint' && !(fid in Object.prototype)) return fid;
+        const alias = nextAlias();
         aliases[alias] = fid;
         transforms.push({ calculate: 'datum[' + JSON.stringify(fid) + ']', as: alias });
         return alias;
     });
-    return { fields, transforms, aliases };
+    return { fields, transforms, aliases, nextAlias };
 }
 
 // Restore both the external callback's arrays and every selected tuple without
@@ -45,24 +49,33 @@ export function selectedMark({ vlPoint, ...fields }: IRow): IRow {
 // as a path by Vega-Lite. Use its safe projection name for the calculation
 // and for any channel that consumes the shifted timestamp.
 export function projectSelection(view: IRow, projection: ReturnType<typeof selectionProjection>) {
+    const selected = new Map(Object.entries(projection.aliases).map(([key, fid]) => [fid, key]));
     const renamed = new Map<string, string>();
-    const extra = projection.transforms.filter(({ as }) => {
-        const fid = projection.aliases[as];
-        if (!/[\[\]'"]/.test(fid)) return true;
-        const offset = view.transform?.find((t: IRow) => t.calculate && t.as === fid);
-        if (!offset) return true;
-        offset.as = as;
-        renamed.set(encodeFid(fid), as);
-        return false;
-    });
+    for (const transform of view.transform ?? []) {
+        if (!transform.calculate || !/[\[\]'"\\]/.test(transform.as)) continue;
+        const fid = transform.as;
+        transform.as = selected.get(fid) ?? projection.nextAlias();
+        renamed.set(encodeFid(fid), transform.as);
+    }
     if (renamed.size) {
-        const rename = (field: IRow) => renamed.has(field?.field) ? { ...field, field: renamed.get(field.field) } : field;
+        // Text and fallback styling test the shifted value for null as well.
+        const rename = (field: IRow) => {
+            if (!renamed.has(field?.field)) return field;
+            const result: IRow = { ...field, field: renamed.get(field.field) };
+            const condition = field.condition;
+            if (condition?.test?.field === field.field) {
+                result.condition = { ...condition, test: { ...condition.test, field: result.field } };
+            }
+            return result;
+        };
         for (const channel of Object.keys(view.encoding)) {
             const field = view.encoding[channel];
             view.encoding[channel] = Array.isArray(field) ? field.map(rename) : rename(field);
         }
     }
-    view.transform = [...(view.transform ?? []), ...extra];
+    // A renamed time transform already provides its selection value.
+    const extra = projection.transforms.filter(({ as }) => !renamed.has(encodeFid(projection.aliases[as])));
+    if (extra.length) view.transform = [...(view.transform ?? []), ...extra];
 }
 
 // A line selects its series within this pane, not its first x/y pair.

@@ -291,3 +291,27 @@ test.each(['Date]', "'24 date", 'Order[', 'orders.No.', 'orders.day'])(
         view.finalize();
     }
 );
+
+describe.each(['Date]', "'24 date", 'Order[', 'Date [UTC]', 'orders.day'])('offset for %s without a point projection', fid => {
+    const when = dimension(fid, 'temporal');
+    test('the time channel is still usable on a box plot', async () => {
+        const timestamp = Date.UTC(2024, 0, 5, 1);
+        const { spec, view } = await draw([1, 2, 4].map(v => ({ [fid]: timestamp, v, __gw_selected_0: 99 })), {
+            rows: [value], columns: [when], geomType: 'boxplot', displayOffset: 480, defaultAggregated: false,
+        });
+        expect(spec.params).toBeUndefined();
+        const datum = view.data('data_0')[0];
+        expect(datum.__gw_selected_0).toBe(99);
+        expect(+datum[spec.transform[0].as]).toBe(timestamp - 8 * 3600000);
+        view.finalize();
+    });
+
+    test.each([true, false])('the text and missing predicate read the same date when selection is %s', async includeSelection => {
+        const { items, view, spec } = await draw([{ c: 'A', [fid]: '2024/01/05' }, { c: 'B', [fid]: null }], {
+            rows: [category], text: when, geomType: 'text', displayOffset: 480, includeSelection,
+        });
+        expect(spec.encoding.text.condition.test.field).toBe(spec.encoding.text.field);
+        expect(items.map(item => item.text)).toEqual([expect.stringMatching(/\S/), '']);
+        view.finalize();
+    });
+});

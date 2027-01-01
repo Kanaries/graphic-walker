@@ -78,9 +78,9 @@ export function toVegaSpec({
     const selectable = includeSelection && geomType !== 'boxplot';
     const projection = selectionProjection(selectable ? geomFieldIds : [], dataSource);
     function withSelection(view: any) {
-        // Read dates after the offset transform, just like the plotted values.
+        // A timestamp calculation needs a safe key even in a non-selectable chart.
+        projectSelection(view, projection);
         if (projection.transforms.length) {
-            projectSelection(view, projection);
             view.usermeta = { ...view.usermeta, gwSelection: projection.aliases };
         }
         return view;
