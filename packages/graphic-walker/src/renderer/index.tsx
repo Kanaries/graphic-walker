@@ -186,8 +186,12 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                     });
                 }
                 if (e.item.mark.marktype === 'line') {
-                    // use the filter in mark group
-                    const keys = new Set(Object.keys(e.item.mark.group.datum ?? {}));
+                    // The inner path group identifies a series. Row and column
+                    // facets live on its ancestors, and must constrain the same click.
+                    const keys = new Set<string>();
+                    for (let group = e.item.mark.group; group; group = group.mark?.group) {
+                        for (const key of Object.keys(group.datum ?? {})) keys.add(key);
+                    }
                     vizStore.updateSelectedMarkObject(Object.fromEntries(Object.entries<string | number>(selectedMarkObject).filter(([k]) => keys.has(k))));
                 } else {
                     vizStore.updateSelectedMarkObject(selectedMarkObject);

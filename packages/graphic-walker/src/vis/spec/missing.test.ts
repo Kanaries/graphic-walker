@@ -2,6 +2,7 @@ import * as vega from 'vega';
 import { compile } from 'vega-lite';
 import type { IRow, ISemanticType, IViewField } from '../../interfaces';
 import { toVegaSpec } from '../../lib/vega';
+import { restoreSelection, selectedMark } from './selection';
 import { NO_DATA_COLOR } from './missing';
 import { addMissingTooltipFormat, formatNumberOrNull, formatTimeOrNull } from './tooltip';
 
@@ -66,6 +67,21 @@ async function draw(dataSource: IRow[], options: Options) {
     return { spec, view: view as any, items };
 }
 
+test.each(['No.', 'orders.No.', 'a..b', '.x', "customer's", 'a[b]', 'Sales/Cost', 'orders.name'])(
+    'a compiled point selection preserves the literal field %s', async fid => {
+        const { spec, view, items } = await draw([{ [fid]: 'A', v_sum: 7, __gw_selected_0: 'keep' }], {
+            rows: [value], columns: [dimension(fid, 'nominal')], geomType: 'bar',
+        });
+        expect(items).toHaveLength(1);
+        const fields = view.signal('geom_tuple_fields');
+        const values = spec.params[0].select.fields.map((id: string) => items[0].datum[id]);
+        await view.change('geom_store', vega.changeset().insert([{ unit: '', fields, values }])).runAsync();
+        expect(selectedMark(restoreSelection(view.signal('geom'), spec.usermeta?.gwSelection))).toMatchObject({ [fid]: 'A' });
+        expect(items[0].datum.__gw_selected_0).toBe('keep');
+        view.finalize();
+    }
+);
+
 describe('dates', () => {
     test('a chart whose first date is missing still has a time axis', async () => {
         const { view, items } = await draw(
@@ -105,7 +121,8 @@ describe('dates', () => {
         const { spec, items } = await draw([{ c: 'a', [fid]: timestamp, v_sum: 7 }], {
             rows: [value], columns: [category], details: [dimension(fid, 'temporal')], displayOffset: 480,
         });
-        expect(spec.params[0].select.fields).toContain(fid);
+        const alias = spec.params[0].select.fields.find((name: string) => spec.usermeta.gwSelection[name] === fid);
+        expect(items[0].datum[alias]).toBe(timestamp - 8 * 3600000);
         expect(items[0].datum[fid]).toBe(timestamp - 8 * 3600000);
     });
 

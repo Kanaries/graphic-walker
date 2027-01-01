@@ -35,3 +35,42 @@ for (const surface of ['svg', 'canvas']) {
         }
     });
 }
+
+test('selection matches literal headers even when a path parser would drop punctuation', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?punctuation');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Orders', renderer: 'vega-lite', geom: 'bar', useSvg: true, aggregate: true,
+        columns: ['Sales'], rows: ['No.'], color: ['a..b'],
+    }]));
+    const bars = page.locator('.vega-embed svg .mark-rect.role-mark path');
+    await expect(bars).toHaveCount(4);
+    await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+    await bars.first().click();
+    await page.getByText('View Data', { exact: true }).click();
+    await expect(page.getByRole('dialog').locator('tbody tr')).toHaveCount(3);
+    await expect.poll(() => page.evaluate(() => window.gw.selected())).toMatchObject({ 'No.': 'East', 'a..b': 'A' });
+});
+
+test('clicking a coloured line keeps its facet and all positions in that series', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Sales', renderer: 'vega-lite', geom: 'line', useSvg: true, aggregate: true,
+        rows: ['Region', 'Sales'], columns: ['Subcategory'], color: ['Category'],
+    }]));
+    const paths = page.locator('.vega-embed svg .mark-line.role-mark path');
+    await expect(paths.first()).toBeAttached();
+    await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+    const point = await paths.evaluateAll(nodes => {
+        const path = (nodes as SVGPathElement[]).find(node => node.getTotalLength() > 1)!;
+        const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!);
+        return { x: p.x, y: p.y };
+    });
+    await page.mouse.click(point.x, point.y);
+    await page.getByText('View Data', { exact: true }).click();
+    const orders = page.getByRole('dialog').locator('tbody tr');
+    await expect(orders).toHaveCount(3);
+    await expect(orders.filter({ hasText: 'East' })).toHaveCount(3);
+    await expect.poll(() => page.evaluate(() => window.gw.selected())).toEqual({ Region: 'East', Category: 'A' });
+});

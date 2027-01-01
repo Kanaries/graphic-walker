@@ -1,6 +1,6 @@
 import { GLOBAL_CONFIG } from '../config';
 import { IChannelScales, IRow, IStackMode, IViewField, VegaGlobalConfig } from '../interfaces';
-import { selectionField } from '../vis/spec/selection';
+import { selectionProjection } from '../vis/spec/selection';
 import { NULL_FIELD } from '../vis/spec/field';
 import { getSingleView, resolveScales } from '../vis/spec/view';
 
@@ -71,17 +71,19 @@ export function toVegaSpec({
     const rowFacetField = rowLeftFacetFields.length > 0 ? rowLeftFacetFields[rowLeftFacetFields.length - 1] : NULL_FIELD;
     const colFacetField = colLeftFacetFields.length > 0 ? colLeftFacetFields[colLeftFacetFields.length - 1] : NULL_FIELD;
     const geomFieldIds = [...rows, ...columns, color, opacity, size, ...details]
-        .filter((f) => Boolean(f))
-        .filter((f) => f!.aggName !== 'expr')
-        .map((f) => selectionField((f as IViewField).fid));
-    // Joined rows already have flat keys. Prevent Vega-Lite from inferring a
-    // nested path from a selection field and overwriting the original column.
-    const dotted = geomType === 'boxplot' ? [] : geomFieldIds.filter(fid => fid.includes('.'));
+        .filter((f): f is IViewField => !!f && f.aggName !== 'expr')
+        .map(f => f.fid);
+    const projection = selectionProjection(geomType === 'boxplot' ? [] : geomFieldIds, dataSource);
+    function withSelection(view: any) {
+        // Read dates after the offset transform, just like the plotted values.
+        if (projection.transforms.length) {
+            view.transform = [...(view.transform ?? []), ...projection.transforms];
+            view.usermeta = { ...view.usermeta, gwSelection: projection.aliases };
+        }
+        return view;
+    }
     const spec: any = {
-        data: {
-            values: dataSource,
-            ...(dotted.length && { format: { parse: Object.fromEntries(dotted.map(fid => [fid, null])) } }),
-        },
+        data: { values: dataSource },
         params:
             geomType === 'boxplot'
                 ? undefined
@@ -90,7 +92,7 @@ export function toVegaSpec({
                           name: 'geom',
                           select: {
                               type: 'point',
-                              fields: geomFieldIds,
+                              fields: projection.fields,
                           },
                       },
                   ],
@@ -159,7 +161,7 @@ export function toVegaSpec({
                 spec.resolve.legend = { ...spec.resolve.legend, [v]: value };
             }
         }
-        return [spec];
+        return [withSelection(spec)];
     } else {
         if (layoutMode === 'auto') {
         } else if (rowFacetField === NULL_FIELD && colFacetField === NULL_FIELD) {
@@ -208,7 +210,7 @@ export function toVegaSpec({
                 if ('params' in commonSpec) {
                     ans.params = commonSpec.params;
                 }
-                result[index] = ans;
+                result[index] = withSelection(ans);
             }
         }
         return result;
