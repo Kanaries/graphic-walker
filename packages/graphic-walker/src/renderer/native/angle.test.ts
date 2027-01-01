@@ -117,3 +117,26 @@ test('a drilled SQL date preserves its elapsed-time scale before and after drill
         else expect(model.panes[0].marks.map(m => [m.start, m.end])).toEqual([[0, 0], [0, 31 / 91], [0, 1]]);
     }
 });
+
+test('a date copied to both color and angle keeps calendar labels', async () => {
+    const date: IViewField = { ...dim('Date'), semanticType: 'temporal', offset: 0 };
+    const expr: IViewField = { ...dim('Copy'), semanticType: 'temporal', computed: true,
+        expression: { op: 'expr', as: 'Copy', params: [{ type: 'sql', value: '"Date"' }] } };
+    const c = pie(expr, expr, false);
+    c.encodings.dimensions.push(date);
+    c.config.timezoneDisplayOffset = 0;
+    const { model } = await drawn(c, [2, 1, 0].map(month => ({ Date: Date.UTC(2024, month, 1) })));
+    expect(model.colors).toEqual([0, 1, 2].map(month => Date.UTC(2024, month, 1)));
+    expect(scene(model).map(p => p.tooltip)).toContain('Copy: Jan 1, 2024');
+});
+
+test('sorting a categorical facet never requests a sum of a text category', async () => {
+    const c = pie(cat, cat, false);
+    c.encodings.rows = [{ ...region, sort: 'ascending' }];
+    c.encodings.text = [cat];
+    const { sent, model } = await drawn(c, data);
+    const views = sent.flatMap(query => query.workflow.flatMap(step => step.type === 'view' ? step.query : []));
+    expect(views).toHaveLength(1);
+    expect(views[0]).toMatchObject({ op: 'aggregate', measures: [] });
+    expect(scene(model)).toHaveLength(6);
+});

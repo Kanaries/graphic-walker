@@ -116,7 +116,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // timestamp. It is shifted to the display time zone, as the editor's other renderers do, and
         // its members are named after the period.
         const drilled = f.semanticType === 'temporal' && f.computed && f.timeUnit;
-        const stored = f.semanticType === 'temporal' && (!f.computed || id === 'angle');
+        // A computed timestamp on Angle may also supply Color, Text or a facet.
+        // Give every occurrence the same time metadata for tooltips and labels.
+        const stored = f.semanticType === 'temporal' && (!f.computed || (geom === 'arc' && encodings.theta[0]?.fid === f.fid));
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
         // A quantitative dimension on angle still groups by its original value,
@@ -297,7 +299,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
     for (const [own, other] of [[rows, columns], [columns, rows]] as const) {
         if (!own.sorted.length) continue;
-        const candidates = [other.values[0], own.values[0], angle && instances[angle].display === 'continuous' ? instances[angle] : undefined, text ? instances[text] : undefined, color && instances[color].display === 'continuous' ? instances[color] : undefined];
+        const candidates = [
+            other.values[0], own.values[0],
+            angle && instances[angle].display === 'continuous' ? instances[angle] : undefined,
+            text && instances[text].display === 'continuous' && isMeasure(encodings.text[0]) ? instances[text] : undefined,
+            color && instances[color].display === 'continuous' ? instances[color] : undefined,
+        ];
         let by = candidates.find((f): f is FieldInstance => Boolean(f)) ?? (ranked?.by ? instances[ranked.by] : undefined);
         if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };
