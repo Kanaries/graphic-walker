@@ -186,6 +186,7 @@
         "host": "Make these changes in the source chart or its saved settings.",
         "issues": {
             "aggregation": "Aggregation is off. {{field}} on {{channel}} needs aggregated values. Turn on aggregation or remove the expression.",
+            "area_axes": "Only category or bin axes are shown. You can export the image and data. Add a measure to Rows or Columns to draw an area.",
             "pie_axis": "Pie charts ignore measures on {{channel}}, including {{field}}. Move the measure to Angle.",
             "size": "{{mark}} ignores {{field}} on Size. Use a scatter plot to show sizes or remove the Size field.",
             "shape": "{{mark}} ignores {{field}} on Shape. Use a scatter plot with a dimension on Shape.",

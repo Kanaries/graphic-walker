@@ -61,6 +61,11 @@ export function branchFields(branch: AxisBranch): FieldInstance[] {
 const isScalarAxis = (field?: FieldInstance) => field?.display === 'continuous' && field.scale !== 'bin';
 const isRawNumber = (field?: FieldInstance) => isScalarAxis(field) && field?.scale !== 'time' && !field?.aggregate;
 
+// Areas can span a scalar axis, or a pair of continuous bin axes.
+export function hasAreaExtent(x?: FieldInstance, y?: FieldInstance) {
+    return isScalarAxis(x) || isScalarAxis(y) || (x?.display === 'continuous' && y?.display === 'continuous');
+}
+
 export function isRawNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): boolean {
     return mark === 'bar' && isRawNumber(x) && isRawNumber(y);
 }
@@ -164,7 +169,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (mark === 'bar' && unpositioned && !cell) {
             throw new WorksheetValidationError('bar_axis', 'Bar marks need one measure axis or an encoding.');
         }
-        if (!cell && mark === 'area' && !continuous.length && !axes.every(f => f?.display === 'continuous' && f.scale === 'bin')) {
+        const categoricalArea = spec.allowCategoricalArea && !unpositioned;
+        if (mark === 'area' && !cell && !categoricalArea && !hasAreaExtent(row.position, column.position)) {
             throw new WorksheetValidationError('area_axis', 'Area marks need one measure axis, a continuous date axis or two binned axes.');
         }
         if (mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');

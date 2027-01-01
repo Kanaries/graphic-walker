@@ -568,7 +568,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         <div aria-live="polite" data-testid="worksheet-status" style={compact
             ? { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }
             : { display: 'flex', gap: 16, padding: '10px 0', flexWrap: 'wrap', color: theme.muted }}>
-            {loading ? 'Querying…' : model ? `${model.panes.length} panes · ${scene.visiblePanes} visible · ${model.rows.leaves.length} × ${model.columns.leaves.length} positions · ${model.plan.tasks.length} query tasks · ${model.panes.reduce((n, p) => n + p.records.length, 0)} marks` : 'Worksheet'}
+            {loading ? 'Querying…' : model ? `${model.panes.length} panes · ${scene.visiblePanes} visible · ${model.rows.leaves.length} × ${model.columns.leaves.length} positions · ${model.plan.tasks.length} query tasks · ${model.panes.reduce((n, p) => n + p.records.length, 0)} ${model.plan.spec.allowCategoricalArea ? 'records' : 'marks'}` : 'Worksheet'}
         </div>
         {linkHeight > 0 && <div data-testid="worksheet-legend" role="group" aria-label={legend.heading}
             style={{ height: linkHeight, display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: theme.text, background: theme.paper }}>

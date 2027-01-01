@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileWorksheet } from '../src/compiler';
+import { darkTheme } from '../src/color';
+import { worksheetImageScene } from '../src/imageExport';
+import { buildScene } from '../src/scene';
 import { metrics } from '../src/layout';
-import { field, nest, type Row, type WorksheetSpec } from '../src/types';
+import { concat, field, nest, type Row, type WorksheetSpec } from '../src/types';
 import { fields, fullScene, model, near } from './helpers';
 
 const instances = { ...fields(['product', 'segment', 'region'], { sum: ['value', 'sum'] }),
@@ -170,6 +173,33 @@ test('areas run along members too, sideways when the measure is on columns, and 
     const nested = await model({ ...base, rows: field('sum'), columns: nest(field('region'), field('product')), mark: 'area' }, data);
     assert.equal(fullScene(nested).items.filter(p => p.kind === 'shape').length, 1);
     assert.throws(() => compileWorksheet({ ...base, rows: field('product'), columns: field('region'), mark: 'area' }), /Area marks need one measure axis/);
+});
+
+test('categorical areas opt in per worksheet and leave other panes and empty charts unchanged', async () => {
+    const spec: WorksheetSpec = { ...base, mark: 'area', rows: concat(field('segment'), field('sum')), columns: field('product') };
+    assert.throws(() => compileWorksheet(spec), /Area marks need one measure axis/);
+    const enabled = { ...spec, allowCategoricalArea: true };
+    const scene = fullScene(await model(enabled, piles));
+    assert.equal(scene.items.filter(p => p.kind === 'shape').length, 1, 'the sum pane still draws its area');
+    const hits = scene.items.filter(p => p.selection && p.opacity === 0);
+    assert.equal(hits.length, piles.length);
+    assert.ok(hits.every(p => p.fill === 'transparent' && p.selection?.values.segment));
+    assert.throws(() => compileWorksheet({ ...enabled, rows: { kind: 'empty' }, columns: { kind: 'empty' } }), /Area marks need one measure axis/);
+});
+
+test('a categorical area only outlines selected anchors, leaving the saved image and cleared viewport blank', async () => {
+    const sheet = await model({ ...base, mark: 'area', allowCategoricalArea: true, rows: field('product'), columns: field('segment') }, piles);
+    const viewport = { x: 0, y: 0, width: sheet.width, height: sheet.height };
+    const initial = buildScene(sheet, viewport, { theme: darkTheme });
+    const hits = initial.items.filter(p => p.selection);
+    const selected = new Set([hits[0].selection!.id, hits[2].selection!.id]);
+    const active = buildScene(sheet, viewport, { theme: darkTheme, selected }).items.filter(p => p.selection);
+    assert.deepEqual(active.filter(p => p.stroke).map(p => p.selection!.id), [...selected]);
+    assert.ok(active.every(p => p.fill === 'transparent' && (selected.has(p.selection!.id)
+        ? p.stroke === darkTheme.muted && p.opacity !== 0
+        : p.opacity === 0)));
+    assert.deepEqual(worksheetImageScene(sheet, darkTheme), initial);
+    assert.deepEqual(buildScene(sheet, viewport, { theme: darkTheme, selected: new Set() }), initial);
 });
 
 for (const mark of ['point', 'circle', 'line', 'tick', 'text'] as const) {
