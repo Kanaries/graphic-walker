@@ -58,3 +58,24 @@ test('an aggregate still requires a numeric angle', () => {
     const invalid = { ...pie.instances.category, aggregate: 'sum' as const };
     assert.throws(() => compileWorksheet({ ...pie, color: undefined, instances: { ...pie.instances, category: invalid } }), /numeric angle/);
 });
+
+test('drilled periods span their own calendar intervals and leave gaps for missing periods', async () => {
+    const date = { ...pie.instances.date, timeUnit: 'month' as const, timeOffset: -8 * 3_600_000 };
+    const spec = { ...pie, angle: 'date', instances: { ...pie.instances, date } };
+    const rows = ['01', '02', '04'].map((month, i) => ({ date: '2024-' + month + '-01T08:00:00Z', category: String(i) }));
+    const m = await model(spec, rows);
+    assert.deepEqual(m.panes[0].marks.map(k => [k.start, k.end]), [[0, 31 / 121], [31 / 121, 60 / 121], [91 / 121, 1]]);
+    assert.equal(fullScene(m).items.filter(p => p.selection).length, 3);
+    const one = await model(spec, rows.slice(1, 2));
+    assert.deepEqual(one.panes[0].marks.map(k => [k.start, k.end]), [[0, 1]]);
+});
+
+test('the angle domain starts at the first bin, including a filtered single bin', async () => {
+    const bin = { ...pie.instances.category, scale: 'bin' as const };
+    const spec = { ...pie, color: undefined, instances: { ...pie.instances, category: bin } };
+    const rows = [20, 40, 70].map(low => ({ category: [low, low + 10] }));
+    assert.deepEqual((await model(spec, rows)).panes[0].marks.map(k => [k.start, k.end]), [[0, .2], [.4, .6], [1, 1.2]]);
+    const one = await model(spec, rows.slice(1, 2));
+    assert.deepEqual(one.panes[0].marks.map(k => [k.start, k.end]), [[0, 1]]);
+    assert.equal(fullScene(one).items.filter(p => p.selection).length, 1);
+});
