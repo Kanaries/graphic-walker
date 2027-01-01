@@ -7,6 +7,10 @@ import { observer } from 'mobx-react-lite';
 import { useVizStore } from '../store';
 import MultiEncodeEditor from './encodeFields/multiEncodeEditor';
 import { GLOBAL_CONFIG } from '../config';
+import { useTranslation } from 'react-i18next';
+import { MEA_KEY_ID } from '../constants';
+import { autoMark } from '../vis/spec/mark';
+import type { IViewField } from '../interfaces';
 
 type aestheticFields = 'color' | 'opacity' | 'size' | 'shape' | 'details' | 'text';
 
@@ -17,8 +21,18 @@ const aestheticFields = DRAGGABLE_STATE_KEYS.filter((f) => ['color', 'opacity', 
 
 const AestheticFields: React.FC = (props) => {
     const vizStore = useVizStore();
-    const { config } = vizStore;
+    const { t } = useTranslation();
+    const { config, layout, currentEncodings } = vizStore;
     const { geoms } = config;
+    const terminals = (shelf: IViewField[]) => {
+        const measures = shelf.filter(field => field.analyticType === 'measure');
+        return measures.length ? measures : shelf.slice(-1);
+    };
+    const canSplit = (layout.renderer ?? 'native') === 'native' &&
+        currentEncodings.details.some(f => f.analyticType === 'dimension' && f.fid !== MEA_KEY_ID) &&
+        (['area', 'line', 'trail'].includes(geoms[0]) || (geoms[0] === 'auto' &&
+            terminals(currentEncodings.columns).some(x => terminals(currentEncodings.rows).some(y =>
+                autoMark([x.semanticType, y.semanticType], config.defaultAggregated) === 'line'))));
 
     const channels = useMemo(() => {
         switch (geoms[0]) {
@@ -63,6 +77,13 @@ const AestheticFields: React.FC = (props) => {
                     );
                 }
             })}
+            {canSplit && (
+                <label className="my-1 ml-1 flex w-fit cursor-pointer items-center gap-2 text-xs">
+                    <input type="checkbox" checked={Boolean(layout.splitPathsByDetails)}
+                        onChange={(e) => vizStore.setVisualLayout('splitPathsByDetails', e.target.checked)} />
+                    {t('config.split_paths_by_details')}
+                </label>
+            )}
         </div>
     );
 };

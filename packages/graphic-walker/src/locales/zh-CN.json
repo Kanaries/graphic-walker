@@ -1,5 +1,6 @@
 {
     "config": {
+        "split_paths_by_details": "按详细信息拆分路径",
         "scheme": "方案",
         "primary_color": "主要颜色",
         "color_palette": "调色板",

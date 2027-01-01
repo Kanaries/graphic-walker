@@ -246,7 +246,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // Graphic Walker sends Details to the tooltip. Observation IDs set query grain,
     // while only visual channels divide an area, line or trail into separate paths.
     const path = mark === 'area' || mark === 'line' || mark === 'trail';
-    const tooltip = path ? [...detail] : [];
+    // Keep the editor's implicit Measure Names split when folding multiple measures.
+    // Measures do not divide paths and retain their original query and CSV positions.
+    const tooltip = path && !layout.splitPathsByDetails
+        ? detail.filter(id => instances[id].field !== MEA_KEY_ID && instances[id].display === 'discrete')
+        : [];
+    const seriesDetails = tooltip.length ? detail.filter(id => !tooltip.includes(id)) : detail;
     const unsized = (mark === 'area' && !noAxes) || mark === 'arc';
     // Worksheet circles have always supported filled Shape symbols, including
     // saved charts whose legacy Vega-Lite counterpart only draws circles.
@@ -411,7 +416,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         rows: rows.expr, columns: columns.expr,
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
-        mark, color, detail: path ? undefined : detail, text, angle, radius, ...channels,
+        mark, color, detail: seriesDetails, text, angle, radius, ...channels,
         ...(tooltip.length ? { tooltip } : {}),
         categoryOrder: 'lexical',
         ...(fold ? { fold } : {}),
