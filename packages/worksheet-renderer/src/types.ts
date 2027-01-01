@@ -25,9 +25,9 @@ export interface FieldInstance {
      * Stored times come in three kinds that a host may need to shift differently: `epoch` for
      * numbers and Dates, `date` for text that names a day, month or year only, which is read
      * as UTC, and `dateTime` for any other text, which is read in the machine's own zone
-     * unless it names one.
+     * unless it names one. 'local' uses the machine's offset at the given instant.
      */
-    timeOffset?: number | { epoch: number; date: number; dateTime: number };
+    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number };
     /** Whether a linear axis for this field starts from zero. Defaults to true; a time axis never does. */
     zero?: boolean;
     aggregate?: Aggregate;
@@ -62,12 +62,25 @@ export type AxisExpr =
  * pane: a separate range and visible ticks for each populated facet intersection.
  */
 export type ScaleScope = 'shared' | 'independent' | 'prefix' | 'pane';
+/** Fields read in one wide query, then expanded to a series name and value per measure. */
+export interface MeasureFold {
+    key: string;
+    value: string;
+    fields: { field: string; label: string; aggregate?: Aggregate }[];
+}
 export interface WorksheetSpec {
     kind: 'worksheet';
     specVersion: 2;
     instances: Record<string, FieldInstance>;
+    fold?: MeasureFold;
     rows: AxisExpr;
     columns: AxisExpr;
+    /**
+     * Draw all branches from one projection of the source rows. The axes and mark
+     * channels must be unaggregated. A field list sets the preferred column order,
+     * limited to the fields actually drawn. Member ordering can still ask for totals.
+     */
+    shareRawRows?: boolean | string[];
     /**
      * point is a hollow circle, circle a filled one, tick a short line across the value axis.
      * area fills from the start of each mark's interval to its end, joined along the other axis.
@@ -78,8 +91,9 @@ export interface WorksheetSpec {
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
     color?: string;
     /**
-     * Dimensions that split marks without coloring them. For a box plot they only set the
-     * grain of the records a box summarises; boxes are split by color alone.
+     * Dimensions split marks without coloring them. For a box plot they only set the grain
+     * of the records a box summarises. Measures add values to tooltips and exported records
+     * without splitting the marks into more series.
      */
     detail?: string[];
     /** The measure that sizes the slices of arc marks. Without it every slice gets the same share. */
@@ -177,6 +191,8 @@ export interface QueryTask {
     measures: FieldInstance[];
     /** Every source row is wanted, not one row per group. */
     raw?: boolean;
+    /** Projection from source columns to the logical grain of a folded sheet. */
+    fold?: { key: string; values: string[]; sources: { label: string; keys: string[] }[]; rankTotal: boolean };
     payload: QueryPayload;
 }
 export interface Binding {
