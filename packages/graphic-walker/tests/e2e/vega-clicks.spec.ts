@@ -26,6 +26,7 @@ for (const surface of ['svg', 'canvas']) {
         for (const [index, region, category, count] of [[0, 'East', 'A', 3], [3, 'West', 'B', 1]] as const) {
             await view.click({ position: positions[index] });
             await page.getByText('View Data', { exact: true }).click();
+            await expect(page.getByText('View Data', { exact: true })).toHaveCount(0);
             const orders = dialog.locator('tbody tr');
             await expect(orders).toHaveCount(count);
             await expect(orders.filter({ hasText: region })).toHaveCount(count);
