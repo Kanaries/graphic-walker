@@ -85,19 +85,38 @@ for (const renderer of ['native', 'vega']) {
         const before = await page.evaluate(() => window.datasets.queries.length);
         if (renderer === 'native') {
             await page.getByTestId('worksheet-scroll').locator('svg .mark-rect').nth(1).locator('path').first().click();
-            await page.getByText('View Data', { exact: true }).click();
         } else {
-            await page.evaluate(() => window.datasets.inspect());
+            await page.locator('.vega-embed svg .mark-rect.role-mark path[aria-label*="Alicia"]').click();
         }
+        await page.getByText('View Data', { exact: true }).click();
         const orders = page.getByRole('dialog').locator('tbody tr');
         await expect(orders).toHaveCount(2);
         await expect(orders.first()).toContainText('10');
         await expect(orders.last()).toContainText('20');
         const queries = await page.evaluate(n => window.datasets.queries.slice(n), before);
         expect(queries.every(q => q.workflow[0].type === 'join')).toBe(true);
+        expect(queries.some(q => q.workflow.some(s => s.type === 'filter' && s.filters.some(f =>
+            f.fid.endsWith('.name') && f.rule.type === 'one of' && f.rule.value[0] === 'Alicia'
+        )))).toBe(true);
         expect(queries.some(q => q.workflow.some(s => s.type === 'view' && s.query.some(v => v.op === 'aggregate' && v.groupBy.length)))).toBe(false);
     });
 }
+
+test('Vega selects a joined detail separately from the same-named axis field', async ({ page }) => {
+    await page.goto('/tests/e2e/datasets.html?boxes&vega');
+    await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('<svg');
+    await page.evaluate(() => {
+        const chart = JSON.parse(window.datasets.save());
+        chart.config.geoms = ['bar'];
+        chart.encodings.details = [{ ...chart.encodings.details[0], joinPath: chart.encodings.columns[0].joinPath }];
+        window.datasets.reopen(JSON.stringify(chart));
+    });
+    await page.locator('.vega-embed svg .mark-rect.role-mark path[aria-label*="39"]').click();
+    await page.getByText('View Data', { exact: true }).click();
+    const orders = page.getByRole('dialog').locator('tbody tr');
+    await expect(orders).toHaveCount(3);
+    await expect(orders.filter({ hasText: 'Alicia' }).filter({ hasText: 'Limes' })).toHaveCount(3);
+});
 
 test('an aggregate box keeps exact detail groups across retry, paging, sorting and selection changes', async ({ page }) => {
     await page.goto('/tests/e2e/datasets.html?boxes');
