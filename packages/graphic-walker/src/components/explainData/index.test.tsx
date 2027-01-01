@@ -46,10 +46,17 @@ test.each([
     expect(message).not.toContain(translation.explain.loading);
     expect(message).not.toContain(translation.explain.empty);
     expect(message).not.toContain(translation.explain.detail.empty);
-    // A zero, blank string or null still identifies a real group.
+    // Raw marks can carry measure values without a grouping member.
+    expect(render({ Sales: 10, Cost: 1 })).toBe(message);
+    expect(render({ Group: undefined, Sales: 10 })).toBe(message);
+    // A falsy member still identifies a real group.
     const empty = translation.data_table.empty_value;
-    for (const [Group, label] of [[0, '0'], ['', '""'], [null, empty], [empty, JSON.stringify(empty)]] as const) {
+    for (const [Group, label] of [
+        [0, '0'], ['', '""'], [null, empty], [empty, JSON.stringify(empty)],
+        [false, 'false'], [BigInt('9007199254740993'), '9007199254740993'],
+    ] as const) {
         const dialog = render({ Group });
+        expect(render({ Group, Sales: 10 })).toBe(dialog);
         expect(dialog).not.toContain(shelf);
         expect(dialog).toContain(`>${renderToStaticMarkup(<>{label}</>)}<`);
     }

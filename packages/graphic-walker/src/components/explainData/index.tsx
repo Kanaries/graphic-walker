@@ -302,7 +302,9 @@ const ExplainData: React.FC<{
         allFields, viewDimensions, viewMeasures, viewFilters, selectedMark, timezoneDisplayOffset, candidateLimit,
     }), [allFields, candidateLimit, selectedMark, timezoneDisplayOffset, viewDimensions, viewFilters, viewMeasures]);
 
-    const hasSelection = Object.keys(ctx.selectedMark).length > 0;
+    // Raw marks may contain only measures. Explain queries filter by selected dimensions,
+    // so without one they would analyze the whole view instead of the clicked mark.
+    const hasSelection = viewDimensions.some(({ fid }) => Object.prototype.hasOwnProperty.call(ctx.selectedMark, fid));
     const emptyLabel = t('data_table.empty_value');
     const selectedMarkSummary = useMemo(() => {
         return viewDimensions
@@ -391,7 +393,6 @@ const ExplainData: React.FC<{
     const trunc = candidateTruncation(ctx);
     const showTruncation = !loading && results.length > 0 && trunc.truncated;
 
-    // A single path without a grouping dimension has no individual observation to explain.
     const content = !hasSelection
         ? (
             <DialogContent className="lg:w-[520px]">
