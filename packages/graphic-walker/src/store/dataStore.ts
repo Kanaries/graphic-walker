@@ -149,13 +149,13 @@ export class DataStore {
 
 function encodeMeta(
     m: {
+        fid: string;
         name?: string;
         analyticType: IAnalyticType;
         semanticType: ISemanticType;
     }[]
 ) {
-    return m
-        .map((x) => `${x.name}-${x.analyticType[0]}-${x.semanticType[0]}`)
-        .sort()
-        .join(',');
+    // Datasets can share a chart only when the same field ids refer to the
+    // same columns. CSV imports assign ids by position, even after reordering.
+    return JSON.stringify(m.map(x => JSON.stringify([x.fid, x.name ?? x.fid, x.analyticType, x.semanticType])).sort());
 }

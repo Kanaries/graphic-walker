@@ -74,6 +74,25 @@ describe('memory provider renderer choices', () => {
         expect(JSON.parse(await provider.getSpecs(shared))).toEqual(first);
     });
 
+    test('a reordered CSV cannot overwrite positional ids or reuse a legacy chart from another column', async () => {
+        const fields = (names: string[]) => names.map((name, i) => ({
+            name, fid: 'gwc_' + i, semanticType: 'nominal' as const, analyticType: 'dimension' as const,
+        }));
+        const cityFirst = fields(['City', 'Region']), regionFirst = fields(['Region', 'City']);
+        const provider = createMemoryProvider(JSON.stringify({
+            datasets: [{ id: 'a', name: 'Cities', rawFields: cityFirst, dsId: 'old' }],
+            dataSources: [{ id: 'old', data: [] }],
+            specList: [{ visId: 'legacy', encodings: newChart(cityFirst, 'Old').encodings, config: initVisualConfig() }],
+        }));
+        const added = await provider.addDataSource([], regionFirst, 'Regions');
+        expect(await provider.getMeta('old')).toEqual(cityFirst);
+        expect(await provider.getMeta(added)).toEqual(regionFirst);
+        expect(importFull(JSON.parse(await provider.getSpecs('old'))[0]).now.visId).toBe('legacy');
+        expect(importFull(JSON.parse(await provider.getSpecs(added))[0]).now.visId).not.toBe('legacy');
+        const same = await provider.addDataSource([], [...cityFirst].reverse(), 'Same ids');
+        expect(await provider.getSpecs(same)).toEqual(await provider.getSpecs('old'));
+    });
+
     test('v2 empty chart lists are initialized when opened or shared with a new dataset', async () => {
         const original = createMemoryProvider();
         const id = await original.addDataSource([], testMeta, 'First');

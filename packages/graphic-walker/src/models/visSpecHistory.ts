@@ -495,7 +495,7 @@ const actions: {
         );
     },
     [Methods.replaceWithNLPQuery]: (data, _query, response) => {
-        return { ...JSON.parse(response), visId: data.visId, name: data.name };
+        return fillChart({ ...JSON.parse(response), visId: data.visId, name: data.name }, data.layout);
     },
     [Methods.replaceChart]: (data, chart) => {
         return fillChart({ ...chart, visId: data.visId, name: chart.name ?? data.name }, data.layout);

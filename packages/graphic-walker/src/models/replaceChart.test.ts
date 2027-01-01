@@ -54,6 +54,16 @@ describe('Methods.replaceChart (undoable whole-chart replacement)', () => {
         expect(redo(previous).now.layout.renderer).toBe('native');
     });
 
+    test('replacement responses without a renderer inherit the current choice on application and replay', () => {
+        const { renderer, ...layout } = chartB().layout;
+        const base = { ...chartA(), layout: { ...layout, renderer: 'vega-lite' as const } };
+        const applied = performers.replaceWithNLPQuery(fromSnapshot(base), 'change it', JSON.stringify({ ...chartB(), layout }));
+        expect(applied.now.layout.renderer).toBe('vega-lite');
+        expect(importFull(exportFullRaw(applied)).now.layout.renderer).toBe('vega-lite');
+        const explicit = performers.replaceWithNLPQuery(applied, 'explicit', JSON.stringify(chartB()));
+        expect(explicit.now.layout.renderer).toBe('native');
+    });
+
     test('replay keeps the original visId', () => {
         const applied = performers.replaceChart(fromSnapshot(chartA()), { ...chartB(), visId: 'other-vis' });
         expect(applied.now.visId).toBe('vis-1');
