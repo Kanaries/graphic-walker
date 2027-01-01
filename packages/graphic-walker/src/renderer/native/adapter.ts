@@ -4,7 +4,7 @@ import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
 import { autoMark } from '../../vis/spec/mark';
 import { getMeaAggName } from '../../utils';
-import { viewEncodingKeys } from '../../models/visSpec';
+import { shelfFields, viewEncodingKeys } from '../../models/visSpec';
 import { getSort } from '../../utils';
 
 type Unsupported = { error: string; message: NonNullable<NativeUnsupported['message']> };
@@ -106,7 +106,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     });
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.', message: { key: 'map' } });
     const headersOnly = geom === 'arc';
-    const all = shelves.flatMap(shelf => shown.has(shelf) ? encodings[shelf] : []);
+    // A measure discarded from a pie facet cannot pair with a retained fold field.
+    const all = shelves.flatMap(shelf => shown.has(shelf) ? shelfFields(geom, shelf, encodings[shelf]) : []);
     // A date paired with a numeric dimension groups distinct tuples in aggregate
     // mode. A raw numeric measure at the same positions needs every observation.
     const groupedAxes = aggregated && (geom === 'bar' || geom === 'area') && !encodings.rows.some(isMeasure) && !encodings.columns.some(isMeasure);

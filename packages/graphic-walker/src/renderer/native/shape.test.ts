@@ -266,3 +266,28 @@ describe.each(['point', 'rect', 'area', 'arc'])('%s dates on symbols and tooltip
         expect(marks.find(mark => mark.selection!.values.Cat === 'A')!.tooltip).toContain('count(Recorded): 3');
     });
 });
+
+test.each(['rows', 'columns'])('a measure discarded from pie %s cannot pair with an unused Size field', async shelf => {
+    const c = chart({
+        theta: [mea('Sales')], color: [dim('Cat')], size: [dim(MEA_KEY_ID)],
+        [shelf]: [mea(MEA_VAL_ID)], measures: [mea('Sales'), mea('Weight')],
+    }, { geoms: ['arc'], folds: ['Sales', 'Weight'] }, { pieFacets: true });
+    const adapted = chartToWorksheet(c);
+    expect(adapted.error).toBeUndefined();
+    expect(adapted.spec?.fold).toBeUndefined();
+    const { marks, csv } = await drawn(c, data);
+    expect(marks).toHaveLength(3);
+    expect(csv[0]).not.toContain(MEA_KEY_ID);
+});
+
+test('a real polar fold still pairs a retained Measure names field with an active angle', async () => {
+    const c = chart({
+        theta: [mea(MEA_VAL_ID)], color: [dim('Cat')], size: [dim(MEA_KEY_ID)],
+        measures: [mea('Sales'), mea('Weight')],
+    }, { geoms: ['arc'], folds: ['Sales', 'Weight'] }, { pieFacets: true });
+    const adapted = chartToWorksheet(c);
+    expect(adapted.error).toBeUndefined();
+    expect(adapted.spec?.fold?.fields.map(f => f.field)).toEqual(['Sales', 'Weight']);
+    const { marks } = await drawn(c, data);
+    expect(marks).toHaveLength(6);
+});
