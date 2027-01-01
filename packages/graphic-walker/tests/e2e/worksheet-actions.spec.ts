@@ -207,6 +207,9 @@ test('an unresponsive editor times out and a chart switch cancels a pending tran
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await send();
     await page.clock.runFor(500);
+    // The popup and postMessage are still local stubs. Remove Playwright's network
+    // interceptor before WebKit starts the next chart's blob-backed query worker.
+    await page.unroute('https://vega.github.io/**');
     await page.evaluate(() => window.gw.host.openChart(1));
     await expect.poll(() => page.evaluate(() => window.gw.host.chartIndex())).toBe(1);
     await expect(trigger(page)).toBeVisible();
