@@ -113,9 +113,9 @@ describe('chartToWorksheet', () => {
         const { spec, notes } = chartToWorksheet(chart({ rows: [dim('Category'), sorted()], columns: [dim('Year', 'ordinal'), mea('Sales'), mea('Profit', 'mean')] }, { limit: 10 }));
         const sub = ids(spec!.rows)[1], sales = ids(spec!.columns)[1];
         expect(spec!.instances[sales]).toMatchObject({ field: 'Sales', aggregate: 'sum' });
-        // The first of several measures decides, as the leftmost does in Tableau.
+        // The first measure orders members. The limit breaks ties with the others.
         expect(spec!.order).toEqual({ [sub]: { by: sales, direction: 'descending' } });
-        expect(spec!.limit).toEqual({ rows: 10, by: sales, direction: 'descending' });
+        expect(spec!.limit).toEqual({ rows: 10, by: sales, thenBy: [ids(spec!.columns)[2]], direction: 'descending' });
         expect(notes).toEqual([]);
         // Measure on the same shelf as the dimension: the dimension across from it is the one that carries the sort.
         const across = chartToWorksheet(chart({ rows: [dim('Region'), mea('Sales')], columns: [dim('Year', 'ordinal', { sort: 'ascending' })] })).spec!;
@@ -222,7 +222,8 @@ describe('chartToWorksheet', () => {
         expect(chartToWorksheet(chart({ color: [dim('Segment')] })).error).toMatch(/nothing on rows or columns/);
         const { spec, notes } = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')], size: [mea('Profit')], details: [mea('Quantity')] }, { geoms: ['area'] }));
         expect(spec).toBeDefined();
-        expect(notes).toEqual(['Quantity on Details is ignored: only dimensions split marks.', 'Size is not drawn on area marks.']);
+        expect(spec!.instances[spec!.detail![0]]).toMatchObject({ field: 'Quantity', display: 'continuous', aggregate: 'sum' });
+        expect(notes).toEqual(['Size is not drawn on area marks.']);
         const settings = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { limit: 10, geoms: ['trail'] },
             { format: { numberFormat: '.2f' }, scale: { opacity: { rangeMax: 1 } }, interactiveScale: true, size: { mode: 'fixed', width: 300, height: 200 }, useSvg: true, resolve: { color: true } }));
         expect(settings.notes).toEqual([

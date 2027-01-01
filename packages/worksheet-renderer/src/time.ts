@@ -18,8 +18,10 @@ export function positionValue(field: FieldInstance, record: Row): number {
 /** The time a time field stands for, with the field's own offset applied. */
 export function fieldTime(field: FieldInstance, raw: unknown): number {
     const offset = field.timeOffset ?? 0;
-    if (typeof offset === 'number') return timeValue(raw) + offset;
-    return timeValue(raw) + (typeof raw !== 'string' ? offset.epoch : /^\d{4}(-\d{2}(-\d{2})?)?$/.test(raw.trim()) ? offset.date : offset.dateTime);
+    const ms = timeValue(raw);
+    if (typeof offset === 'number') return ms + offset;
+    if (offset === 'local') return ms - new Date(ms).getTimezoneOffset() * 60000;
+    return ms + (typeof raw !== 'string' ? offset.epoch : /^\d{4}(-\d{2}(-\d{2})?)?$/.test(raw.trim()) ? offset.date : offset.dateTime);
 }
 
 const second = 1000, minute = 60 * second, hour = 60 * minute, day = 24 * hour;
