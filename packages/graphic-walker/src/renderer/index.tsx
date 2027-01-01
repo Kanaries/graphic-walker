@@ -327,17 +327,21 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
         };
     }, [props.vizThemeConfig, mediaTheme, primaryColor, colorPalette, background]);
     // A chart that failed while it was queried or drawn shows the error until someone tries again, or until
-    // its fields, filters, mark type, aggregation or data source change. Size and color changes keep the error.
+    // its fields, filters, mark type, aggregation or data source change. A host's color
+    // callback can fail too and may depend on the theme.
     const { encodings, config } = chart;
     const shape = useMemo(() => JSON.stringify([encodings, config]), [encodings, config]);
-    const [failed, setFailed] = useState<{ shape: string; reason: string }>();
-    const onError = useCallback((reason: string) => setFailed({ shape, reason }), [shape]);
+    // A new callback may throw synchronously on an existing result. Associate
+    // the notice with that render's inputs so no reset effect erases the error.
+    const colorScale = props.scales?.color;
+    const inputs = useMemo(() => [shape, props.computationFunction, colorScale, mediaTheme] as const, [shape, props.computationFunction, colorScale, mediaTheme]);
+    const [failed, setFailed] = useState<{ inputs: typeof inputs; reason: string }>();
+    const onError = useCallback((reason: string) => setFailed({ inputs, reason }), [inputs]);
     const retry = useCallback(() => setFailed(undefined), []);
-    useEffect(() => setFailed(undefined), [props.computationFunction]);
     const planned = useMemo<ChartRoute>(() => plan.error
         ? { to: 'notice', notice: { state: 'unsupported', reason: plan.error } }
         : routeChart(chart, worksheetRenderer), [chart, plan.error]);
-    const route: ChartRoute = planned.to === 'native' && failed?.shape === shape ? { to: 'notice', notice: { state: 'failed', reason: failed.reason } } : planned;
+    const route: ChartRoute = planned.to === 'native' && failed?.inputs === inputs ? { to: 'notice', notice: { state: 'failed', reason: failed.reason } } : planned;
 
     // Who answers the export buttons and the host: the worksheet renderer, the editor's own renderers,
     // or nobody while a notice or a blank area stands where the chart would be.
@@ -460,7 +464,7 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
             fields={fields}
             computation={computation}
             colors={colors}
-            colorScale={props.scales?.color}
+            colorScale={colorScale}
             locale={i18n.language}
             fill={size.mode !== 'auto'}
             onError={onError}

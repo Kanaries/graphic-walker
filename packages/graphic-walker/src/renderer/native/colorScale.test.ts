@@ -116,3 +116,61 @@ test('ranges use Vega color interpolation and color schemes honor their extents'
     expect(discrete.colors).toEqual(['rgb(110, 174, 213)', 'rgb(80, 155, 203)', 'rgb(54, 133, 191)']);
     expect(discrete.swatches).toEqual(discrete.colors);
 });
+
+test.each([true, false])('bin starts drive the gradient, retaining the original bin in the result (aggregate = %s)', async aggregate => {
+    const bin: IViewField = { ...dim('Bin'), semanticType: 'ordinal', computed: true,
+        expression: { op: 'bin', as: 'Bin', num: 6, params: [{ type: 'field', value: 'Sales' }] } };
+    const c = bars(bin, aggregate);
+    const scale = { domain: [0, 60] as [number, number], range: ['red', 'blue'] };
+    const fixed = await draw(c, scale);
+    const callback = jest.fn(() => scale);
+    const dynamic = await draw(c, callback);
+    expect(callback).toHaveBeenCalledWith({ semanticType: 'quantitative', theme: 'light', values: [10, 18, 8, 8] });
+    expect(dynamic.model.colorScale?.domain).toEqual([0, 60]);
+    expect(dynamic.colors).toEqual(fixed.colors);
+    expect(fixed.colors.every(c => c?.startsWith('rgb('))).toBe(true);
+    expect(new Set(fixed.colors).size).toBe(3);
+    expect(fixed.csv[0]).toContain('8 – 10');
+    expect(fixed.marks.at(-1)!.selection?.predicates).toContainEqual({ field: 'Bin', value: [8, 10] });
+    expect(fixed.marks.at(-1)!.tooltip).toContain('Bin: 8 – 10');
+    const scheme = await draw(c, { scheme: 'blues' });
+    expect(scheme.model.colorScale?.domain).toEqual([8, 18]);
+    expect(scheme.colors.filter(c => c === 'rgb(207, 225, 242)')).toHaveLength(2);
+    expect(scheme.colors).toContain('rgb(10, 74, 144)');
+});
+
+test('temporal color ranges honor explicit dates for each color in either direction', async () => {
+    const c = bars({ ...dim('Date'), semanticType: 'temporal', offset: 0 });
+    const domain = ['2024-01-01', '2024-02-01', '2024-04-01'];
+    const range = ['red', 'white', 'blue'];
+    const ascending = await draw(c, { domain, range });
+    expect(ascending.colors).toEqual(['rgb(255, 0, 0)', 'rgb(255, 255, 255)', 'rgb(0, 0, 255)']);
+    const descending = await draw(c, () => ({ domain: [...domain].reverse(), range }));
+    expect(descending.colors).toEqual([...ascending.colors].reverse());
+    // The legacy time scale uses two colors for a two-date or implicit domain.
+    const twoStops = await draw(c, { range: range.slice(0, 2) });
+    expect((await draw(c, { range })).colors).toEqual(twoStops.colors);
+    expect((await draw(c, { domain: [domain[0], domain[2]], range })).colors).toEqual(twoStops.colors);
+});
+
+test.each([
+    ['navy', 'black', 'white'],
+    ['rgb(0 0 128)', 'rgb(0 0 0 / 1)', 'rgb(255 255 255)'],
+])('text inside bars contrasts with CSS colors such as %s', async (...range) => {
+    const c = bars(cat);
+    c.encodings.text = [sales];
+    const { scene } = await draw(c, { range });
+    const labels = scene.items.filter(p => p.layer === 'body' && p.kind === 'text').sort((a, b) => a.x - b.x);
+    expect(labels.map(p => p.fill)).toEqual(['#ffffff', '#ffffff', '#1f2937']);
+});
+
+test('two brushes with the same name make one legend swatch using the first brush', async () => {
+    const field = paint(false);
+    const map = field.expression!.params[0];
+    if (map.type !== 'newmap') throw new Error('Missing paint map');
+    map.value.dict = { ...dict, 2: { name: 'Cool', color: '#ee1166' } };
+    const { colors, swatches, model } = await draw(bars(field));
+    expect(colors).toEqual(['#02abce', '#02abce', '#02abce']);
+    expect(swatches).toEqual(['#02abce']);
+    expect(model.colors).toEqual(['Cool']);
+});

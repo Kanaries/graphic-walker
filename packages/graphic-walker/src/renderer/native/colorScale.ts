@@ -13,14 +13,37 @@ function painted(field: IViewField): ColorMapping | undefined {
     if (expression?.op !== 'paint') return;
     const map = expression.params.find(p => p.type === 'map' || p.type === 'newmap')?.value;
     if (!map) return;
-    const colors = map.usedColor.map(index => map.dict[index]).filter(Boolean);
-    if (colors.length) return { domain: colors.map(c => c.name), range: colors.map(c => c.color) };
+    // A paint expression returns the brush name. Brushes sharing a name are
+    // indistinguishable in the result, and the first one determines its color.
+    const colors = new Map<string, string>();
+    for (const index of map.usedColor) {
+        const brush = map.dict[index];
+        if (brush && !colors.has(brush.name)) colors.set(brush.name, brush.color);
+    }
+    if (colors.size) return { domain: [...colors.keys()], range: [...colors.values()] };
 }
 
 function bound(value: unknown, temporal: boolean): number | undefined {
     if (value == null || (typeof value === 'string' && !value.trim())) return;
     const n = temporal && typeof value === 'string' ? Date.parse(value) : Number(value);
     return Number.isFinite(n) && (!temporal || Math.abs(n) <= 8.64e15) ? n : undefined;
+}
+
+// A temporal range normally uses two colors. When the host specifies a
+// color for each date, preserve the actual distance between those stops.
+function timeRamp(domain: IColorScale['domain'], range: string[], { min, max }: ColorMapping) {
+    if (domain && domain.length === range.length && domain.length > 2 && min !== undefined && max !== undefined && min !== max) {
+        const dates = domain.map(date => bound(date, true));
+        const offsets = dates.map(value => value === undefined ? NaN : (value - min) / (max - min));
+        offsets[0] = 0;
+        offsets[offsets.length - 1] = 1;
+        if (offsets.every((t, i) => !i || t > offsets[i - 1])) {
+            // RGB interpolation preserves achromatic stops such as white.
+            const ramp = vega.scale('linear')().domain(offsets).range(range);
+            return (t: number): string => ramp(t);
+        }
+    }
+    return interpolateColors(range.slice(0, 2), 'hcl');
 }
 
 function mapping(scale: IColorScale, field: FieldInstance, values: Value[]): ColorMapping {
@@ -45,10 +68,10 @@ function mapping(scale: IColorScale, field: FieldInstance, values: Value[]): Col
     }
     if (range?.length) {
         if (discrete) result.range = [...range];
-        else {
-            const stops = temporal ? range.slice(0, 2) : range;
-            result.interpolate = stops.length === 1 ? () => stops[0] : interpolateColors(stops, 'hcl');
-        }
+        else if (range.length === 1) {
+            const [only] = range;
+            result.interpolate = () => only;
+        } else result.interpolate = temporal ? timeRamp(domain, range, result) : interpolateColors(range, 'hcl');
     }
     return result;
 }
@@ -67,7 +90,7 @@ export function chartColorScale(chart: IChart, spec: WorksheetSpec | undefined, 
     if (typeof host !== 'function' && !host.scheme) return mapping(host, color, []);
     // The host overrides a paint map and receives every raw or aggregated
     // value in query order, including duplicates, before sorting into panes.
-    const semanticType = field.analyticType === 'measure' ? 'quantitative' : field.semanticType;
+    const semanticType = field.analyticType === 'measure' || color.scale === 'linear' ? 'quantitative' : field.semanticType;
     return values => {
         const scale = typeof host === 'function' ? host({ semanticType, theme, values }) : host;
         return scale && mapping(scale, color, values);

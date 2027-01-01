@@ -93,3 +93,25 @@ test('the application supplies the aggregated values of the field on color', asy
     });
     await expect.poll(async () => (await page.evaluate(() => window.gw.host.exportChart())).data).toContain('fill="rgb(');
 });
+
+test('a failed callback recovers automatically after replacement or a theme change', async ({ page }) => {
+    await open(page);
+    const notice = page.getByTestId('chart-notice-reason');
+    const failsInLight = await page.evaluateHandle(() => (info: IFieldInfos) => {
+        if (info.theme === 'light') throw new Error('Missing light palette');
+        return { range: ['#fe0310', '#0322fe'] };
+    });
+    await page.evaluate(scale => window.gw.setColorScale(scale), failsInLight);
+    await expect(notice).toHaveText('Missing light palette');
+    expect((await page.evaluate(() => window.gw.host.exportChart())).images).toBe(0);
+    await page.evaluate(() => window.gw.setColorScale(() => ({ range: ['#123456', '#cc8822'] })));
+    await expect(notice).toHaveCount(0);
+    await expectColors(page, ['#123456', '#cc8822']);
+    await page.evaluate(scale => window.gw.setColorScale(scale), failsInLight);
+    await expect(notice).toHaveText('Missing light palette');
+    await page.evaluate(scale => window.gw.setColorScale(scale, 'dark'), failsInLight);
+    await failsInLight.dispose();
+    await expect(notice).toHaveCount(0);
+    await expectColors(page, ['#fe0310', '#0322fe']);
+    await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+});

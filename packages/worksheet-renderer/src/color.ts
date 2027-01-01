@@ -1,4 +1,5 @@
-import { valueKey } from './keys';
+import { expressionFunction } from 'vega';
+import { isRange, valueKey } from './keys';
 import { fieldTime, numberValue } from './time';
 import { resultKey, type ColorScale, type ColorSource, type FieldInstance, type Plan, type Row, type Value } from './types';
 import { position } from './warp';
@@ -10,9 +11,9 @@ import { position } from './warp';
 export function withColorScale(plan: Plan, results: Map<string, Row[]>, source?: ColorSource): Plan {
     const { spec } = plan;
     if (!source || !spec.color) return plan;
-    const key = resultKey(spec.instances[spec.color]);
+    const field = spec.instances[spec.color];
     const mapping = typeof source === 'function'
-        ? source([...new Set(plan.bindings.map(binding => binding.taskId))].flatMap(id => (results.get(id) ?? []).map(row => row[key])))
+        ? source([...new Set(plan.bindings.map(binding => binding.taskId))].flatMap(id => (results.get(id) ?? []).map(row => colorInput(field, row))))
         : source;
     return mapping ? { ...plan, colorMapping: mapping } : plan;
 }
@@ -57,14 +58,16 @@ export const darkTheme: Theme = { paper: '#0b0c0e', text: '#e4e7ec', muted: '#98
 const missing = '#c8cdd6';
 
 const parsed = new Map<string, [number, number, number]>();
-/** Red, green and blue of a hex or rgb() color. Anything else reads as the missing-value grey. */
+// Use Vega's CSS color parser for the same named colors the drawing backend accepts.
+const parseColor: (color: string) => { r: number; g: number; b: number } = expressionFunction('rgb');
 export function rgb(color: string): [number, number, number] {
     let value = parsed.get(color);
     if (!value) {
-        const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())?.[1];
-        const full = hex?.length === 3 ? [...hex].map(c => c + c).join('') : hex;
-        const numbers = full ? [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16)) : (/^rgba?\(([^)]+)\)$/i.exec(color.trim())?.[1].split(/[\s,/]+/).slice(0, 3).map(Number) ?? []);
-        value = numbers.length === 3 && numbers.every(Number.isFinite) ? [numbers[0], numbers[1], numbers[2]] : [200, 205, 214];
+        const { r, g, b } = parseColor(color);
+        // Also accept space-separated rgb() and decimal channels used by
+        // worksheet themes, which this version of Vega does not parse.
+        const numbers = Number.isFinite(r) ? [r, g, b] : /^rgba?\(([^)]+)\)$/i.exec(color.trim())?.[1].split(/[\s,/]+/).slice(0, 3).map(Number);
+        value = numbers?.length === 3 && numbers.every(Number.isFinite) ? [numbers[0], numbers[1], numbers[2]] : [200, 205, 214];
         if (parsed.size > 2000) parsed.clear();
         parsed.set(color, value);
     }
@@ -104,9 +107,16 @@ export function continuousColor(scale: ColorScale, value: number, theme: Theme =
     return along(cells && theme.heatmap?.length ? theme.heatmap : theme.ramp, reverse ? 1 - t : t);
 }
 
+// A bin is grouped and selected by the original pair. Its color scale and
+// the host callback read the start of the interval, as on a binned axis.
+function colorInput(field: FieldInstance, record: Row): Value {
+    const raw = record[resultKey(field)];
+    return field.dimension && field.scale === 'linear' && isRange(raw) ? raw[0] : raw;
+}
+
 /** A raw boolean on color has two levels. It is still invalid as a numeric coordinate. */
 export function colorValue(field: FieldInstance, record: Row): number {
-    const raw = record[resultKey(field)];
+    const raw = colorInput(field, record);
     if (field.scale === 'time') return fieldTime(field, raw);
     return typeof raw === 'boolean' ? Number(raw) : numberValue(raw);
 }
