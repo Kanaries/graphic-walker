@@ -332,6 +332,8 @@ export interface PaneMark {
     end: number;
     /** Inner and outer shares of the radial scale when both polar coordinates are present. */
     radii?: [number, number];
+    /** Final polar geometry in turns and pixels, shared by all viewports. */
+    sector?: { start: number; end: number; inner: number; outer: number };
     /** A slice's share of its stack, independent of any chosen angular domain or range. */
     angleShare?: number;
     /** Sum of the raw Y values at this X position in this pane. */
