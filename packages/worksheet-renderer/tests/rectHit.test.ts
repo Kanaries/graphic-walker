@@ -94,3 +94,38 @@ test('paint order also distinguishes intervals with subpixel area', async () => 
         assert.ok(smaller.zindex! > larger.zindex!);
     }
 });
+
+for (const horizontal of [false, true]) {
+    const date = { id: 'date', field: 'date', label: 'Date', display: 'continuous', scale: 'time' } as const;
+    const options: Partial<WorksheetSpec> = {
+        mark: 'bar', stack: false, instances: { ...spec.instances, date }, text: 'total',
+        rows: field(horizontal ? 'date' : 'total'), columns: field(horizontal ? 'total' : 'date'),
+        pane: { width: 240, height: 240 },
+        scales: {
+            rows: { min: 0, max: 200, range: [200, 0] },
+            columns: { min: 0, max: 200, range: [0, 200] },
+        },
+    };
+
+    test('a measured bar keeps its label beside a nearby empty date, horizontal=' + horizontal, async () => {
+        const source = [20, 111, 112, 160].map((amount, i) => ({
+            member: i === 2 ? 'Z' : 'A', region: 'A', date: 40 + i * 8, amount,
+        }));
+        for (const fill of [undefined, '#0000']) for (const data of [source, [...source].reverse()]) {
+            for (const scene of await draw(options, fill, data)) {
+                assert.equal(marks(scene).length, 4);
+                assert.ok(labels(scene).some(p => p.text === '111'), JSON.stringify(labels(scene).map(p => p.text)));
+            }
+        }
+    });
+
+    test('an empty measured bar cannot steal the pointer at a shared date, horizontal=' + horizontal, async () => {
+        const source = rows.map((row, i) => ({ ...row, date: 45, amount: i ? 60 : 120 }));
+        for (const data of [source, [...source].reverse()]) for (const scene of await draw(options, 'transparent', data)) {
+            const rects = marks(scene);
+            assert.equal(rects.length, 2);
+            const order = (id: string) => rects.find(p => p.selection!.values.member === id)!.zindex ?? 0;
+            assert.ok(order('A') > order('Z'));
+        }
+    });
+}
