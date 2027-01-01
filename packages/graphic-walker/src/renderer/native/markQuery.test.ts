@@ -21,7 +21,7 @@ const orders = [
 ];
 
 async function selections(c: IChart, data: IRow[], columnar = false) {
-    const source = columnar && sourceOf(data, ['category', 'region', 'sales'], 2);
+    const source = columnar && sourceOf(data, Array.from(new Set(data.flatMap(row => Object.keys(row)))), 2);
     const query = async (q: IDataQueryPayload) => source ? rowsOf(await runQuery(source, q)) : local(data, q.workflow, q.limit);
     const { model, sent, around } = await drawn(c, data, query);
     const scene = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
@@ -204,4 +204,18 @@ test('non-finite and big integer coordinates identify distinct groups without le
         const [group] = await plan.load();
         expect(await group.computation({ workflow: [] })).toEqual([data[i]]);
     }
+});
+
+test.each([false, true])('a limited dimension box skips an absent observation, columnar = %s', async columnar => {
+    const year = { ...dim('year'), semanticType: 'quantitative' as const };
+    const c = chart({ ...base, rows: [year], dimensions: [category, region, year], filters: [], details: [region] },
+        { geoms: ['boxplot'], limit: 100 });
+    const data = [
+        { category: 'A', region: 'E', year: 2020 }, { category: 'A', region: 'W', year: 2021 },
+        { category: 'A', region: 'N' },
+    ];
+    const [{ plan }] = await selections(c, data, columnar);
+    if (plan.kind !== 'groups') throw Error(plan.kind);
+    const rows = (await Promise.all((await plan.load()).map(group => group.computation({ workflow: [] })))).flat();
+    expect(rows).toEqual(data.slice(0, 2));
 });

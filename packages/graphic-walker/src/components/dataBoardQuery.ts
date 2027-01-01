@@ -139,8 +139,8 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
             if (keys.some(fid => memberKey(row[fid]) !== memberKey(coordinates.get(fid)))) continue;
             // A hidden measure can pass HAVING even when the observation cannot enter the box.
             const value = row[valueKey];
-            if (value === undefined) throw new Error('Missing observation in grouped result');
-            if (value === null || !Number.isFinite(temporal ? new Date(value).getTime() : Number(value))) continue;
+            if (value === undefined && !groupBy.includes(valueKey)) throw new Error('Missing observation in grouped result');
+            if (value == null || !Number.isFinite(temporal ? new Date(value).getTime() : Number(value))) continue;
             const tuple = missing.map(fid => row[fid] ?? null);
             tuples.set(JSON.stringify(tuple.map(memberKey)), tuple);
         }
@@ -159,7 +159,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         });
         const fixed = Array.from(coordinates.values());
         return values.map(tuple => ({
-            label: [...fixed, ...tuple].map((value, i) => labels[i] + ' = ' + memberLabel(value)).join(' · '),
+            label: [...fixed, ...tuple].map((value, i) => labels[i] + ' = ' + memberLabel(value ?? null)).join(' · '),
             computation: rowsFor(missing.map((fid, i) => groupMembers(fid, [tuple[i]]))),
         }));
     }
