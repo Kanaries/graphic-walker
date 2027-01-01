@@ -124,12 +124,12 @@ if (params.has('nested-members')) {
         row.Region = { id: row.Region === 'East' ? BigInt(1) : '1n' };
     });
 }
-if (params.has('explain-members')) {
-    const members = [{ id: 1 }, '{"id":1}', [], '[]', '"[]"', '', null];
-    data.forEach((row, index) => { row.Region = members[index]; });
-}
 if (params.has('typed-members')) {
     const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
+    data.forEach((row, index) => { row.Region = members[index]; });
+}
+if (params.has('explain-members')) {
+    const members = [{ id: 1 }, '{"id":1}', [], '[]', '"[]"', '', null];
     data.forEach((row, index) => { row.Region = members[index]; });
 }
 if (params.has('dateOnly')) {

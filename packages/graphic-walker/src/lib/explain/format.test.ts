@@ -51,6 +51,9 @@ describe('formatSelectedMember', () => {
             expect(show(label)).toBe(JSON.stringify(label));
             expect(show(JSON.stringify(label))).toBe(JSON.stringify(JSON.stringify(label)));
         }
+        for (const literal of [' []', '\t{"id":1}', ' "[]" ', '[] ']) {
+            expect(show(literal)).toBe(JSON.stringify(literal));
+        }
         expect(show({ id })).toContain(String(id));
         expect(show({ id })).not.toBe(show({ id: `BigInt(${id})` }));
         expect(show(['a', 'b'])).not.toBe(show('a - b'));

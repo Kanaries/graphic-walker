@@ -8,13 +8,14 @@ import ja from '../../locales/ja-JP.json';
 import ExplainData from './index';
 
 let mockSelection: Record<string, unknown>;
+let mockOpen: boolean;
 jest.mock('../../store', () => ({
     useCompututaion: () => async () => [],
     useVizStore: () => ({
         allFields: [{ fid: 'Imported', expression: { op: 'bin' } }],
         viewDimensions: [{ fid: 'Group' }, { fid: 'Band', expression: { op: 'bin' } }, { fid: 'Imported' }],
         viewMeasures: [], viewFilters: [],
-        config: {}, showInsightBoard: true, selectedMarkObject: mockSelection,
+        config: {}, showInsightBoard: mockOpen, selectedMarkObject: mockSelection,
     }),
 }));
 // Render the dialog's children in place instead of mounting its browser portal.
@@ -34,7 +35,8 @@ test.each([
 ] as const)('empty group values stay distinct from a selection without a group in %s', async (lng, translation, shelf) => {
     const i18n = createInstance();
     await i18n.init({ lng, resources: { [lng]: { translation } } });
-    const render = (selection: Record<string, unknown>) => {
+    const render = (selection: Record<string, unknown>, open = true) => {
+        mockOpen = open;
         mockSelection = selection;
         return renderToStaticMarkup(<I18nextProvider i18n={i18n}><ExplainData themeKey="vega" /></I18nextProvider>);
     };
@@ -51,5 +53,8 @@ test.each([
         expect(dialog).not.toContain(shelf);
         expect(dialog).toContain(`>${renderToStaticMarkup(<>{label}</>)}<`);
     }
-    expect(render({ Group: [1, 2], Band: [1, 2], Imported: [1, 2] })).toContain('>[1,2] · 1 - 2 · 1 - 2<');
+    // Radix keeps the contents mounted during the close animation.
+    for (const open of [true, false]) {
+        expect(render({ Group: [1, 2], Band: [1, 2], Imported: [1, 2] }, open)).toContain('>[1,2] · 1 - 2 · 1 - 2<');
+    }
 });

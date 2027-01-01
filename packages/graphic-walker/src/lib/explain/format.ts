@@ -39,10 +39,11 @@ export function formatCell(value: unknown): string {
 // Only quote text that can look like a structured or empty member. Follow
 // existing quotes too, so [], '[]' and '"[]"' all have different titles.
 function needsQuotes(value: string, emptyLabel: string): boolean {
-    if (!value.trim() || value === emptyLabel) return true;
-    if (!value.startsWith('[') && !value.startsWith('{') && !value.startsWith('"')) return false;
+    const text = value.trim();
+    if (!text || value === emptyLabel) return true;
+    if (!text.startsWith('[') && !text.startsWith('{') && !text.startsWith('"')) return false;
     try {
-        const parsed = JSON.parse(value);
+        const parsed = JSON.parse(text);
         return typeof parsed !== 'string' || needsQuotes(parsed, emptyLabel);
     } catch {
         return false;
