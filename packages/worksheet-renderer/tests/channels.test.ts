@@ -29,6 +29,17 @@ test('a measure on size sizes marks from zero, and joins the query without split
     const texts = marks(await model({ ...base, rows: field('product'), columns: field('segment'), mark: 'text', text: 'sum', size: 'qty' }, rows));
     assert.deepEqual(texts.map(p => p.fontSize), [9, 17, 24]);
 });
+test('a measure on detail contributes a tooltip value without breaking the line into separate series', async () => {
+    const spec: WorksheetSpec = { ...scatter, mark: 'line', detail: ['qty'] };
+    const m = await model(spec, rows);
+    assert.deepEqual(m.plan.tasks[0].groupBy, ['product']);
+    assert.deepEqual(marks(m).map(p => p.tooltip), ['SUM: 10\nproduct: a\nQTY: 0', 'SUM: 20\nproduct: b\nQTY: 50', 'SUM: 40\nproduct: c\nQTY: 100']);
+    const lines = fullScene(m).items.filter(p => p.layer === 'body' && p.kind === 'path' && !p.under);
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].path?.match(/L/g)?.length, 2);
+    const bad = { ...instances.qty, display: 'discrete' as const };
+    assert.throws(() => compileWorksheet({ ...spec, instances: { ...instances, qty: bad } }), /discrete aggregate/);
+});
 test('a dimension on size or opacity gives each member a step and splits the marks', async () => {
     const m = await model({ ...base, rows: field('sum'), columns: field('region'), mark: 'circle', size: 'segment', opacity: 'segment' }, rows);
     assert.deepEqual(m.plan.tasks[0].groupBy, ['region', 'segment']);
