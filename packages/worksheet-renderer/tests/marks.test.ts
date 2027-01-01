@@ -497,3 +497,21 @@ test('a missing interval does not extend the date or bin on the opposite axis', 
         assert.equal(fullScene(m).items.filter(p => p.selection).length, 2);
     }
 });
+
+test('labels on repeated raw bins stay within their own stack segments', async () => {
+    const data = [13, 21, 34].map(value => ({ bin: [0, 10], value }));
+    for (const horizontal of [false, true]) {
+        const m = await model({ ...histogram, text: 'value', rows: field(horizontal ? 'interval' : 'value'),
+            columns: field(horizontal ? 'value' : 'interval'), pane: { width: 320, height: 320 } }, data);
+        const items = fullScene(m).items;
+        const bars = items.filter(p => p.selection && p.kind === 'rect');
+        const labels = items.filter(p => p.kind === 'text' && p.layer === 'body');
+        assert.equal(bars.length, 3);
+        assert.equal(labels.length, 3);
+        for (const bar of bars) {
+            const label = labels.find(p => p.text === String(bar.selection!.values.value))!;
+            assert.ok(label);
+            assert.ok(horizontal ? near(label.x, bar.x + bar.width! / 2) : near(label.y - 4, bar.y + bar.height! / 2));
+        }
+    }
+});
