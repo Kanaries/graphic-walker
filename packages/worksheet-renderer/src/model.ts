@@ -257,7 +257,7 @@ function omit(counts: AxisCounts, raw: unknown) {
 // range uses the full facet intersection as its identity, including for zoom.
 // The ranges are read from the records once. What comes back places the ticks for the sizes the
 // slots have at that moment, and is called again whenever the slots are resized.
-function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], omissions: Map<string, AxisCounts>, zoom?: Zoom): () => void {
+function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], omissions: Map<string, AxisCounts>, zoom?: Zoom, sheetWarnings?: WorksheetWarning[]): () => void {
     const set = plan.spec.scaleScope;
     const scope = (typeof set === 'object' ? set[axis === 'x' ? 'columns' : 'rows'] : set) ?? 'shared';
     const keyOf = (leaf: AxisLeaf) => {
@@ -378,8 +378,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     }
     const hasValue = [...omissions.values()].some(counts => counts.hasValue);
     for (const { field, label, time, missing, invalid, example } of omissions.values()) {
-        // Keep the explicit field error when this shelf has no usable values at all.
-        if (!hasValue && invalid) {
+        // An exported cell can be the empty sibling of a usable axis. Its invalid
+        // values were already reported on the full sheet. Keep a standalone chart's error.
+        if (!hasValue && invalid && !sheetWarnings?.some(w => w.axis === axis && w.field === field && w.reason === (time ? 'invalid-date' : 'invalid-number'))) {
             throw new Error(time ? `Time field ${label} returned a value that is not a date: ${String(example)}`
                 : `Continuous field ${label} returned a value that is not a number: ${String(example)}`);
         }
@@ -673,7 +674,7 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
 /** Ranges that replace what the data asks for, by the key of the axis scale. */
 export type Zoom = Readonly<Record<string, readonly [number, number]>>;
 
-export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel }, formats?: Formats, zoom?: Zoom): WorksheetModel {
+export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel; sheetWarnings?: WorksheetWarning[] }, formats?: Formats, zoom?: Zoom): WorksheetModel {
     const { spec } = plan;
     setFont(target?.font);
     const format = resolveFormats(formats);
@@ -849,8 +850,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     }
     const warnings: WorksheetWarning[] = [];
     if (spec.mark === 'arc') placeArcs(spec, panes, warnings);
-    const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom);
-    const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom);
+    const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom, target?.sheetWarnings);
+    const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom, target?.sheetWarnings);
     const scales = () => { scaleColumns(); scaleRows(); };
     scales();
     // A color range comes from the complete result, like an axis range.

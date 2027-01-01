@@ -78,7 +78,7 @@ describe.each([false, true])('repeated Auto views, transposed = %s', transpose =
     test('a raw nominal measure can omit bad numbers without hiding its neighbour or changing the CSV', async () => {
         const stored = chart(axes([region], [sales, customer]), { ...auto, defaultAggregated: false });
         for (const values of [['A', 'B', 'C'], ['1', 'bad', '3']]) {
-            const { model, csv, sent } = await drawn(stored, data.slice(0, 3).map((row, i) => ({ ...row, Customer: values[i] })));
+            const { model, results, csv, sent } = await drawn(stored, data.slice(0, 3).map((row, i) => ({ ...row, Customer: values[i] })));
             const items = scene(model).filter(i => i.selection);
             const bad = values.filter(value => isNaN(Number(value))).length;
             expect(items.filter(i => i.kind === 'rect')).toHaveLength(3);
@@ -86,6 +86,10 @@ describe.each([false, true])('repeated Auto views, transposed = %s', transpose =
             expect(model.warnings).toMatchObject([{ field: 'Customer', axis: transpose ? 'x' : 'y', reason: 'invalid-number', count: bad }]);
             expect(sent).toHaveLength(1);
             expect(csv[0].split('\n').slice(1).map(row => row.split(',').at(-1))).toEqual(values);
+            const { charts } = await worksheetImageGrid(model, results, lightTheme, 'svg');
+            expect(charts[0].data).toContain('>Sales<');
+            expect(charts[1].data).toContain('>Customer<');
+            expect(charts[1].data.match(/<path transform="translate[^"]+" d="M[^"]+" stroke="#4263eb"/g) ?? []).toHaveLength(3 - bad);
         }
     });
 

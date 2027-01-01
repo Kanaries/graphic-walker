@@ -41,6 +41,23 @@ test('each exported aggregate view has its own axes and legend, and the complete
     assert.equal(model.plan.bindings.length, 4);
 });
 
+test('a wholly invalid date branch stays empty when exported beside a valid measure', async () => {
+    const instances = Object.fromEntries(Object.entries(matrix.instances).map(([id, f]) => [id, { ...f, aggregate: undefined }]));
+    instances.date = { id: 'date', field: 'date', label: 'Date', display: 'continuous', scale: 'time', aggregate: undefined };
+    const spec = { ...matrix, instances, columns: field('sales'), rows: concat(field('profit'), field('date')), shareRawRows: true };
+    const plan = compileWorksheet(spec);
+    const query = reference(rows.map(row => ({ ...row, date: 'invalid' })));
+    const result = await executePlan(plan, query);
+    const model = buildModel(plan, result);
+    assert.equal(model.warnings?.[0].reason, 'invalid-date');
+    const grid = await worksheetImageGrid(model, result, lightTheme, 'svg');
+    assert.deepEqual(grid.charts.map(c => symbols(c.data)), [rows.length, 0]);
+    assert.ok(labels(grid.charts[1].data).includes('Date'));
+    const single = compileWorksheet({ ...spec, rows: field('date') });
+    const invalid = await executePlan(single, query);
+    assert.throws(() => buildModel(single, invalid), /Time field Date returned a value that is not a date/);
+});
+
 test('raw records shared by the matrix keep duplicates, their branch zoom and their format', async () => {
     const instances = Object.fromEntries(Object.entries(matrix.instances).map(([id, f]) => [id, { ...f, aggregate: undefined }]));
     const plan = compileWorksheet({ ...matrix, instances, shareRawRows: true });
