@@ -193,3 +193,14 @@ test('the color legend uses the stack order for nominal values that include numb
         assert.deepEqual(m.legends[0].entries.map(entry => entry.label), order);
     }
 });
+
+test('a near-full sector stays visible when the ends would round to the same pixel', async () => {
+    const m = await model(arc, [
+        { category: 'A', value: 100000, cost: 1 }, { category: 'B', value: 99999, cost: 1 },
+    ]);
+    const shapes = slices(m);
+    assert.equal(shapes.length, 2);
+    assert.equal(shapes[1].path!.match(/A/g)?.length, 2);
+    assert.equal(shapes[1].selection!.values.value, 99999);
+    assert.doesNotMatch(await sceneToSVG(fullScene(m)), /NaN|Infinity/);
+});

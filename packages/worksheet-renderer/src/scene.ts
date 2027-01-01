@@ -58,7 +58,10 @@ function sector(inner: number, outer: number, start: number, end: number): strin
     if (end === start || outer === inner) return 'M0,0Z';
     const point = (r: number, t: number) => `${(Math.sin(t * 2 * Math.PI) * r).toFixed(2)},${(-Math.cos(t * 2 * Math.PI) * r).toFixed(2)}`;
     const arc = (r: number, to: number, large: boolean, sweep: number) => `A${r},${r} 0 ${large ? 1 : 0} ${sweep} ${point(r, to)}`;
-    if (end - start >= 1 - 1e-9) {
+    // A one-arc SVG path collapses when both ends round to the same point.
+    // Split a near-circle into two arcs before that can happen on either rim.
+    const gap = (1 - (end - start)) * 2 * Math.PI * (inner || outer);
+    if (end - start >= 1 - 1e-9 || (end - start > .5 && gap < .015)) {
         // A whole circle needs two arcs because its start and end coincide.
         const circle = (r: number, sweep: number) => `M${point(r, 0)}${arc(r, .5, false, sweep)}${arc(r, 1, false, sweep)}Z`;
         return circle(outer, 1) + (inner ? circle(inner, 0) : '');
@@ -593,9 +596,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     // even when a circle around that label does not fit.
                     const single = !spec.angle || !spec.radius;
                     const first = spec.radius && !spec.angle ? [0, .5] : [.5, single ? .62 : .55];
-                    const spots = [first, [.5, .8], [.5, .3], [.25, .55], [.75, .55]].map(([part, ratio]): Spot | false => {
+                    const spots = [first, [.5, .8], [.5, .3], [.25, .55], [.75, .55]].map(([part, ratio], index): Spot | false => {
                         const angle = start + part * sweep, r = inner + (outer - inner) * ratio;
-                        if (!single && !inSector(s, angle, r, margin)) return false;
+                        if ((!single || index > 0) && !inSector(s, angle, r, margin)) return false;
                         if (above.some(next => (!single || overlap(s, next)) && inSector(next, angle, r, -margin))) return false;
                         return { x: x + Math.sin(angle * 2 * Math.PI) * r, y: y - Math.cos(angle * 2 * Math.PI) * r + 4, align: 'center', fill: inkOn(color) };
                     });
