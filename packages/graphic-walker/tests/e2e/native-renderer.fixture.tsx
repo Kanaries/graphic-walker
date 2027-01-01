@@ -12,6 +12,7 @@ export interface ChartRequest {
     name: string;
     renderer?: IChart['layout']['renderer'];
     rows?: string[];
+    temporalRows?: boolean;
     columns?: string[];
     color?: string[];
     sizeFields?: string[];
@@ -119,7 +120,9 @@ function chartOf(request: ChartRequest, index: number): IChart {
         name: request.name,
         encodings: {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
-            ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns),
+            ...emptyEncodings, dimensions, measures,
+            rows: pick(request.rows).map(field => request.temporalRows ? { ...field, semanticType: 'temporal' as const } : field),
+            columns: pick(request.columns),
             color: pick(request.color), details: pick(request.details), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },

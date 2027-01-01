@@ -169,6 +169,25 @@ test('R2: a failed query shows the error, no other renderer takes over, and tryi
     expect(chart.layout.renderer).toBe('native');
 });
 
+test('a cached query that fails under a new axis type keeps its retry notice', async ({ page }) => {
+    const raw = { ...bars, geom: 'point', aggregate: false };
+    await open(page, [raw]);
+    await expect(sheet(page)).toBeVisible();
+    await expect.poll(() => status(page)).toBe('idle');
+    const initial = await page.evaluate(() => window.gw.queries().length);
+    await page.evaluate(chart => window.gw.load([{ ...chart, temporalRows: true }]), raw);
+    await expect(notice(page)).toHaveAttribute('data-state', 'failed');
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('not a date');
+    await expect(page.getByTestId('chart-notice-retry')).toBeVisible();
+    await expect.poll(() => status(page)).toBe('error');
+    expect(await page.evaluate(() => window.gw.queries().length)).toBe(initial);
+    expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ images: 0 });
+    await page.evaluate(chart => window.gw.load([chart]), raw);
+    await expect(sheet(page)).toBeVisible();
+    await expect.poll(() => status(page)).toBe('idle');
+    await expect(notice(page)).toHaveCount(0);
+});
+
 test('R4: only the user changes the renderer, and a renderer that cannot show every level draws none of them', async ({ page }) => {
     await open(page, [levels]);
     await expect(sheet(page)).toBeVisible();
