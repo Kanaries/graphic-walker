@@ -1,5 +1,5 @@
 import { IRow } from '../../interfaces';
-import { getMeaAggKey } from '../../utils';
+import { getMeaAggKey, stringifyMember } from '../../utils';
 import { IAggQuery } from '../../interfaces';
 import { sum, mean, median, stdev, variance, max, min, count, distinctCount } from './stat';
 import { expr } from '../sql';
@@ -20,7 +20,8 @@ const aggregatorMap = {
 /** Rows belong to one group when this is equal: missing values are alike, but differ from an empty text. */
 function groupKeyOf(value: unknown): string {
     if (value === null || value === undefined) return '';
-    if (typeof value === 'object') return `o${JSON.stringify(value, (_, x) => (typeof x === 'bigint' ? `${x}n` : x))}`;
+    if (typeof value === 'bigint') return `b${value}`;
+    if (typeof value === 'object') return `o${stringifyMember(value)}`;
     return `v${value}`;
 }
 

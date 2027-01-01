@@ -192,3 +192,31 @@ test('retrying a palette only re-evaluates the callback on cached data', async (
     await expectColors(page, ['#a01233', '#108944']);
     expect(await page.evaluate(() => window.gw.queries().length)).toBe(initial);
 });
+
+for (const frozen of [false, true]) test('Vega keeps saved overrides local when switching back to a shared Worksheet palette, frozen=' + frozen, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await open(page);
+    const host = await page.evaluateHandle(freeze => {
+        const config = {
+            row: { domainMin: 0 },
+            color: () => ({ domain: ['East', 'West'], range: ['#1234ab', '#ff3399'] }),
+        };
+        window.gw.setScales(freeze ? Object.freeze(config) : config);
+        return config;
+    }, frozen);
+    await expectColors(page, ['#1234ab', '#ff3399']);
+    await page.evaluate(() => {
+        window.gw.setDisplay('useSvg', true);
+        window.gw.setScale({ row: { domainMax: 100 }, color: {} });
+        window.gw.setRenderer('vega-lite');
+    });
+    await expect(page.locator('.vega-embed svg.marks')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+    expect(await host.evaluate(scales => [typeof scales.color, scales.row])).toEqual(['function', { domainMin: 0 }]);
+    await page.evaluate(() => window.gw.load([{
+        name: 'Another chart', geom: 'bar', renderer: 'native', columns: ['Region'], rows: ['Sales'], color: ['Region'],
+    }]));
+    await expectColors(page, ['#1234ab', '#ff3399']);
+    expect(errors).toEqual([]);
+});

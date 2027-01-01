@@ -1,4 +1,41 @@
-import type { PathPart, Value } from './types';
+import type { PathPart, Plan, Value } from './types';
+
+function isRecord(value: object): boolean {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+}
+export function isStructured(value: unknown): boolean {
+    return value !== null && typeof value === 'object' && (Array.isArray(value) ? !isRange(value) : isRecord(value));
+}
+
+export function looksStructured(value: unknown): value is string {
+    return typeof value === 'string' && ((value.startsWith('[') && value.endsWith(']')) || (value.startsWith('{') && value.endsWith('}')));
+}
+
+/** Match the host's object property order. Quote strings, including keys, so that
+ * a BigInt, date or nested member can never be confused with its spelling. */
+function structuredText(value: unknown, parents = new Set<object>()): string {
+    if (typeof value === 'string') return JSON.stringify(value);
+    if (typeof value === 'bigint') return `${value}n`;
+    if (value == null || typeof value === 'number' || typeof value === 'boolean') return String(value);
+    if (value instanceof Date) return `Date(${value.getTime()})`;
+    if (typeof value !== 'object' || (!Array.isArray(value) && !isRecord(value))) {
+        throw new Error('Worksheet dimension values must be scalars, arrays or plain objects.');
+    }
+    if (parents.has(value)) throw new Error('Worksheet dimension values cannot be cyclic.');
+    parents.add(value);
+    const text = Array.isArray(value)
+        ? `[${Array.from(value, item => structuredText(item, parents)).join(',')}]`
+        : `{${Object.entries(value).map(([key, item]) => `${JSON.stringify(key)}:${structuredText(item, parents)}`).join(',')}}`;
+    parents.delete(value);
+    return text;
+}
+
+/** Standalone worksheets can filter on the same typed members they draw. */
+export function planQueryKey(plan: Plan): string {
+    const queries = plan.tasks.map(t => [t.payload, t.fold]);
+    return plan.spec.filters?.length ? structuredText(queries) : JSON.stringify(queries);
+}
 
 export function typed(value: Value): [string, string | number | boolean | null] {
     if (value === null) return ['null', null];
@@ -9,7 +46,8 @@ export function typed(value: Value): [string, string | number | boolean | null] 
     if (typeof value === 'number' && !Number.isFinite(value)) return ['number', String(value)];
     if (value instanceof Date) return ['time', value.getTime()];
     if (isRange(value)) return ['range', value.join('|')];
-    if (!['string', 'number', 'boolean'].includes(typeof value)) throw new Error('Worksheet V0 requires scalar dimension values.');
+    if (typeof value === 'object') return [Array.isArray(value) ? 'array' : 'object', structuredText(value)];
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') throw new Error('Unsupported worksheet dimension value.');
     return [typeof value, value];
 }
 export const valueKey = (value: Value) => JSON.stringify(typed(value));
@@ -24,7 +62,14 @@ export function isRange(value: unknown): value is readonly number[] {
 export function isBin(value: unknown): value is readonly [number, number] {
     return Array.isArray(value) && value.length === 2 && Number.isFinite(value[0]) && Number.isFinite(value[1]) && value[0] <= value[1];
 }
-export const displayValue = (value: Value) => value == null ? '(null)' : isRange(value) ? value.map(v => rangeNumber.format(v)).join(' – ') : value instanceof Date ? (Number.isNaN(value.getTime()) ? '(invalid date)' : value.toISOString().replace(/T00:00:00\.000Z$/, '')) : String(value);
+export function displayValue(value: unknown): string {
+    if (value == null) return '(null)';
+    if (isRange(value)) return value.map(v => rangeNumber.format(v)).join(' – ');
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? '(invalid date)' : value.toISOString().replace(/T00:00:00\.000Z$/, '');
+    // A custom computation can supply its own text (e.g. Decimal). Only grouping keys require a supported structure.
+    if (!isStructured(value)) return String(value);
+    try { return structuredText(value); } catch { return String(value); }
+}
 export function compareValue(a: Value, b: Value): number {
     if (typeof a === 'number' && typeof b === 'number') return a - b;
     if (typeof a === 'bigint' && typeof b === 'bigint') return a < b ? -1 : a > b ? 1 : 0;
