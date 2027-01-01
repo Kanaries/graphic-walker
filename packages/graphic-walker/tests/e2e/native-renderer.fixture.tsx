@@ -134,6 +134,20 @@ if (params.has('dateOnly')) {
     byId.set(date.fid, date);
     data.forEach((row, index) => { row[date.fid] = index < 2 ? '2024-01-05' : '2024-01-06'; });
 }
+const boardDates = params.get('board-dates');
+if (boardDates) {
+    const recorded = dimension('Recorded', { semanticType: 'temporal', offset: 0 });
+    dimensions.unshift(recorded);
+    byId.set(recorded.fid, recorded);
+    // The two most frequent values appear both in the profile and in raw rows.
+    const epochs = [BigInt('1704067200000'), '1704153600000'];
+    const dates = params.has('epoch-box')
+        ? [...epochs, '1704240000000', '2024-02-31']
+        : ['bad-date', 'bad-date', 'bad-date', 'bad-date', '', '', '', null, undefined, 0, ...epochs, '2024-02-29', '2024-02-31'];
+    data.splice(0, data.length, ...dates.map((value, index) => ({
+        Region: 'East', Category: 'A', Sales: 1, Cost: index, ...(value === undefined ? {} : { Recorded: value }),
+    })), { Region: 'West', Category: 'B', Sales: 1, Cost: 20, Recorded: '2024-01-05' });
+}
 if (params.has('dates')) {
     const date = dimension('Date', { semanticType: 'temporal' });
     dimensions.push(date);
@@ -154,7 +168,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
             filters: params.has('nested-members') ? [{ ...dimensions[0], rule: null }] : [],
             color: pick(request.color), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
-        config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
+        config: { ...emptyVisualConfig, ...(boardDates && { timezoneDisplayOffset: 480 }), defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
         layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }),
             ...(request.resolve && { resolve: { ...layout.resolve, ...request.resolve } }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
@@ -166,14 +180,14 @@ const local = getComputation(params.has('legend') ? Array.from({ length: 18 }, (
     ...data[i % data.length], Region: i < 9 ? 'East' : 'West', Category: 'group-' + i, Sales: i + 1, Cost: 18 - i,
 })) : params.has('no-data') ? [] : params.has('long')
     ? Array.from({ length: 80 }, (_, i) => ({ ...data[i % data.length], Region: 'Member ' + (100 + i), Sales: i + 1 }))
-    : data);
+    : data, { engine: boardDates === 'rows' || boardDates === 'columnar' ? boardDates : 'auto' });
 const queries: IDataQueryPayload[] = [];
 let failing = false;
 let releaseQueries = () => {};
 const gate = params.has('hold') || params.has('holdMap') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
 const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
-    queries.push(params.has('bigint-members') || params.has('millisecond-members') || params.has('nested-members') ? payload : JSON.parse(JSON.stringify(payload)));
+    queries.push(params.has('epoch-box') || params.has('bigint-members') || params.has('millisecond-members') || params.has('nested-members') ? payload : JSON.parse(JSON.stringify(payload)));
     if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))) {
         const task = gate.then(() => local(payload));
         pending.push(task);
