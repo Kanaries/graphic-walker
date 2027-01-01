@@ -127,3 +127,22 @@ for (const channel of ['color', 'opacity'] as const) for (const aggregate of [tr
         assert.equal(scene.items.filter(p => p.selection).length, 3);
     });
 }
+
+test('a zero or missing size retains the one-pixel trail, and a trail without Size uses two', async () => {
+    const instances = { ...spec.instances, weight: { ...spec.instances.weight, aggregate: undefined }, sales: { ...spec.instances.sales, aggregate: undefined } };
+    for (const edge of [0, null]) {
+        const rows = data.map((row, i) => ({ ...row, weight: i ? edge : 10 }));
+        const scene = fullScene(await model({ ...spec, instances, shareRawRows: true }, rows));
+        assert.deepEqual(radii(outlines(scene)[0].path!), [.5, .5, 2, .5]);
+        assert.equal(scene.items.filter(item => item.selection).length, 3);
+    }
+    assert.deepEqual(radii(outlines(fullScene(await model({ ...spec, size: undefined }, data)))[0].path!), [1, 1, 1, 1]);
+});
+
+test('only visible trail segments are sent to the viewport, while a full image keeps every segment', async () => {
+    const rows = Array.from({ length: 101 }, (_, date) => ({ date, weight: 4, sales: 1 + date % 3 }));
+    const m = await model({ ...spec, pane: { width: 2000 } }, rows);
+    const path = outlines(buildScene(m, { x: 800, y: 0, width: 320, height: m.height }))[0].path!;
+    assert.equal(outlines(fullScene(m))[0].path!.split('M').length - 1, 100);
+    assert.ok(path.includes('M') && path.split('M').length < 22);
+});
