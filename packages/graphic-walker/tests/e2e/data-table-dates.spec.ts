@@ -78,4 +78,22 @@ for (const engine of ['rows', 'columnar']) {
         expect(members).toHaveLength(3);
         expect(members).toEqual(expect.arrayContaining([BigInt('1704067200000'), '1704153600000', '1704240000000']));
     });
+
+    test(`View Data and temporal filters honor ISO offsets in each row (${engine})`, async ({ page }) => {
+        await page.goto(`/tests/e2e/native-renderer.html?board-dates=${engine}&iso-offsets=filter`);
+        await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await page.evaluate(() => window.gw.load([{
+            name: 'Same instant', renderer: 'native', geom: 'bar', rows: ['Region'], columns: ['Sales'], aggregate: true, useSvg: true,
+        }]));
+        const bar = page.getByTestId('worksheet-scroll').locator('svg .mark-rect').nth(1).locator('path');
+        await expect(bar).toHaveCount(1);
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        await bar.click();
+        await page.getByText('View Data', { exact: true }).click();
+        const dialog = page.getByRole('dialog');
+        // Adjacent milliseconds and the calendar date must not enter this exact range.
+        await expect(dialog.locator('tbody tr td:nth-child(2)')).toHaveText(Array(6).fill('2024-02-29 14:15:00'));
+        await expect(dialog.locator('tbody tr td:last-child')).toHaveText(['0', '1', '2', '3', '4', '5']);
+        await expect(dialog.locator('thead tr').last().locator('th').first()).toContainText('2024-02-29 14:15:00');
+    });
 }
