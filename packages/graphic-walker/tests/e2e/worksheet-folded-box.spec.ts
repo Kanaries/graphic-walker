@@ -28,11 +28,11 @@ for (const renderer of ['svg', 'canvas']) for (const scenario of ['limit', 'havi
             window.datasets.reopen(JSON.stringify(chart));
         }, scenario);
         // The axis title is shortened to fit the available space, which
-        // depends on the browser's font metrics. Wait for both folded rows.
+        // depends on browser fonts. Folded labels can include sum(...) too.
         const ready = () => expect.poll(() => page.evaluate(async () => {
             const svg = new DOMParser().parseFromString(await window.datasets.svg(), 'image/svg+xml');
             return Array.from(svg.querySelectorAll('text'), t => t.textContent);
-        })).toEqual(expect.arrayContaining(['Row count', 'Total']));
+        })).toEqual(expect.arrayContaining([expect.stringContaining('Row'), expect.stringContaining('Total')]));
         await ready();
         const sheet = page.getByTestId('worksheet-scroll');
         const svg = sheet.locator('svg');
