@@ -10,7 +10,7 @@ import { buildModel, type Zoom } from './model';
 import { axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
 import { exportVegaSpec, sceneData, vegaSpec } from './vegaBackend';
-import { worksheetImage, worksheetImageGrid, worksheetImageScene, worksheetImageSize, type WorksheetImageGrid } from './imageExport';
+import { WorksheetExportError, worksheetImage, worksheetImageGrid, worksheetImageScene, worksheetImageSize, type WorksheetImageGrid } from './imageExport';
 import { resultTables, type ResultTable } from './export';
 import type { Computation, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
@@ -230,7 +230,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const scene = useMemo(() => model ? buildScene(model, viewport, { selected, theme }) : emptyScene(theme.paper), [model, viewport, selected, theme]);
     useImperativeHandle(ref, () => {
         const ready = () => {
-            if (!model || loading || result?.key !== queryKey || !result.data) throw new Error('Wait for the worksheet query to finish.');
+            if (!model || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
             return { model, data: result.data };
         };
         return {
@@ -246,7 +246,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             },
             exportVega: () => exportVegaSpec(worksheetImageScene(ready().model, theme)),
             exportRecords() {
-                if (!compiled.plan || loading || result?.key !== queryKey || !result.data) throw new Error('Wait for the worksheet query to finish.');
+                if (!compiled.plan || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
                 return resultTables(compiled.plan, result.data);
             },
             size() {

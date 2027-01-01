@@ -135,6 +135,10 @@
         "cancel": "Cancel",
         "error": "Chart action failed",
         "timeout": "Vega Editor did not respond. Check your connection and try again.",
+        "pending": "Wait for the worksheet query to finish.",
+        "pngSize": "The worksheet is too large for an image. Filter it first, or export SVG.",
+        "vectorSize": "Full export is too large. Filter the worksheet first.",
+        "closed": "The connection to Vega Editor closed before the chart was received.",
         "unavailable": "Could not open Vega Editor. Check that pop-ups are allowed and try again."
     },
     "chart_notice": {
