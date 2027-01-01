@@ -71,3 +71,38 @@ test('larger unstacked discs paint first without changing the source rows', asyn
     assert.deepEqual(m.panes[0].marks.map(mark => mark.end), [1, 2 / 3, 1 / 3]);
     assert.deepEqual(input, records(1, 3, 2));
 });
+
+test('each unpositioned text row fits the largest font even with a fixed column width', async () => {
+    for (const band of [undefined, { width: 180 }]) {
+        const spec = { ...single, size: 'value', band, scales: { size: { range: [12, 60] as [number, number] } } };
+        const sheet = await model(spec, records(6, 6, 6));
+        const labels = fullScene(sheet).items.filter(p => p.selection);
+        assert.equal(labels.length, 3);
+        for (const [i, label] of labels.entries()) {
+            assert.equal(label.fontSize, 60);
+            const { size, offset } = sheet.rows.leaves[i];
+            assert.ok(label.y - 60 * .85 >= offset && label.y + 60 * .22 <= offset + size);
+        }
+        const fixed = await model({ ...spec, band: { height: 20 } }, records(6));
+        assert.equal(fixed.rows.leaves[0].size, 20);
+    }
+});
+
+test('larger unpositioned cells leave the smaller selection on top and use the supplied size range', async () => {
+    for (const mark of ['rect', 'bar', 'area'] as const) for (const range of [undefined, [4, 16] as [number, number]]) {
+        const spec = { ...single, mark, size: 'value', color: 'region', text: undefined, scales: { size: { range } } };
+        const input = [{ region: 'A', v: 0 }, { region: 'B', v: 4 }];
+        const sheet = await model(spec, input);
+        const rects = fullScene(sheet).items.filter(p => p.selection);
+        assert.deepEqual(rects.map(p => p.selection!.values.region), ['B', 'A']);
+        assert.ok(rects[0].width! > rects[1].width! && rects[0].height! > rects[1].height!);
+        if (range) assert.deepEqual(rects.map(p => [p.width, p.height]), [[16, 16], [4, 4]]);
+        assert.deepEqual(input.map(row => row.region), ['A', 'B']);
+    }
+});
+
+test('an unpositioned line uses its width as the diameter of its dot', async () => {
+    const spec = { ...single, mark: 'line' as const, text: undefined, size: 'value', scales: { size: { range: [2, 10] as [number, number] } } };
+    const dots = fullScene(await model(spec, records(0, 4))).items.filter(p => p.selection);
+    assert.deepEqual(dots.map(p => p.size).sort((a, b) => a! - b!), [4, 100]);
+});
