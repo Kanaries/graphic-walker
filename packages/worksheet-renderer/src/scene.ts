@@ -115,10 +115,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (spec.mark === 'bar' && leaf.branch.position?.aggregate) return metrics.aggregateBarWidth;
         const { step, domain, type } = leaf.scale!;
         const pixels = Math.max(1, leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
-        if (!step) return spec.mark === 'boxplot' ? Math.min(12, pixels * metrics.barFill / slots) : 12;
+        // Keep default widths compact, but give explicit Size ranges their full
+        // span plus a separator when the data and pane leave enough space.
+        const box = spec.mark === 'boxplot';
+        const cap = box && sizeRange ? Math.max(1, ...sizeRange) + 1 : step ? 28 : 12;
+        if (!step) return box ? Math.min(cap, pixels * metrics.barFill / slots) : 12;
         const { to } = warp(spec.mark === 'boxplot' ? type : undefined, domain[0]);
         const room = step / Math.abs(to(domain[1]) - to(domain[0])) * pixels * metrics.barFill / slots;
-        return Math.min(28, Math.max(1, room));
+        // The body itself stays at least one pixel wide. In a fitted pane the
+        // distance between centers may be smaller so the set stays inside it.
+        return Math.min(cap, box ? room : Math.max(1, room));
     };
 
     const colorField = spec.color ? spec.instances[spec.color] : undefined;

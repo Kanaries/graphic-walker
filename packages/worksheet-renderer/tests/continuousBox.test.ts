@@ -161,3 +161,36 @@ test('explicit pane width survives dense numeric groups and the end group stays 
         assert.ok(boxes.every(b => b.x >= m.frame.left && b.x + b.width! <= m.frame.left + m.columns.size));
     }
 });
+
+test('explicit size ranges expand past the default box width when dates leave enough room', async () => {
+    for (const days of [[1], [1, 5, 9]]) {
+        const data = ['A', 'B'].flatMap(series => observations(days).map(row => ({ ...row, series })));
+        const m = await model({
+            ...base, columns: field('time'), size: 'series', scales: { size: { range: [10, 40] } }, pane: { width: 600 },
+        }, data);
+        const widths = bodies(m).map(p => p.width!).sort((a, b) => a - b);
+        assert.deepEqual(widths, [...days.map(() => 10), ...days.map(() => 40)]);
+    }
+});
+
+test('stretch reserves room across dates while an explicit narrow pane keeps every slot inside it', async () => {
+    const days = Array.from({ length: 10 }, (_, i) => i + 1);
+    const data = Array.from({ length: 100 }, (_, i) => observations(days).map(row => ({ ...row, series: String(i) }))).flat();
+    const spec = { ...base, columns: field('time'), color: 'series' };
+    const plan = compileWorksheet({ ...spec, stretch: 'both' });
+    const result = await executePlan(plan, reference(data));
+    const auto = buildModel(plan, result, { width: 600, height: 360 });
+    const medians = (m: Model) => objects(m).filter(p => p.kind === 'rect' && p.height === 2).sort((a, b) => a.x - b.x);
+    const items = medians(auto);
+    assert.equal(items.length, 1000);
+    // Members must stay grouped by date and leave a visible gap between groups.
+    for (let i = 100; i < items.length; i += 100) {
+        assert.ok(items[i].x - items[i - 1].x > 3);
+        assert.notEqual(items[i].selection!.values.time, items[i - 1].selection!.values.time);
+    }
+    const narrow = await model({ ...spec, pane: { width: 80 } }, data);
+    const marks = medians(narrow);
+    assert.equal(narrow.columns.size, 80);
+    assert.equal(marks.length, 1000);
+    assert.ok(marks.every(b => b.x >= narrow.frame.left && b.x + b.width! <= narrow.frame.left + 80));
+});
