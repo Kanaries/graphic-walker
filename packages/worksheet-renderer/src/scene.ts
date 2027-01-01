@@ -5,7 +5,7 @@ import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { stackMode } from './model';
-import { fitText, leafRange, metrics, setFont, spansIn, textWidth } from './layout';
+import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, positionValue } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
@@ -95,9 +95,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     // Distance of a value from the start of its slot.
     const along = (leaf: AxisLeaf, value: number) => {
-        // A value with no place on the axis, such as the zero a bar starts from on a log axis, sits at its start.
-        const share = position(leaf.scale!.domain, value, leaf.scale!.type);
-        return metrics.scalePadStart + (Number.isNaN(share) ? 0 : share) * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
+        // Zero lies at the near-zero edge of a log axis, where bars and areas start.
+        const { domain, type } = leaf.scale!;
+        const share = position(domain, value, type);
+        const baseline = type === 'log' && domain[1] < 0 ? 1 : 0;
+        const { start, end } = scaleInsets(leaf);
+        return start + (Number.isNaN(share) ? baseline : share) * (leaf.size - start - end);
     };
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
@@ -194,13 +197,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const paneFill = own?.color && model.colorScale ? fillOf(colorField, model.colors, { ...model.colorScale, domain: own.color }, ink, cells) : fill;
         const paneSize = own?.size && sizeScale ? { ...sizeScale, domain: own.size } : sizeScale;
         const paneOpacity = own?.opacity && opacityScale ? { ...opacityScale, domain: own.opacity } : opacityScale;
-        // A value that has no place on an axis, such as zero or less on a log axis, leaves no mark.
-        const placed = (leaf: AxisLeaf, value: number) => leaf.scale!.type !== 'log' || value > 0;
+        // Only values on the same side of zero as the log domain can be drawn.
+        const placed = (leaf: AxisLeaf, value: number) => leaf.scale!.type !== 'log' || (leaf.scale!.domain[0] < 0 ? value < 0 : value > 0);
         // What counts as inside is the range of the axes themselves, without the margin a slot keeps around it.
         // A mark that lies wholly in that margin is outside the range and is not drawn.
+        const xInset = xContinuous && scaleInsets(columns.leaves[pane.column.start]);
+        const yInset = yContinuous && scaleInsets(rows.leaves[pane.row.start]);
         const range: Box | undefined = clip && {
-            x0: clip.x0 + (xContinuous ? metrics.scalePadStart : 0), x1: clip.x1 - (xContinuous ? metrics.scalePadEnd : 0),
-            y0: clip.y0 + (yContinuous ? metrics.scalePadEnd : 0), y1: clip.y1 - (yContinuous ? metrics.scalePadStart : 0),
+            x0: clip.x0 + (xInset ? xInset.start : 0), x1: clip.x1 - (xInset ? xInset.end : 0),
+            y0: clip.y0 + (yInset ? yInset.end : 0), y1: clip.y1 - (yInset ? yInset.start : 0),
         };
         const bar = (x: number, y: number, width: number, height: number, fill: string, extra: Partial<Primitive>) => {
             if (range && !clipRect(range, x, y, Math.max(width, 1e-6), Math.max(height, 1e-6))) return;

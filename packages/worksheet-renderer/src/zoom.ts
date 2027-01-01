@@ -1,5 +1,5 @@
 import type { Box } from './clip';
-import { leafRange, metrics } from './layout';
+import { leafRange, metrics, scaleInsets } from './layout';
 import type { Zoom } from './model';
 import type { Viewport } from './scene';
 import type { AxisLeaf, WorksheetModel } from './types';
@@ -20,9 +20,9 @@ export function axesAt(model: WorksheetModel, body: Box, viewport: Viewport, px:
     const column = model.columns.leaves[leafRange(model.columns, lx, lx + 1e-6)[0]];
     const row = model.rows.leaves[leafRange(model.rows, ly, ly + 1e-6)[0]];
     const found: AxesAt = {};
-    if (column?.scale?.key) found.x = { leaf: column, t: (lx - column.offset - metrics.scalePadStart) / inner(column) };
+    if (column?.scale?.key) found.x = { leaf: column, t: (lx - column.offset - scaleInsets(column).start) / inner(column) };
     // Values grow upwards.
-    if (row?.scale?.key) found.y = { leaf: row, t: (row.offset + row.size - ly - metrics.scalePadStart) / inner(row) };
+    if (row?.scale?.key) found.y = { leaf: row, t: (row.offset + row.size - ly - scaleInsets(row).start) / inner(row) };
     return found;
 }
 
@@ -32,7 +32,7 @@ const closest = 1e-4, widest = 20;
 /** The range after zooming `from` by `factor` around the point at share `t` of it. Below 1 zooms in. */
 export function zoomed(leaf: AxisLeaf, from: readonly [number, number], t: number, factor: number): [number, number] {
     // On an axis that is not linear the zoom works where its values are spread evenly, so the point under the pointer stays put.
-    const { to, from: back } = warp(leaf.scale!.type);
+    const { to, from: back } = warp(leaf.scale!.type, from[0]);
     const low = to(from[0]), high = to(from[1]), [fullLow, fullHigh] = (leaf.scale!.full ?? leaf.scale!.domain).map(to);
     const span = high - low, whole = fullHigh - fullLow;
     const next = Math.min(whole * widest, Math.max(whole * closest, span * factor));
@@ -41,7 +41,7 @@ export function zoomed(leaf: AxisLeaf, from: readonly [number, number], t: numbe
 }
 /** The range after moving the axis by `pixels` on screen, in the direction its values grow. */
 export function panned(leaf: AxisLeaf, from: readonly [number, number], pixels: number): [number, number] {
-    const { to, from: back } = warp(leaf.scale!.type);
+    const { to, from: back } = warp(leaf.scale!.type, from[0]);
     const low = to(from[0]), high = to(from[1]), shift = -pixels / inner(leaf) * (high - low);
     return [back(low + shift), back(high + shift)];
 }
