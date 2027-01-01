@@ -88,7 +88,7 @@ if (typeof document !== 'undefined') {
 const emptyScene = (background: string): Scene => ({ width: 1, height: 1, items: [], visiblePanes: 0, background, legend: 'none', body: { x0: 0, y0: 0, x1: 0, y1: 0 } });
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function VegaViewport({ scene, renderer, onClick, onPainted }: { scene: Scene; renderer: 'canvas' | 'svg'; onClick: (item: Primitive | undefined, additive: boolean, event: MouseEvent) => void; onPainted?: () => void }) {
+function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene: Scene; zoomable: boolean; renderer: 'canvas' | 'svg'; onClick: (item: Primitive | undefined, additive: boolean, event: MouseEvent) => void; onPainted?: () => void }) {
     const host = useRef<HTMLDivElement>(null);
     const tip = useRef<HTMLDivElement>(null);
     const instance = useRef<View | null>(null);
@@ -135,7 +135,7 @@ function VegaViewport({ scene, renderer, onClick, onPainted }: { scene: Scene; r
         return () => { active = false; };
     }, [scene, renderer]);
     return <div style={{ position: 'relative', width: scene.width, height: scene.height }}>
-        <div ref={host} role="img" aria-label={`Worksheet chart, ${scene.visiblePanes} visible panes.`} />
+        <div ref={host} role="img" style={zoomable ? { userSelect: 'none', WebkitUserSelect: 'none' } : undefined} aria-label={`Worksheet chart, ${scene.visiblePanes} visible panes.`} />
         <div ref={tip} role="tooltip" style={{ position: 'absolute', left: 0, top: 0, visibility: 'hidden', maxWidth: 360, whiteSpace: 'pre-line', background: '#172033', color: '#fff', borderRadius: 6, padding: '8px 12px', fontSize: 12, lineHeight: 1.5, pointerEvents: 'none', zIndex: 1 }} />
         {error ? <div role="alert">{error}</div> : null}
     </div>;
@@ -380,8 +380,8 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         {!loading && model && !model.panes.length ? <p>{model.format.words.empty}</p> : null}
         <div ref={scrollHost} data-testid="worksheet-scroll" aria-label="Scrollable worksheet" tabIndex={0} onKeyDown={event => { if (event.key === 'Escape' && selection.size) select(new Map()); }} style={{ position: 'relative', overflow: 'auto', height: hostHeight, background: theme.paper, ...(compact ? {} : { border: `1px solid ${theme.line}`, borderRadius: 8 }) }}>
             <div style={{ width: model?.width ?? 1, height: model?.height ?? 1, position: 'relative' }}>
-                <div ref={surface} style={{ userSelect: zoomable ? 'none' : undefined, WebkitUserSelect: zoomable ? 'none' : undefined, position: 'sticky', top: 0, left: 0, width: viewport.width, height: viewport.height, visibility: error ? 'hidden' : 'visible', ...(loading ? { opacity: 0.5, pointerEvents: 'none' as const } : {}) }}>
-                    <VegaViewport scene={scene} renderer={renderer} onPainted={() => setPainted(fresh)} onClick={(item, additive, event) => {
+                <div ref={surface} style={{ position: 'sticky', top: 0, left: 0, width: viewport.width, height: viewport.height, visibility: error ? 'hidden' : 'visible', ...(loading ? { opacity: 0.5, pointerEvents: 'none' as const } : {}) }}>
+                    <VegaViewport scene={scene} renderer={renderer} zoomable={zoomable} onPainted={() => setPainted(fresh)} onClick={(item, additive, event) => {
                         const hit = item?.selection;
                         if (!hit) { if (!additive && selection.size && (!item || item.layer === 'body')) select(new Map()); return; }
                         const next = new Map(additive ? selection : []);
