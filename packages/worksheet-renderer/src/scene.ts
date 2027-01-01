@@ -8,7 +8,7 @@ import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
-import { memberLabel as labelMember, positionValue, timeLabel } from './time';
+import { memberLabel as labelMember, periodEnd, positionValue, timeLabel } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
@@ -109,7 +109,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
-    // Dates and aggregate positions use narrow bars. Other continuous fields reserve a share of
+    // Exact timestamps and aggregate positions use narrow bars. Other continuous fields reserve a share of
     // the smallest gap between positions so every pane on the same scale gets the same width.
     const barAt = (leaf: AxisLeaf, slots = 1) => {
         if (spec.mark === 'bar' && (leaf.branch.position?.aggregate || leaf.branch.position?.scale === 'time')) return metrics.aggregateBarWidth;
@@ -463,14 +463,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
                 // A thickness set in px may not spill over the member's own step.
                 const thick = (full: number, step: number) => sized && sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * slim;
-                // Project each edge so empty bins retain their space, even on a zoomed or nonlinear axis.
+                // Project both edges so empty bins and calendar periods retain their space, even on a zoomed or nonlinear axis.
                 const horizontal = lengthAxis === 'x';
                 const across = horizontal ? rowLeaf : columnLeaf;
                 const field = across.branch.position;
                 let thickness: number;
-                if (field?.scale === 'bin') {
-                    const bounds = record[field.field];
-                    if (!isBin(bounds)) continue;
+                const at = horizontal ? yValue : xValue;
+                const unit = field?.display === 'continuous' && field.scale === 'time' ? field.timeUnit : undefined;
+                const bounds = unit ? [at, periodEnd(at, unit)] : field?.scale === 'bin' ? record[field.field] : undefined;
+                if (field?.scale === 'bin' && !isBin(bounds)) continue;
+                if (isBin(bounds)) {
                     const project = horizontal ? py : px;
                     const a = project(across, bounds[0]), b = project(across, bounds[1]);
                     if (horizontal) y = (a + b) / 2;
@@ -595,6 +597,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         vertices.push({ ...points[0], ...pos, bx: pos.x, by: pos.y, order, missing: false, size: NaN, alpha: NaN });
                     }
                 }
+            }
+            // A repeated position is a gap only when every observation there is missing.
+            if (isArea && points.some(p => p.missing)) {
+                const populated = new Set(points.filter(p => !p.missing).map(p => p.order));
+                vertices = vertices.filter(p => !p.missing || !populated.has(p.order));
             }
             vertices.sort((a, b) => a.order - b.order);
             // A missing value ends the current segment; the next valid point starts a new one.

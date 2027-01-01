@@ -3,7 +3,7 @@ import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
-import { fieldTime, memberLabel, positionValue, timeScale } from './time';
+import { fieldTime, memberLabel, periodEnd, positionValue, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
@@ -303,11 +303,12 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // Date pairs span from both minima. A date that positions individual
         // bars needs room for their thickness. Keep the half-step spacing of a
         // date series with aggregated values.
-        const narrow = bars && !carriesValue && (f.aggregate || (time && !datePair && !other?.aggregate));
+        const period = bars && time && other?.display === 'continuous' && !datePair ? f.timeUnit : undefined;
+        const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !datePair && !other?.aggregate));
         if (narrow) narrowPositions.add(key);
         const areaPosition = plan.spec.mark === 'area' && !carriesValue;
         const extent = extents.get(key) ?? (time || bin || log || narrow || areaPosition || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
-        const distinct = (boxes || (bars && !bin && !narrow && !datePair)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
+        const distinct = (boxes || (bars && !bin && !period && !narrow && !datePair)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
             if (bin && !isBin(raw)) continue;
@@ -322,6 +323,10 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             const crossesZero = bin && log && raw[0] < 0 && raw[1] > 0;
             if (Number.isFinite(value)) {
                 distinct?.add(value);
+                if (period) {
+                    const end = periodEnd(value, period);
+                    if (Number.isFinite(end)) extent[1] = Math.max(extent[1], end);
+                }
                 // Count real values only. The zero where a bar starts is not an omitted record.
                 if (log && !crossesZero) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             }
