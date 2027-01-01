@@ -27,10 +27,20 @@ export function trailPath(points: Vertex[], clip?: Box): string {
             if (visible.length >= 3) path.push('M' + visible.map(at).join('L') + 'Z');
             continue;
         }
-        const arc = (radius: number, end: Point) => radius ? 'A' + round(radius) + ',' + round(radius) + ' 0 0 1 ' + at(end) : '';
-        const start = edge(a, angle);
-        path.push('M' + at(start) + 'L' + at(edge(b, angle)) + arc(s, edge(b, angle + Math.PI)) +
-            'L' + at(edge(a, angle + Math.PI)) + arc(r, start) + 'Z');
+        // Two quarter circles per cap. Cubics avoid Vega's persistent SVG arc cache
+        // collecting new, absolute coordinates on every pan and zoom frame.
+        const dx = Math.cos(angle), dy = Math.sin(angle);
+        const cap = (p: Vertex, radius: number) => {
+            const k = 4 * (Math.SQRT2 - 1) / 3;
+            const pt = (along: number, across: number) => at([
+                p.x + radius * (along * dx + across * dy),
+                p.y + radius * (along * dy - across * dx),
+            ]);
+            return pt(0, 1) + (radius === 0 ? '' :
+                'C' + pt(k, 1) + ' ' + pt(1, k) + ' ' + pt(1, 0) +
+                'C' + pt(1, -k) + ' ' + pt(k, -1) + ' ' + pt(0, -1));
+        };
+        path.push('M' + cap(b, s) + 'L' + cap(a, -r) + 'Z');
     }
     return path.join('');
 }

@@ -333,13 +333,13 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
 
     // Visual continuity does not imply that a column is a measure. For example, dates
     // belong with the dimensions in the editor's raw table even on a continuous axis.
-    const repeated = !aggregated && (rows.measures > 1 || columns.measures > 1);
-    const projected = repeated ? visible.flatMap<IViewField>(key => encodings[key]) : [];
+    const sourceRows = !aggregated && (mark === 'trail' || rows.measures > 1 || columns.measures > 1);
+    const projected = sourceRows ? visible.flatMap<IViewField>(key => encodings[key]) : [];
     const spec: WorksheetSpec = {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
-        // Every repeated raw axis reads the same records, including duplicates.
-        ...(repeated ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
+        // Trails need every vertex in input order. Repeated axes share the same raw projection.
+        ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
         mark, color, detail, text, angle, ...channels,
         ...(fold ? { fold } : {}),
         // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.

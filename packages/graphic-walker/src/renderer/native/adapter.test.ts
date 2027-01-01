@@ -198,6 +198,8 @@ describe('chartToWorksheet', () => {
     test('a trail preserves its mark and never accumulates stacked endpoints', () => {
         const { spec } = chartToWorksheet(chart({ columns: [dim('Cat')], rows: [mea('Sales')] }, { geoms: ['trail'] }, { stack: 'normalize' }));
         expect(spec!.mark).toBe('trail');
+        const raw = chartToWorksheet(chart({ columns: [dim('Cat')], rows: [mea('Sales')], size: [mea('Weight')] }, { geoms: ['trail'], defaultAggregated: false }));
+        expect(raw.spec!.shareRawRows).toEqual(['Cat', 'Sales', 'Weight']);
         expect(spec!.stack).toBe(false);
     });
     test('layout options carry over', () => {

@@ -131,14 +131,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
     const isTrail = spec.mark === 'trail';
     // A trail's size varies along the same series, even when it is a category.
-    const seriesFields = encodingFields.filter(f => f.display === 'discrete' && f !== textField &&
+    const seriesFields = encodingFields.filter(f => (f.display === 'discrete' || (isTrail && f === colorField && !f.aggregate)) && f !== textField &&
         (!isTrail || f.id !== spec.size || f.id === spec.color || f.id === spec.opacity || spec.detail?.includes(f.id)));
     const trailWidth = (t: number, scale = sizeScale) => {
         if (!Number.isFinite(t)) return 2;
         const count = scale?.members?.length;
         // Nominal sizes have an ordinal range from 1 to 4. Measures scale from zero.
-        const ratio = count ? count === 1 ? 0 : (t * count - 1) / (count - 1) : t;
-        return Math.max(0, inRange(sizeRange ?? [count ? 1 : 0, 4], ratio));
+        const ratio = count ? count === 1 ? .5 : (t * count - 1) / (count - 1) : t;
+        return Math.max(0, inRange(sizeRange ?? [count || scale?.type === 'log' || scale?.field.scale === 'time' ? 1 : 0, 4], ratio));
     };
     // Label boxes already written, so that a later label does not run into them.
     const written: [number, number, number, number][] = [];
@@ -216,7 +216,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const lengthAxis = endpoint ?? valueAxis(spec.mark, xField, yField);
         const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea || isTrail;
         // A line runs along x unless x is the only value axis. An area runs across its value axis.
-        const alongY = isArea || endpoint ? lengthAxis === 'x' : xContinuous && !yContinuous;
+        const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && xContinuous && !yContinuous;
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
         // For sparse stacked lines, each missing series contributes zero to the
         // previous series' endpoint. Extra vertices belong to the line only.
