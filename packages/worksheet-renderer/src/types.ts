@@ -1,5 +1,5 @@
-/** A pair of numbers is a bin: the range of values one member of a binned field covers. */
-export type Value = string | number | boolean | Date | null | undefined | readonly number[];
+/** Discrete members may be acyclic arrays or plain records. Numeric pairs retain their bin semantics. */
+export type Value = string | number | bigint | boolean | Date | null | undefined | readonly Value[] | { readonly [key: string]: Value };
 export type Row = Record<string, any>;
 /**
  * 'expr' is an aggregate the host defines, such as a ratio of two sums. `field` names it; the host's
@@ -27,9 +27,10 @@ export interface FieldInstance {
      * Milliseconds added to every time of this field before it is placed or labelled. Labels are
      * written in UTC, so a host that wants another zone passes that zone's offset here.
      * Stored times come in three kinds that a host may need to shift differently: `epoch` for
-     * numbers and Dates, `date` for text that names a day, month or year only, which is read
-     * as UTC, and `dateTime` for any other text, which is read in the machine's own zone
-     * unless it names one. 'local' uses the machine's offset at the given instant.
+     * numbers, bigints, Dates and integer text with at least nine digits, `date` for text
+     * naming a day, month or year only (read as UTC), and `dateTime` for any other text,
+     * which is read in the machine's own zone unless it names one. 'local' uses the
+     * machine's offset at the given instant.
      */
     timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number };
     /** Whether a linear axis for this field starts from zero. Defaults to true; a time axis never does. */
@@ -321,12 +322,16 @@ export interface AxisLayout {
 /** The task that supplied a clicked pane, kept separate from the public selection. */
 export interface MarkQuery {
     payload: QueryPayload;
-    box?: {
-        valueKey: string;
+    box?: BoxCoordinates & {
         temporal: boolean;
         dimensions: string[];
-        aggregates: { key: string; label: string; value: unknown }[];
+        /** Columns in the wide grouped result for each measure contributing to this box. */
+        folded?: BoxCoordinates[];
     };
+}
+interface BoxCoordinates {
+    valueKey: string;
+    aggregates: { key: string; label: string; value: unknown }[];
 }
 export interface Selection {
     /** Identity of the mark: its branch pair and dimension values. Survives scrolling and re-sorting. */

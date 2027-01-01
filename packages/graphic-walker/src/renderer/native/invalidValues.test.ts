@@ -85,3 +85,37 @@ test.each([false, true])('a raw line scales the measure only at known dates, tra
     expect(csv[0]).toMatch(/(999,invalid|invalid,999)/);
     expect(sent).toHaveLength(1);
 });
+
+test.each([false, true])('time axes preserve typed epoch keys and omit only unreadable dates, transposed = %s', async horizontal => {
+    const recorded = { ...date, offset: 300 };
+    const spec = chart({
+        columns: [horizontal ? sales : recorded], rows: [horizontal ? recorded : sales], dimensions: [recorded], measures: [sales],
+    }, { geoms: ['point'], defaultAggregated: false, timezoneDisplayOffset: 480 });
+    const ms = Date.UTC(2024, 0, 1);
+    const values = [String(-ms), BigInt(0), BigInt(ms), String(ms)];
+    const input = [...values, '8640000000000001', '2024-02-30'].map((Date, i) => ({ Date, Sales: i + 1 }));
+    const { model, csv, sent } = await drawn(spec, input);
+    expect(sent).toHaveLength(1);
+    const items = marks(model);
+    expect(items.map(p => p.selection!.values.Date)).toEqual(values);
+    expect(horizontal ? items[2].y : items[2].x).toBe(horizontal ? items[3].y : items[3].x);
+    const pane = model.panes[0];
+    expect(horizontal ? pane.yDomain : pane.xDomain).toEqual([-ms - 480 * 60000, ms - 480 * 60000]);
+    expect(model.warnings).toEqual([{
+        code: 'axis-value-omitted', axis: horizontal ? 'y' : 'x', field: 'Date', label: 'Date', reason: 'invalid-date', count: 2,
+    }]);
+    expect(csv[0].split('\n')).toHaveLength(input.length + 1);
+    for (const row of input) expect(csv[0]).toContain(String(row.Date));
+});
+
+test('the local query groups duplicate epochs before applying the display offset to an axis', async () => {
+    const spec = chart({ rows: [sales], columns: [date], dimensions: [date], measures: [sales] }, { geoms: ['point'], timezoneDisplayOffset: 480 });
+    const values = [BigInt(1704067200000), '-1704067200000'];
+    const input = [...values, ...values].map((Date, i) => ({ Date, Sales: i + 1 }));
+    const { model, plan, csv } = await drawn(spec, input);
+    expect(plan.tasks[0].groupBy).toEqual(['Date']);
+    const points = marks(model);
+    expect(points).toHaveLength(2);
+    for (const value of values) expect(points.some(p => p.selection!.predicates[0].value === value)).toBe(true);
+    expect(csv).toEqual(['Date,sum(Sales)\n1704067200000,4\n-1704067200000,6']);
+});

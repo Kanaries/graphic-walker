@@ -47,8 +47,10 @@ export interface RendererFixture {
     openSettings(): void;
     /** Makes every query fail from now on, or work again. */
     failQueries(on: boolean): void;
+    setMember(value: unknown): void;
     releaseQueries(): Promise<void>;
     queries(): IDataQueryPayload[];
+    setScales(scales?: IChannelScales, appearance?: 'light' | 'dark'): void;
     setColorScale(color?: IChannelScales['color'], appearance?: 'light' | 'dark'): void;
     selection(): unknown;
     host: {
@@ -92,9 +94,56 @@ const data: IRow[] = [
 if (params.has('mixed-times')) {
     data.forEach((row, i) => { row.Region = row.Category === 'A' ? 'n/a' : Date.UTC(2024, i, 1); });
 }
+if (params.has('series')) {
+    for (const f of [
+        dimension('Recorded', { semanticType: 'temporal', offset: 0 }),
+        dimension('Year', {
+            semanticType: 'temporal', computed: true, timeUnit: 'year', offset: 0,
+            expression: { op: 'dateTimeDrill', as: 'Year', params: [{ type: 'field', value: 'Recorded' }, { type: 'value', value: 'year' }, { type: 'offset', value: 0 }] },
+        }),
+        dimension('Band', {
+            semanticType: 'ordinal', computed: true,
+            expression: { op: 'bin', as: 'Band', num: 2, params: [{ type: 'field', value: 'Lon' }] },
+        }),
+    ]) {
+        dimensions.push(f);
+        byId.set(f.fid, f);
+    }
+    data.forEach((row, i) => { row.Recorded = Date.UTC(i < 4 ? 2022 : 2023, i + 2, 15); });
+}
+if (params.has('punctuation')) {
+    for (const id of ['No.', 'a..b']) {
+        const f = dimension(id);
+        dimensions.push(f);
+        byId.set(id, f);
+        data.forEach(row => { row[id] = row[id === 'No.' ? 'Region' : 'Category']; });
+    }
+}
+if (params.has('millisecond-members')) {
+    data.forEach(row => { row.Region = new Date(row.Region === 'East' ? 1 : 2); });
+}
+if (params.has('bigint-members')) {
+    data.forEach(row => { row.Region = BigInt(row.Region === 'East' ? '9007199254740992' : '9007199254740993'); });
+}
+if (params.has('nested-members')) {
+    data.forEach(row => {
+        row.Category = row.Region;
+        row.Region = { id: row.Region === 'East' ? BigInt(1) : '1n' };
+    });
+}
+if (params.has('cache-members')) {
+    const members = [null, NaN, Infinity, -Infinity, new Date(1), new Date(1).toISOString(), 'other'];
+    data.forEach((row, index) => { row.Region = members[index]; row.Category = 'choice-' + index; });
+}
 if (params.has('typed-members')) {
     const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
     data.forEach((row, index) => { row.Region = members[index]; });
+}
+if (params.has('dateOnly')) {
+    const date = dimension(params.has('dottedDate') ? 'orders.date' : 'Recorded', { semanticType: 'temporal' });
+    dimensions.push(date);
+    byId.set(date.fid, date);
+    data.forEach((row, index) => { row[date.fid] = index < 2 ? '2024-01-05' : '2024-01-06'; });
 }
 if (params.has('dates')) {
     const date = dimension('Date', { semanticType: 'temporal' });
@@ -127,7 +176,8 @@ function chartOf(request: ChartRequest, index: number): IChart {
             ...emptyEncodings, dimensions, measures,
             rows: pick(request.rows).map(field => request.temporalRows ? { ...field, semanticType: 'temporal' as const } : field),
             columns: pick(request.columns),
-            filters: request.categoryFilter ? [{ ...dimension('Category'), rule: { type: 'one of', value: [request.categoryFilter] } }] : [],
+            filters: request.categoryFilter ? [{ ...dimension('Category'), rule: { type: 'one of', value: [request.categoryFilter] } }] :
+                params.has('nested-members') || params.has('cache-members') ? [{ ...dimensions[0], rule: null }] : [],
             color: pick(request.color), details: pick(request.details), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
@@ -149,7 +199,7 @@ let releaseQueries = () => {};
 const gate = params.has('hold') || params.has('holdMap') || params.has('holdFiltered') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
 const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
-    queries.push(JSON.parse(JSON.stringify(payload)));
+    queries.push(params.has('bigint-members') || params.has('millisecond-members') || params.has('nested-members') || params.has('cache-members') ? payload : JSON.parse(JSON.stringify(payload)));
     if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))
         && (!params.has('holdFiltered') || payload.workflow.some(step => step.type === 'filter'))) {
         const task = gate.then(() => local(payload));
@@ -200,12 +250,14 @@ window.gw = {
     openSettings: () => store().setShowVisualConfigPanel(true),
     setGeom: (geom) => store().setVisualConfig('geoms', [geom]),
     setScale: (scale) => store().setVisualLayout('scale', scale),
+    setMember: (value) => store().writeFilter(0, { type: 'one of', value: [value] }),
     failQueries: (on) => void (failing = on),
     releaseQueries: async () => {
         releaseQueries();
         await Promise.all(pending);
     },
     queries: () => queries,
+    setScales: (scales, appearance) => mount(undefined, undefined, appearance, scales),
     setColorScale: (color, appearance) => mount(undefined, color, appearance),
     selection: () => store().selectedMarkObject,
     host: {
@@ -239,7 +291,7 @@ window.pureExport = () => pureRef.current!.getSVGData();
 const Component = params.has('viewer') ? GraphicRenderer : GraphicWalker;
 const imported = params.has('import') ? [chartOf({ name: 'Imported', rows: ['Region'], columns: ['Sales'] }, 0)] : undefined;
 const root = createRoot(document.getElementById('root')!);
-function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelScales['color'], appearance: 'light' | 'dark' = 'light') {
+function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelScales['color'], appearance: 'light' | 'dark' = 'light', scales?: IChannelScales) {
     root.render(
         pure ? (
             <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} />
@@ -260,7 +312,7 @@ function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelS
                     encoding: { x: { field: 'Category', type: 'nominal' }, y: { field: 'Sales', type: 'quantitative', aggregate: 'sum' } },
                 } : undefined}
                 appearance={appearance}
-                scales={color && { color }}
+                scales={scales ?? (color && { color })}
                 style={{ width: '100%', height: '100%' }}
             />
         )

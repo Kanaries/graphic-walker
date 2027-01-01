@@ -4,6 +4,7 @@ import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRe
 import type { IChart, IComputationFunction, IRenderStatus, IThemeKey } from '../interfaces';
 import type { IReactVegaHandler } from '../vis/react-vega';
 import type { GWGlobalConfig } from '../vis/theme';
+import { filterCacheKey } from '../utils';
 import { download } from '../utils/save';
 import type { NativeRendererColors, NativeRendererHandle } from './nativeTypes';
 import { routeChart, type ChartRoute } from './route';
@@ -77,7 +78,7 @@ export function useChartRenderer(
     // its fields, filters, mark type, aggregation or data source change. Size and color changes keep the error.
     const { encodings, config } = chart;
     const facets = config.geoms[0] === 'arc' && pieFacetsEnabled(chart.layout);
-    const shape = useMemo(() => JSON.stringify([encodings, config, facets]), [encodings, config, facets]);
+    const shape = useMemo(() => filterCacheKey([encodings, config, facets]), [encodings, config, facets]);
     const [failed, setFailed] = useState<{ shape: string; source: IComputationFunction; reason: string }>();
     const onError = useCallback((reason: string) => setFailed({ shape, source: computationFunction, reason }), [shape, computationFunction]);
     const retry = useCallback(() => setFailed(undefined), []);
