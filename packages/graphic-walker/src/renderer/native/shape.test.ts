@@ -310,7 +310,7 @@ test('raw Shape uses the epoch offset for digit text and keeps typed keys separa
     const input = values.map((Recorded, i) => ({ Cat: 'C' + i, Sales: i + 1, Recorded }));
     const { marks, model, csv } = await scene(c, input);
     const epoch = ms - 480 * 60000;
-    const wall = Date.parse('2024-01-01T06:00:00') - (480 - 300 + new Date().getTimezoneOffset()) * 60000;
+    const wall = Date.UTC(2024, 0, 1, 6) - (480 - 300) * 60000;
     const labels = [epoch, epoch, epoch + 300 * 60000, wall].map(t => model.format.time(t));
     expect(model.channels.shape!.members).toHaveLength(4);
     expect(marks).toHaveLength(4);

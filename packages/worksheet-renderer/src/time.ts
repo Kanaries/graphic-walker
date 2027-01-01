@@ -42,7 +42,7 @@ export function timeValue(raw: unknown, offset: FieldInstance['timeOffset'] = 0)
     else if (typeof input !== 'string') shift = offset.epoch;
     else if (/^\d{4}(-\d{2}(-\d{2})?)?$/.test(input)) shift = offset.date;
     else if (offset.zoned !== undefined && (/Z$/i.test(input) || (input.includes(':') && /[+-]\d{2}(?::?\d{2})?$/.test(input)))) shift = offset.zoned;
-    else shift = offset.dateTime;
+    else shift = offset.dateTime - (offset.adjustLocalDateTime ? new Date(ms).getTimezoneOffset() * 60000 : 0);
     return validTime(ms + shift);
 }
 

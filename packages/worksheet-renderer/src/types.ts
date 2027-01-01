@@ -29,9 +29,10 @@ export interface FieldInstance {
      * Use `epoch` for numbers, bigints, Dates and integer text with at least nine digits,
      * `date` for text naming a day, month or year only (read as UTC), and `dateTime` for
      * other text. An optional `zoned` overrides `dateTime` for timestamps ending in Z or
-     * a numeric zone offset. 'local' uses the machine's offset at the given instant.
+     * a numeric zone offset. Set `adjustLocalDateTime` to undo the machine's offset at
+     * the parsed date before applying `dateTime`. 'local' uses the machine's offset at the given instant.
      */
-    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number; zoned?: number };
+    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number; zoned?: number; adjustLocalDateTime?: boolean };
     /** Whether a linear axis for this field starts from zero. Defaults to true; a time axis never does. */
     zero?: boolean;
     aggregate?: Aggregate;
