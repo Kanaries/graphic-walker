@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { parse, View } from 'vega';
 import { darkTheme, lightTheme, withColorScale, type Theme } from './color';
 import { compileWorksheet, executePlan } from './compiler';
-import { planQueryKey, valueKey } from './keys';
+import { planQueryKey } from './keys';
 import { defaultFont, legendPinned, setTextMeasure } from './layout';
 import { englishLegend, type Formats } from './formats';
 import { buildModel, markQuery, type Zoom } from './model';
