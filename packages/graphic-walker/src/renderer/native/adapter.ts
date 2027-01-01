@@ -3,6 +3,7 @@ import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
 import { getMeaAggName } from '../../utils';
 import { viewEncodingKeys } from '../../models/visSpec';
+import { getSort } from '../../utils';
 
 export interface AdaptedChart {
     /** Absent when the worksheet renderer cannot draw the chart; `error` says why. */
@@ -59,7 +60,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const { config, layout } = chart;
     const aggregated = config.defaultAggregated;
     const geom = config.geoms[0] ?? 'auto';
-    const shown = new Set<string>(viewEncodingKeys(geom));
+    const visible = viewEncodingKeys(geom);
+    const shown = new Set<string>(visible);
     // Switching marks keeps Details in history. Exclude hidden fields before validation
     // as well as grouping, so an inactive expression or fold cannot block the new mark.
     const active = shown.has('details') ? chart.encodings : { ...chart.encodings, details: [] };
@@ -269,12 +271,29 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // A measure that is drawn per record still orders the members by one number per member: its sum,
     // or its median under a box plot, which is the line the box shows.
     const order: NonNullable<WorksheetSpec['order']> = {};
-    // The limit orders the records themselves, so under it a measure drawn per record stays as it is.
-    let ranked: { by: string; direction: 'ascending' | 'descending' } | undefined;
+    // The editor's limit orders whole records by each visible measure in encoding order.
+    // This is independent of member ordering, which only uses the first measure.
+    let ranked: Omit<NonNullable<WorksheetSpec['limit']>, 'rows'> | undefined;
+    // Use the stored shelves to pick the direction, including a disabled expression
+    // that still tells the editor which shelf contains measures. Restrict the keys
+    // themselves to active measures. A limit must not change the member ranking.
+    const direction = getSort(chart.encodings);
+    if (direction !== 'none') {
+        const keys = visible.flatMap((shelf) => {
+            if (shelf === 'columns' || shelf === 'rows') return (shelf === 'columns' ? columns : rows).values.map((f) => f.id);
+            if (shelf === 'details') return detail.filter((_, i) => isMeasure(encodings.details[i]));
+            const id = shelf === 'theta' ? 'angle' : shelf;
+            return instances[id]?.display === 'continuous' && encodings[shelf]?.[0]?.analyticType === 'measure' ? [id] : [];
+        });
+        // The editor appends the source measures of a fold after the ordinary measures.
+        if (fold) keys.sort((a, b) => Number(instances[a].field === MEA_VAL_ID) - Number(instances[b].field === MEA_VAL_ID));
+        const [by, ...thenBy] = keys;
+        if (by) ranked = { by, ...(thenBy.length ? { thenBy } : {}), direction };
+    }
     for (const [own, other] of [[rows, columns], [columns, rows]] as const) {
         if (!own.sorted.length) continue;
         const candidates = [other.values[0], own.values[0], angle ? instances[angle] : undefined, text ? instances[text] : undefined, color && instances[color].display === 'continuous' ? instances[color] : undefined];
-        let by = candidates.find((f): f is FieldInstance => Boolean(f));
+        let by = candidates.find((f): f is FieldInstance => Boolean(f)) ?? (ranked?.by ? instances[ranked.by] : undefined);
         if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };
         for (const { id, direction } of own.sorted) {
@@ -316,7 +335,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // Visual continuity does not imply that a column is a measure. For example, dates
     // belong with the dimensions in the editor's raw table even on a continuous axis.
     const repeated = !aggregated && (rows.measures > 1 || columns.measures > 1);
-    const projected = repeated ? viewEncodingKeys(geom).flatMap<IViewField>(key => encodings[key]) : [];
+    const projected = repeated ? visible.flatMap<IViewField>(key => encodings[key]) : [];
     const spec: WorksheetSpec = {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
@@ -328,7 +347,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         stack: geom === 'trail' || layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
         order,
         ...(Object.keys(scales).length ? { scales } : {}),
-        // The editor's limit cuts the query result, after ordering it by the sort measure when a sort is on.
+        // The editor's limit cuts the query result, after sorting by all active measures when a sort is on.
         limit: config.limit > 0 ? { rows: config.limit, ...ranked } : undefined,
         // The editor's switches are per direction: x is the axes along the columns, y the axes along the rows.
         scaleScope: { columns: layout.resolve?.x ? 'pane' : 'shared', rows: layout.resolve?.y ? 'pane' : 'shared' },

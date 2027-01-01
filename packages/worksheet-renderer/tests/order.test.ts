@@ -73,3 +73,23 @@ test('only a dimension can be ordered, and only by an aggregated measure', () =>
     assert.throws(() => compileWorksheet({ ...spec, order: { sum: { by: 'sum' } } }), /members of a dimension/);
     assert.throws(() => compileWorksheet({ ...spec, order: { sub: { by: 'nope' } } }), /Unknown field instance/);
 });
+
+test('the limit breaks ties before applying an independent manual member order', async () => {
+    const data = [{ sub: 'a', value: 4 }, { sub: 'a', value: 4 }, { sub: 'b', value: 8 }, { sub: 'c', value: 9 }];
+    const spec: WorksheetSpec = { ...base, rows: field('sub'), columns: field('sum'), mark: 'bar',
+        order: { sub: ['b', 'c', 'a'] }, limit: { rows: 2, by: 'sum', thenBy: ['mean'], direction: 'descending' } };
+    const ordered = await model(spec, data);
+    assert.deepEqual(ordered.plan.tasks[0].payload.workflow.at(-1), { type: 'sort', by: ['__ws_sum', '__ws_mean'], sort: 'descending' });
+    assert.deepEqual(members(ordered), [['b', 'c']]);
+    assert.deepEqual(members(await model({ ...spec, limit: { ...spec.limit!, direction: 'ascending' } }, data)), [['b', 'a']]);
+    assert.throws(() => compileWorksheet({ ...spec, limit: { rows: 1, by: 'sum', thenBy: ['unknown'] } }), /Unknown field instance on Limit/);
+});
+
+test('a secondary key cannot take the place of a primary field missing from a branch', () => {
+    const spec: WorksheetSpec = { ...base, columns: concat(field('category'), field('sub')), rows: field('sum'), mark: 'bar',
+        limit: { rows: 1, by: 'category', thenBy: ['sum'] } };
+    const [categories, subs] = compileWorksheet(spec).tasks;
+    assert.deepEqual(categories.payload.workflow.at(-1), { type: 'sort', by: ['category', '__ws_sum'], sort: 'ascending' });
+    assert.deepEqual(subs.payload.workflow.map(step => step.type), ['view']);
+    assert.equal(subs.payload.limit, 1);
+});
