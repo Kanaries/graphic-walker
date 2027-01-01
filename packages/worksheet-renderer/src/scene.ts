@@ -1093,8 +1093,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size, fill: ink.muted });
                 } else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
                 else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' && !ink.pointFilled ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
-                const fontSize = textWidth(entry.label) > inner - gutter ? 10 : metrics.fontSize;
-                text('legend', x + 12 + gutter, middle + 4, fitMemberText(entry.label, inner - gutter, !!entry.structured, fontSize), { tooltip: entry.label, fontSize });
+                text('legend', x + 12 + gutter, middle + 4, fitMemberText(entry.label, inner - gutter, !!entry.structured), { tooltip: entry.label });
             }
         }
     }
