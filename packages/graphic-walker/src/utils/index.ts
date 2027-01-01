@@ -205,9 +205,11 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function _unstable_encodeRuleValue(value: any) {
-    if (typeof value === 'object') {
-        return JSON.stringify(value);
-    }
+    // Bins and other structured members compare by value. Reserve one prefix
+    // for their JSON so a literal label such as "[1,2]" cannot select a bin.
+    // Escape that prefix on ordinary strings and keep null as a primitive.
+    if (value !== null && typeof value === 'object') return '@' + JSON.stringify(value);
+    if (typeof value === 'string' && value.startsWith('@')) return '@' + value;
     return value;
 }
 
