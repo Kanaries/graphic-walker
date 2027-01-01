@@ -42,14 +42,16 @@ export function zoomed(leaf: AxisLeaf, from: readonly [number, number], t: numbe
     const { to, from: back } = warp(type, domain[0]);
     const low = to(from[0]), high = to(from[1]), [fullLow, fullHigh] = (full ?? domain).map(to);
     const span = high - low, whole = fullHigh - fullLow;
-    // Clamp the fraction, preserving the direction of a descending time axis.
+    // Clamp the fraction, preserving the direction of a descending axis.
     const next = whole * Math.min(widest, Math.max(closest, span / whole * factor));
     const at = low + span * t;
     return [back(at - next * t), back(at + next * (1 - t))];
 }
 /** The range after moving the axis by `pixels` on screen, in the direction its values grow. */
 export function panned(leaf: AxisLeaf, from: readonly [number, number], pixels: number): [number, number] {
-    const { to, from: back } = warp(leaf.scale!.type, from[0]);
+    const { type, domain } = leaf.scale!;
+    if (!acceptsRange(from, domain, type)) from = domain;
+    const { to, from: back } = warp(type, domain[0]);
     const low = to(from[0]), high = to(from[1]), shift = -pixels / inner(leaf) * (high - low);
     return [back(low + shift), back(high + shift)];
 }
