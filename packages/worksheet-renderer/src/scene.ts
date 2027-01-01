@@ -1,6 +1,7 @@
 import { positionedAngle } from './angle';
 import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
 import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, shapes, thicknessShare } from './channels';
+import { trailPath } from './trail';
 import { position } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
@@ -138,8 +139,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
     };
     const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, angleField?.id, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
-    // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
-    const seriesFields = encodingFields.filter(f => f.display === 'discrete' && f !== textField);
+    const isTrail = spec.mark === 'trail';
+    // A trail can vary in width, but a single filled path has one color and opacity.
+    // Group both channels by their returned values, including aggregate aliases.
+    const seriesFields = encodingFields.filter(f => isTrail
+        ? f.id === spec.color || f.id === spec.opacity || (f.display === 'discrete' && spec.detail?.includes(f.id))
+        : f.display === 'discrete' && f !== textField);
+    const trailWidth = (t: number, scale = sizeScale) => {
+        if (!Number.isFinite(t)) return spec.size ? 1 : 2;
+        const count = scale?.members?.length;
+        // Nominal sizes have an ordinal range from 1 to 4. Measures scale from zero.
+        const ratio = count && !scale?.range ? count === 1 ? .5 : (t * count - 1) / (count - 1) : t;
+        // Vega's trail falls back to one pixel at zero. Keep positive subpixel widths.
+        return Math.max(0, inRange(sizeRange ?? [count || scale?.type === 'log' || scale?.field.scale === 'time' ? 1 : 0, 4], ratio)) || 1;
+    };
     // Label boxes already written, so that a later label does not run into them.
     const written: [number, number, number, number][] = [];
     // White on a dark fill, dark on a light one.
@@ -212,9 +225,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value, format.tooltipNumber)}`;
         const endpoint = normalizedAxis(spec, xField, yField);
         const lengthAxis = endpoint ?? valueAxis(spec.mark, xField, yField);
-        const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea;
+        const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea || isTrail;
         // A line runs along x unless x is the only value axis. An area runs across its value axis.
-        const alongY = isArea || endpoint ? lengthAxis === 'x' : xContinuous && !yContinuous;
+        const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && xContinuous && !yContinuous;
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
         // For sparse stacked lines, each missing series contributes zero to the
         // previous series' endpoint. Extra vertices belong to the line only.
@@ -316,7 +329,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (levels && !missing && !levels.has(order)) {
                         levels.set(order, endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
                     }
-                    const key = JSON.stringify(seriesFields.map(f => valueKey(record[f.field])));
+                    const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
                     const line = lines.get(key) ?? { selected: false, points: [] };
                     line.points.push({ order, x, y, bx, by, missing, color, size: sizeLevel, alpha });
                     line.selected ||= selected;
@@ -472,10 +485,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const width = (xContinuous ? 10 : columnLeaf.size - 1) * share, height = (yContinuous ? 10 : rowLeaf.size - 1) * share;
                 bar(x - width / 2, y - height / 2, width, height, color, extra);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
-            } else if (isArea) {
-                // The area itself is drawn per series below. Each of its points keeps an unseen spot on the
-                // upper edge that answers the pointer.
-                items.push({ kind: 'symbol', layer: 'body', x, y, size: 64, fill: 'transparent', ...extra, opacity: undefined });
+            } else if (isArea || isTrail) {
+                // Keep each vertex selectable independently of the series outline.
+                const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
+                items.push({ kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined });
                 if (label) write(label, labelWidth, [{ x, y: y - 6, align: 'center' }]);
             } else if (isLine) {
                 items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
@@ -542,6 +555,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 open.push(point);
             }
             if (!segments.length) continue;
+            if (isTrail) {
+                const visible = {
+                    x0: Math.max(box.x0, left), x1: Math.min(box.x1, bodyRight),
+                    y0: Math.max(box.y0, top), y1: Math.min(box.y1, axisY),
+                };
+                if (visible.x0 >= visible.x1 || visible.y0 >= visible.y1) continue;
+                const first = segments[0][0];
+                const path = segments.map(segment => trailPath(segment.map(p => ({
+                    x: p.x, y: p.y, width: trailWidth(p.size, paneSize),
+                })), visible)).join('');
+                if (path) items.push({ kind: 'shape', layer: 'body', x: 0, y: 0, path, fill: first.color,
+                    opacity: first.alpha * (selecting && !selected ? dimmed : 1) });
+                continue;
+            }
             // A line or an area has one color. With a measure on color only its points are tinted.
             const color = model.colorScale ? ink.mark : points[0].color;
             // It has one width and one opacity too: the average over its points, which for a dimension is the member's own.
@@ -729,6 +756,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const middle = y + legendTitleHeight + i * block.step + block.step / 2 - 4;
                 if (block.channel === 'color') rect('legend', x + 12, middle - 5, 10, 10, ink.category[entry.level % ink.category.length]);
                 // Sizes are drawn as circles whatever the mark, small enough for a row.
+                else if (block.channel === 'size' && isTrail) {
+                    const width = Math.min(block.step - 2, trailWidth(entry.level));
+                    rect('legend', x + 12, middle - width / 2, 18, width, ink.muted);
+                }
                 else if (block.channel === 'size') items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size: (4 + 14 * entry.level) ** 2 * Math.PI / 4, fill: ink.muted });
                 else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
                 else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });

@@ -80,7 +80,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     const other = axis === 'x' ? y : x;
     const along = other?.display === 'continuous' ? other : undefined;
     const series = plan.spec.mark === 'boxplot' ? slots?.fields ?? boxChannels(plan.spec)
-        : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
+        : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.mark === 'trail' ? undefined : plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
             .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
     const mode = endpoint ? 'normalize' : stackMode(plan, x, y);
     const aggregateBar = isAggregateNumericBar(plan.spec.mark, x, y);

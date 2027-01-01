@@ -41,7 +41,7 @@ export function markFields(predicates: Selection['predicates'], fold?: Worksheet
 const aggregates = new Set<string>(['sum', 'mean', 'median', 'min', 'max', 'count', 'distinctCount', 'variance', 'stdev']);
 const shelves = ['rows', 'columns', 'color', 'details', 'text', 'theta', 'radius', 'size', 'opacity', 'shape'] as const;
 const marks: Record<string, WorksheetSpec['mark'] | undefined> = {
-    bar: 'bar', line: 'line', area: 'area', trail: 'line', point: 'point', circle: 'circle', tick: 'tick', rect: 'rect', text: 'text',
+    bar: 'bar', line: 'line', area: 'area', trail: 'trail', point: 'point', circle: 'circle', tick: 'tick', rect: 'rect', text: 'text',
     arc: 'arc', boxplot: 'boxplot',
 };
 const isMeasure = (f: IViewField) => f.analyticType === 'measure';
@@ -53,7 +53,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 function sizeRange(mark: WorksheetSpec['mark'], zero: boolean): [number, number] {
     switch (mark) {
         case 'bar': case 'tick': case 'boxplot': return [zero ? 0 : 2, 19];
-        case 'line': return [zero ? 0 : 1, 4];
+        case 'line': case 'trail': return [zero ? 0 : 1, 4];
         case 'text': return [zero ? 0 : 8, 40];
         default: return [zero ? 0 : 9, 19 ** 2];
     }
@@ -217,7 +217,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         else mark = encodings.text[0] ? 'text' : color && instances[color].display === 'continuous' ? 'rect' : 'point';
     }
     if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.`, message: { key: 'mark', values: { mark: geom } } });
-    if (geom === 'trail') notes.push('Trail is drawn as a line of one width.');
 
     let text: string | undefined;
     // On a box plot text sets the grain of the observations, without labelling or dividing the boxes.
@@ -359,13 +358,13 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
 
     // Visual continuity does not imply that a column is a measure. For example, dates
     // belong with the dimensions in the editor's raw table even on a continuous axis.
-    const repeated = !aggregated && (rows.measures > 1 || columns.measures > 1);
-    const projected = repeated ? visible.flatMap<IViewField>(key => encodings[key]) : [];
+    const sourceRows = !aggregated && (mark === 'trail' || rows.measures > 1 || columns.measures > 1);
+    const projected = sourceRows ? visible.flatMap<IViewField>(key => encodings[key]) : [];
     const spec: WorksheetSpec = {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
-        // Every repeated raw axis reads the same records, including duplicates.
-        ...(repeated ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
+        // Trails need every vertex in input order. Repeated axes share the same raw projection.
+        ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
         mark, color, detail, text, angle, ...channels,
         ...(fold ? { fold } : {}),
         // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.
