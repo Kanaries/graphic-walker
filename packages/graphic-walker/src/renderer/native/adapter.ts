@@ -118,8 +118,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             const made = instance(`${name}${index}`, f, last ? 'terminal' : 'header');
             if (typeof made === 'string') return made;
             if (last) terminal = made;
-            // An axis has no members to reorder; only headers do.
-            if ((f.sort === 'ascending' || f.sort === 'descending') && made.display === 'discrete') sorted.push({ id: made.id, direction: f.sort });
+            // A continuous axis keeps its scale order, but its sort still decides which records survive a limit.
+            if ((f.sort === 'ascending' || f.sort === 'descending') && (made.display === 'discrete' || config.limit > 0)) {
+                sorted.push({ id: made.id, direction: f.sort });
+            }
             items.push({ kind: 'field', instanceId: made.id });
         }
         const values: FieldInstance[] = [];
@@ -219,8 +221,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         let by = candidates.find((f): f is FieldInstance => Boolean(f));
         if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };
-        if (!by.aggregate) by = instances.order = { id: 'order', field: by.field, label: by.label, display: 'continuous', aggregate: geom === 'boxplot' ? 'median' : 'sum' };
-        for (const { id, direction } of own.sorted) order[id] = { by: by.id, direction };
+        for (const { id, direction } of own.sorted) {
+            if (instances[id].display !== 'discrete') continue;
+            if (!by.aggregate) by = instances.order = { id: 'order', field: by.field, label: by.label, display: 'continuous', aggregate: geom === 'boxplot' ? 'median' : 'sum' };
+            order[id] = { by: by.id, direction };
+        }
     }
     // Settings the editor offers that this renderer does not read yet. Every one of them is listed in
     // the gap table of the plan document; a setting that starts to work is removed here and there.
