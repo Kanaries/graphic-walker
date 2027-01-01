@@ -7,9 +7,10 @@ import { defaultFont, setTextMeasure } from './layout';
 import type { Formats } from './formats';
 import { memberLabel } from './time';
 import { buildModel, type Zoom } from './model';
-import { axesAt, panned, withRange, zoomed } from './zoom';
+import { withoutAxis, axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
-import { sceneData, sceneToPNG, sceneToSVG, vegaSpec } from './vegaBackend';
+import { exportVegaSpec, sceneData, vegaSpec } from './vegaBackend';
+import { WorksheetExportError, worksheetImage, worksheetImageGrid, worksheetImageScene, worksheetImageSize, type WorksheetImageGrid } from './imageExport';
 import { resultTables, type ResultTable } from './export';
 import type { Computation, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
@@ -21,6 +22,10 @@ export interface WorksheetHandle {
      * large for a canvas at that scale is drawn at the largest scale that fits.
      */
     exportPNG(scale?: number): Promise<string>;
+    /** A standalone Vega spec of the whole sheet, without the records used for interaction. */
+    exportVega(): ReturnType<typeof exportVegaSpec>;
+    /** The complete sheet plus one image for every row and column branch pair. */
+    exportGrid(mode: 'svg' | 'data-url'): Promise<WorksheetImageGrid>;
     /** The records behind the marks, one table per query that is drawn. */
     exportRecords(): ResultTable[];
     /** Size of the whole sheet in CSS px, which is the size of an exported SVG. */
@@ -31,10 +36,10 @@ export interface WorksheetHandle {
  * drawing: results are in and the sheet is being painted. idle: what is on screen is current.
  */
 export type WorksheetStatus = 'querying' | 'drawing' | 'idle' | 'error';
-// The canvas limits that hold across current browsers.
-const maxCanvasSide = 16_000, maxCanvasArea = 64_000_000;
 export interface WorksheetProps {
     spec: WorksheetSpec;
+    /** Live Vega renderer. Image exports are independent of this choice. */
+    renderer?: 'canvas' | 'svg';
     computation: Computation;
     /**
      * Upper bound of the scroll window. A shorter worksheet takes only the height it needs. A sheet
@@ -83,7 +88,7 @@ if (typeof document !== 'undefined') {
 const emptyScene = (background: string): Scene => ({ width: 1, height: 1, items: [], visiblePanes: 0, background, legend: 'none', body: { x0: 0, y0: 0, x1: 0, y1: 0 } });
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function VegaViewport({ scene, onClick, onPainted }: { scene: Scene; onClick: (item: Primitive | undefined, additive: boolean, event: MouseEvent) => void; onPainted?: () => void }) {
+function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene: Scene; zoomable: boolean; renderer: 'canvas' | 'svg'; onClick: (item: Primitive | undefined, additive: boolean, event: MouseEvent) => void; onPainted?: () => void }) {
     const host = useRef<HTMLDivElement>(null);
     const tip = useRef<HTMLDivElement>(null);
     const instance = useRef<View | null>(null);
@@ -93,7 +98,7 @@ function VegaViewport({ scene, onClick, onPainted }: { scene: Scene; onClick: (i
     painted.current = onPainted;
     const [error, setError] = useState('');
     useEffect(() => {
-        const view = new View(parse(vegaSpec(emptyScene(scene.background))), { renderer: 'canvas' }).initialize(host.current!);
+        const view = new View(parse(vegaSpec(emptyScene(scene.background))), { renderer }).initialize(host.current!);
         instance.current = view;
         view.addEventListener('click', (event, item) => {
             const mouse = event as MouseEvent;
@@ -114,7 +119,7 @@ function VegaViewport({ scene, onClick, onPainted }: { scene: Scene; onClick: (i
         });
         view.addEventListener('mouseout', hide);
         return () => { instance.current = null; view.finalize(); };
-    }, []);
+    }, [renderer]);
     useEffect(() => {
         let active = true;
         const view = instance.current;
@@ -128,22 +133,22 @@ function VegaViewport({ scene, onClick, onPainted }: { scene: Scene; onClick: (i
             void view.runAsync().then(() => { if (active) { setError(''); notify?.(); } }, reason => { if (active) setError(message(reason)); });
         }
         return () => { active = false; };
-    }, [scene]);
+    }, [scene, renderer]);
     return <div style={{ position: 'relative', width: scene.width, height: scene.height }}>
-        <div ref={host} role="img" aria-label={`Worksheet chart, ${scene.visiblePanes} visible panes.`} />
+        <div ref={host} role="img" style={zoomable ? { userSelect: 'none', WebkitUserSelect: 'none' } : undefined} aria-label={`Worksheet chart, ${scene.visiblePanes} visible panes.`} />
         <div ref={tip} role="tooltip" style={{ position: 'absolute', left: 0, top: 0, visibility: 'hidden', maxWidth: 360, whiteSpace: 'pre-line', background: '#172033', color: '#fff', borderRadius: 6, padding: '8px 12px', fontSize: 12, lineHeight: 1.5, pointerEvents: 'none', zIndex: 1 }} />
         {error ? <div role="alert">{error}</div> : null}
     </div>;
 }
 
-export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, computation, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
+export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, renderer = 'canvas', computation, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
     const theme = useMemo<Theme>(() => themeProp === 'light' ? lightTheme : themeProp === 'dark' ? darkTheme : themeProp,
         [typeof themeProp === 'string' ? themeProp : JSON.stringify(themeProp)]);
     const compiled = useMemo(() => {
         try { return { plan: compileWorksheet(spec), error: '' }; }
         catch (error) { return { plan: undefined, error: message(error) }; }
     }, [spec]);
-    const queryKey = compiled.plan ? JSON.stringify(compiled.plan.tasks.map(t => t.payload)) : '';
+    const queryKey = compiled.plan ? JSON.stringify(compiled.plan.tasks.map(t => [t.payload, t.fold])) : '';
     const latestPlan = useRef(compiled.plan);
     latestPlan.current = compiled.plan;
     const [result, setResult] = useState<{ key: string; data?: Map<string, Row[]>; error?: string }>();
@@ -153,10 +158,20 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     notify.current = onSelectionChange;
     const current = useRef(selection);
     current.current = selection;
-    const select = (next: ReadonlyMap<string, Selection>) => { setSelection(next); notify.current?.([...next.values()]); };
+    const select = (next: ReadonlyMap<string, Selection>) => { current.current = next; setSelection(next); notify.current?.([...next.values()]); };
+    // Moving a field from a grouping channel to Detail can keep the same raw query
+    // while changing which records identify each box.
+    const boxGroups = spec.mark === 'boxplot' ? JSON.stringify([spec.rows, spec.columns, spec.color, spec.size, spec.opacity,
+        Object.values(spec.instances).map(f => [f.id, f.field, f.aggregate, f.display])]) : '';
+    useEffect(() => { if (current.current.size) select(new Map()); }, [boxGroups]);
     // Axis ranges the viewer zoomed or panned to. They belong to one set of queries and go when it changes.
     const [zoom, setZoom] = useState<Zoom>({});
     useEffect(() => setZoom({}), [queryKey]);
+    // Editing a fixed range does not change the query. Only discard the
+    // affected interaction ranges, preserving zoom on the other shelf.
+    const xSettings = JSON.stringify(spec.scales?.columns), ySettings = JSON.stringify(spec.scales?.rows);
+    useEffect(() => setZoom(current => withoutAxis(current, 'x')), [xSettings]);
+    useEffect(() => setZoom(current => withoutAxis(current, 'y')), [ySettings]);
     useEffect(() => { if (!zoomable) setZoom({}); }, [zoomable]);
     useEffect(() => {
         const plan = latestPlan.current;
@@ -224,32 +239,31 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const selected = useMemo(() => new Set(selection.keys()), [selection]);
     const scene = useMemo(() => model ? buildScene(model, viewport, { selected, theme }) : emptyScene(theme.paper), [model, viewport, selected, theme]);
     useImperativeHandle(ref, () => {
-        const whole = () => {
-            if (!model || loading) throw new Error('Wait for the worksheet query to finish.');
-            return buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }, { theme });
+        const ready = () => {
+            if (!model || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
+            return { model, data: result.data };
         };
         return {
             async exportSVG() {
-                const scene = whole();
-                if (scene.width * scene.height > 100_000_000) throw new Error('Full export exceeds the V0 size limit. Filter the worksheet first.');
-                return sceneToSVG(scene);
+                return (await worksheetImage(ready().model, theme, 'svg')).data;
             },
-            async exportPNG(scale = 2) {
-                const scene = whole();
-                const fit = Math.min(scale, maxCanvasSide / scene.width, maxCanvasSide / scene.height, Math.sqrt(maxCanvasArea / (scene.width * scene.height)));
-                if (fit < 0.25) throw new Error('The worksheet is too large for an image. Filter it first, or export SVG.');
-                return sceneToPNG(scene, fit);
+            async exportPNG(scale) {
+                return (await worksheetImage(ready().model, theme, 'data-url', scale)).data;
             },
+            async exportGrid(mode) {
+                const { model, data } = ready();
+                return worksheetImageGrid(model, data, theme, mode, formats, zoom);
+            },
+            exportVega: () => exportVegaSpec(worksheetImageScene(ready().model, theme)),
             exportRecords() {
-                if (!compiled.plan || loading || result?.key !== queryKey || !result.data) throw new Error('Wait for the worksheet query to finish.');
+                if (!compiled.plan || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
                 return resultTables(compiled.plan, result.data);
             },
             size() {
-                const scene = whole();
-                return { width: scene.width, height: scene.height };
+                return worksheetImageSize(ready().model, theme);
             },
         };
-    }, [model, loading, theme, compiled.plan, result, queryKey]);
+    }, [model, loading, theme, compiled.plan, result, queryKey, formats, zoom]);
     const error = compiled.error || built?.error || (result?.key === queryKey ? result.error : '');
     const [painted, setPainted] = useState<typeof fresh>();
     // A sheet whose queries have changed is waiting from that very render on, before the new ones are sent.
@@ -332,6 +346,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             });
         };
         const up = () => { swallow = Boolean(drag?.moved); drag = undefined; };
+        const cancel = () => { swallow = false; drag = undefined; };
         // The click that ends a drag must not select the mark under it.
         const click = (event: MouseEvent) => { if (swallow) { event.stopPropagation(); swallow = false; } };
         const reset = (event: MouseEvent) => { const axes = at(event); if ((axes.x || axes.y) && Object.keys(live.current.zoom).length) setZoom({}); };
@@ -339,6 +354,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         element.addEventListener('pointerdown', down);
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', cancel);
         element.addEventListener('click', click, true);
         element.addEventListener('dblclick', reset);
         return () => {
@@ -347,6 +363,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             element.removeEventListener('pointerdown', down);
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', cancel);
             element.removeEventListener('click', click, true);
             element.removeEventListener('dblclick', reset);
         };
@@ -374,7 +391,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         <div ref={scrollHost} data-testid="worksheet-scroll" aria-label="Scrollable worksheet" tabIndex={0} onKeyDown={event => { if (event.key === 'Escape' && selection.size) select(new Map()); }} style={{ position: 'relative', overflow: 'auto', height: hostHeight, background: theme.paper, ...(compact ? {} : { border: `1px solid ${theme.line}`, borderRadius: 8 }) }}>
             <div style={{ width: model?.width ?? 1, height: model?.height ?? 1, position: 'relative' }}>
                 <div ref={surface} style={{ position: 'sticky', top: 0, left: 0, width: viewport.width, height: viewport.height, visibility: error ? 'hidden' : 'visible', ...(loading ? { opacity: 0.5, pointerEvents: 'none' as const } : {}) }}>
-                    <VegaViewport scene={scene} onPainted={() => setPainted(fresh)} onClick={(item, additive, event) => {
+                    <VegaViewport scene={scene} renderer={renderer} zoomable={zoomable} onPainted={() => setPainted(fresh)} onClick={(item, additive, event) => {
                         const hit = item?.selection;
                         if (!hit) { if (!additive && selection.size && (!item || item.layer === 'body')) select(new Map()); return; }
                         const next = new Map(additive ? selection : []);

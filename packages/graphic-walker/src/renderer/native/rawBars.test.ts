@@ -49,9 +49,67 @@ test.each(['stack', 'none'] as const)('draws raw scores as vertical bars with st
     }
 });
 
-test('the same raw shelves in Auto draw points, and an explicitly aggregated Bar is still rejected', async () => {
+test('the same raw shelves in Auto draw points', async () => {
     const { model } = await drawn(chart(shelves, { geoms: ['auto'], defaultAggregated: false }), students);
     const scene = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
     expect(scene.items.filter(item => item.kind === 'symbol' && item.selection)).toHaveLength(students.length);
-    await expect(drawn(chart(shelves, { geoms: ['bar'], defaultAggregated: true }), students)).rejects.toThrow('Bar marks need one measure axis');
+});
+
+test('aggregating the same scores gives one vertical bar per education and lunch pair', async () => {
+    const { model, csv } = await drawn(chart(shelves, { geoms: ['bar'], defaultAggregated: true }), students);
+    const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+    const bars = items.filter(item => item.kind === 'rect' && item.selection);
+    expect(bars).toHaveLength(3);
+    const school = bars.find(bar => bar.selection!.values[education.fid] === 'some high school')!;
+    expect(school.selection!.values).toMatchObject({ __ws_columnm0: 703, __ws_rowm0: 722 });
+    expect(school.tooltip).toContain('sum(reading score): 722');
+    expect(school.tooltip).toContain('sum(writing score): 703');
+    expect(school.tooltip).not.toContain('record');
+    expect(csv).toEqual([[
+        'lunch,parental level of education,sum(reading score),sum(writing score)',
+        'standard,some high school,722,703',
+        'standard,high school,160,156',
+        "free/reduced,associate's degree,283,292",
+    ].join('\n')]);
+});
+
+test('both faceted shelves can order their members by the opposite aggregate without exporting ranking totals', async () => {
+    const sorted = {
+        ...shelves,
+        rows: [{ ...lunch, sort: 'descending' as const }, reading],
+        columns: [{ ...education, sort: 'ascending' as const }, writing],
+    };
+    const { model, plan, csv } = await drawn(chart(sorted, { geoms: ['bar'], defaultAggregated: true }), students);
+    expect(plan.rankings.map(rank => rank.by.field)).toEqual([writing.fid, reading.fid]);
+    expect(model.rows.leaves.map(leaf => leaf.path[0].value)).toEqual(['standard', 'free/reduced']);
+    expect(model.columns.leaves.map(leaf => leaf.path[0].value)).toEqual(['high school', "associate's degree", 'some high school']);
+    expect(csv).toHaveLength(1);
+    expect(csv[0].split('\n')).toHaveLength(4);
+});
+
+test.each(['nominal', 'ordinal'] as const)('%s fields used as a distinct count or mean give numeric bar axes on either shelf', async semanticType => {
+    const group = dim('Group'), total = mea('Amount');
+    for (const agg of ['distinctCount', 'mean']) {
+        const value = { ...mea('Value', agg), semanticType };
+        const records = [
+            { Group: 'A', Value: agg === 'mean' ? 2 : 'low', Amount: 3 },
+            { Group: 'A', Value: agg === 'mean' ? 6 : 'high', Amount: 5 },
+            { Group: 'B', Value: agg === 'mean' ? 3 : 'low', Amount: 7 },
+        ];
+        for (const transpose of [false, true]) {
+            const [x, y] = transpose ? [total, value] : [value, total];
+            const { model, csv } = await drawn(chart({
+                rows: [y], columns: [x], color: [group], measures: [value, total], dimensions: [group],
+            }, { geoms: ['bar'], defaultAggregated: true }), records);
+            const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+            const marks = items.filter(item => item.kind === 'rect' && item.selection);
+            expect(marks).toHaveLength(2);
+            const a = marks.find(mark => mark.selection!.values.Group === 'A')!;
+            const result = agg === 'mean' ? 4 : 2;
+            expect(a.width).toBe(5);
+            expect(a.selection!.values).toMatchObject({ __ws_columnm0: transpose ? 8 : result, __ws_rowm0: transpose ? result : 8 });
+            expect(a.tooltip).toContain(`${agg}(Value): ${result}`);
+            expect(csv[0].split('\n')[1]).toBe(transpose ? `A,${result},8` : `A,8,${result}`);
+        }
+    }
 });
