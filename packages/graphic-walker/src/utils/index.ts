@@ -204,17 +204,22 @@ export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs));
 }
 
-/** Shared by grouping and inclusion filters. Escape the tag in string values at every
- * depth, so objects and arrays containing BigInts cannot match JSON lookalikes. */
-export function stringifyMember(value: unknown): string {
+/** Escape type tags at every depth so nested BigInts cannot match JSON lookalikes. */
+export function memberReplacer() {
     // JSON calls a host's BigInt.prototype.toJSON before the replacer sees the value.
     const customBigInt = typeof BigInt !== 'undefined' && 'toJSON' in BigInt.prototype;
-    return JSON.stringify(value, function (key, item) {
+    return function (this: Record<string, unknown>, key: string, item: unknown) {
         const original = customBigInt ? this[key] : item;
         if (typeof original === 'bigint') return `BigInt(${original})`;
+        // A different object's toJSON can itself return a BigInt.
+        if (typeof item === 'bigint') return `BigInt(${item})`;
         if (typeof item === 'string' && (item.startsWith('BigInt(') || item.startsWith('String('))) return `String(${item})`;
         return item;
-    });
+    };
+}
+
+export function stringifyMember(value: unknown): string {
+    return JSON.stringify(value, memberReplacer());
 }
 
 export function _unstable_encodeRuleValue(value: any) {
