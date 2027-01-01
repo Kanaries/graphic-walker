@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { compileWorksheet, executePlan } from '../src/compiler';
+import { textWidth } from '../src/layout';
+import { buildModel, type Zoom } from '../src/model';
+import { field, type WorksheetSpec } from '../src/types';
+import type { Primitive } from '../src/scene';
+import { fields, fullScene, model, near, reference } from './helpers';
+
+const day = 86_400_000;
+const instances: WorksheetSpec['instances'] = {
+    ...fields(['segment'], { sum: ['value', 'sum'] }),
+    amount: { id: 'amount', field: 'value', label: 'Amount', display: 'continuous' },
+    date: { id: 'date', field: 'date', label: 'Date', display: 'continuous', scale: 'time' },
+    due: { id: 'due', field: 'due', label: 'Due', display: 'continuous', scale: 'time' },
+};
+const pair: WorksheetSpec = {
+    kind: 'worksheet', specVersion: 2, instances, mark: 'bar', columns: field('date'), rows: field('due'),
+    text: 'sum', pane: { width: 360, height: 360 },
+};
+
+function labelBox(p: Primitive) {
+    const width = textWidth(p.text!, 10);
+    const left = p.align === 'left' ? p.x : p.align === 'right' ? p.x - width : p.x - width / 2;
+    return { x: left, y: p.y - 10, width, height: 12 };
+}
+function overlaps(a: ReturnType<typeof labelBox>, b: Primitive) {
+    return a.x < b.x + b.width! && a.x + a.width > b.x && a.y < b.y + b.height! && a.y + a.height > b.y;
+}
+function marks(items: Primitive[]) {
+    return {
+        bars: items.filter(p => p.kind === 'rect' && p.selection),
+        labels: items.filter(p => p.kind === 'text' && p.layer === 'body'),
+    };
+}
+
+function assertVisibleLabels(bars: Primitive[], labels: Primitive[]) {
+    for (const p of labels) {
+        const i = bars.findIndex(b => String(b.selection!.values.__ws_sum) === p.text);
+        assert.ok(i >= 0);
+        const a = labelBox(p), own = bars[i];
+        assert.ok(a.x >= own.x && a.x + a.width <= own.x + own.width!);
+        assert.ok(a.y >= own.y && a.y + a.height <= own.y + own.height!);
+        assert.ok(!bars.slice(i + 1).some(b => overlaps(a, b)), 'a later bar covers label ' + p.text);
+    }
+}
+
+test('overlapping date pairs label only the exposed part of their own rectangle', async () => {
+    const data = [[0, 0], [100, 100], [60, 60], [80, 40], [40, 80]].map(([x, y], i) => ({ date: x * day, due: y * day, value: i + 1 }));
+    const { bars, labels } = marks(fullScene(await model(pair, data)).items);
+    assert.equal(bars.length, data.length);
+    assert.deepEqual(labels.map(p => p.text).sort(), ['2', '3', '4', '5']);
+    assertVisibleLabels(bars, labels);
+});
+
+test('a zoom that clips two date pairs to the same bounds labels only the foreground', async () => {
+    const data = [0, 100, 60].map((v, i) => ({ date: v * day, due: v * day, value: i + 1 }));
+    const plan = compileWorksheet(pair);
+    const result = await executePlan(plan, reference(data));
+    const plain = buildModel(plan, result);
+    const zoom: Zoom = {
+        [plain.columns.leaves[0].scale!.key!]: [20 * day, 50 * day],
+        [plain.rows.leaves[0].scale!.key!]: [20 * day, 50 * day],
+    };
+    const { bars, labels } = marks(fullScene(buildModel(plan, result, undefined, undefined, zoom)).items);
+    assert.equal(bars.length, 2);
+    assert.deepEqual(labels.map(l => l.text), ['3']);
+    assertVisibleLabels(bars, labels);
+});
+
+test('each bin keeps its own exposed labels on a paired date axis', async () => {
+    const rows = [[0, 10], [30, 40]].flatMap((bin, j) => [0, 100, 70].map((t, i) => ({ bin, date: t * day, value: 3 * j + i + 1 })));
+    for (const horizontal of [false, true]) {
+        const spec: WorksheetSpec = {
+            ...pair, instances: { ...instances, bin: { id: 'bin', field: 'bin', label: 'Bin', display: 'continuous', scale: 'bin' } },
+            rows: field(horizontal ? 'bin' : 'date'), columns: field(horizontal ? 'date' : 'bin'),
+        };
+        const { bars, labels } = marks(fullScene(await model(spec, rows)).items);
+        assert.equal(bars.length, 6);
+        assert.deepEqual(labels.map(p => p.text).sort(), ['2', '3', '5', '6']);
+        assertVisibleLabels(bars, labels);
+    }
+});
+
+test('a blank foreground rectangle still covers the label beneath it', async () => {
+    const data = [{ date: 0, due: 0, value: 1 }, { date: 100 * day, due: 100 * day, value: 2 }, { date: 99 * day, due: 99 * day, value: null }];
+    const { bars, labels } = marks(fullScene(await model(pair, data)).items);
+    assert.equal(bars.length, 3);
+    assert.equal(labels.length, 0);
+});
+
+for (const horizontal of [false, true]) {
+    test(`narrow sparse date stacks use the clear side of each period, horizontal = ${horizontal}`, async () => {
+        for (const timeUnit of ['day', 'iso_week'] as const) for (const raw of [false, true]) for (const sign of [1, -1]) {
+            const date = { ...instances.date, timeUnit };
+            const measure = raw ? 'amount' : 'sum';
+            const spec: WorksheetSpec = {
+                ...pair, instances: { ...instances, date }, text: measure, color: raw ? undefined : 'segment',
+                rows: field(horizontal ? 'date' : measure), columns: field(horizontal ? measure : 'date'),
+            };
+            const step = (timeUnit === 'day' ? 1 : 7) * day;
+            const data = [0, 70, 71, 140].flatMap((i, j) => ['a', 'b'].map((segment, k) => ({
+                date: Date.UTC(2024, 0, 1) + i * step, segment, value: sign * (100 + j * 2 + k),
+            })));
+            const { bars, labels } = marks(fullScene(await model(spec, data)).items);
+            assert.equal(bars.length, data.length);
+            assert.equal(labels.length, data.length);
+            for (const p of labels) {
+                const bar = bars.find(b => b.selection!.values[raw ? 'value' : '__ws_sum'] === Number(p.text!.replace('−', '-')));
+                assert.ok(bar);
+                assert.ok(horizontal ? near(p.x, bar.x + bar.width! / 2) : near(p.y - 4, bar.y + bar.height! / 2));
+                assert.ok(!bars.some(b => overlaps(labelBox(p), b)), 'a date bar covers label ' + p.text);
+            }
+        }
+    });
+}
+
+test('adjacent drilled periods without a free side do not gain overlapping labels', async () => {
+    const data = Array.from({ length: 120 }, (_, i) => ['a', 'b'].map(segment => ({ date: i * day, segment, value: 123 }))).flat();
+    const spec: WorksheetSpec = {
+        ...pair, instances: { ...instances, date: { ...instances.date, timeUnit: 'day' } },
+        rows: field('sum'), color: 'segment',
+    };
+    const { bars, labels } = marks(fullScene(await model(spec, data)).items);
+    assert.equal(bars.length, data.length);
+    assert.equal(labels.length, 0);
+});

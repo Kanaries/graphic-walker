@@ -301,6 +301,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const cut = clip ? clipRect(clip, x, y, width, height) : [x, y, width, height] as const;
             // A bar cut short has lost its rounded end.
             if (cut) rect('body', cut[0], cut[1], cut[2], cut[3], fill, extra.radius && (cut[2] < width - 1e-6 || cut[3] < height - 1e-6) ? { ...extra, radius: undefined } : extra);
+            return cut;
         };
         // Marks drawn at one point are either in or out; bars, boxes, ticks and cells are cut to what is inside.
         const pointLike = spec.mark !== 'bar' && spec.mark !== 'boxplot' && spec.mark !== 'tick' && spec.mark !== 'rect';
@@ -335,24 +336,44 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const at = positionValue(intervalOnY ? yField! : xField!, mark.record);
             if (Number.isFinite(at)) counts.set(at, (counts.get(at) ?? 0) + 1);
         }
-        // A thin date bar can carry its label beside it. Check each side in
-        // screen order. One close pair must not suppress labels on other dates.
-        const gaps = new Map<number, [number, number]>();
-        if (datePosition && !unit && counts.size) {
+        // Use the same projected interval for the mark and for label clearance.
+        // A calendar month need not have the same length as its neighbour.
+        const dateBand = (leaf: AxisLeaf, value: number, near: number) => {
+            if (!unit) return;
+            const end = periodEnd(value, unit);
+            if (!Number.isFinite(end)) return;
+            const far = dateX ? px(leaf, end) : py(leaf, end);
+            return { center: (near + far) / 2, size: Math.max(1, Math.abs(far - near) - 1) };
+        };
+        // Check both sides in screen order. One close pair must not suppress
+        // labels on other dates. Only populated periods reserve space.
+        type DateSlot = { center: number; size?: number; gaps: [number, number] };
+        const dates = new Map<number, DateSlot>();
+        if (datePosition && counts.size) {
             const leaf = dateY ? pane.yAxis ?? rows.leaves[pane.row.start] : pane.xAxis ?? columns.leaves[pane.column.start];
-            const dates = [...counts.keys()].map(t => dateY ? py(leaf, t) : px(leaf, t)).sort((a, b) => a - b);
-            dates.forEach((p, i) => gaps.set(p, [p - (dates[i - 1] ?? -Infinity), (dates[i + 1] ?? Infinity) - p]));
+            for (const value of counts.keys()) {
+                const center = dateY ? py(leaf, value) : px(leaf, value);
+                const band = dateBand(leaf, value, center);
+                dates.set(value, { center: band?.center ?? center, size: band?.size, gaps: [Infinity, Infinity] });
+            }
+            const ordered = [...dates.values()].sort((a, b) => a.center - b.center);
+            for (let i = 1; i < ordered.length; i++) {
+                const a = ordered[i - 1], b = ordered[i];
+                a.gaps[1] = b.gaps[0] = b.center - a.center - ((a.size ?? 0) + (b.size ?? 0)) / 2;
+            }
         }
-        const besideDate = (side: 0 | 1, thickness: number, span: number, x: number, y: number) => {
-            const gap = gaps.get(dateY ? y : x)?.[side];
-            if (!gap || (range && !inside(range, x, y))) return false;
-            const widest = sizeRange ? Math.max(thickness, ...sizeRange) : Math.max(thickness, metrics.aggregateBarWidth);
+        const besideDate = (date: DateSlot | undefined, side: 0 | 1, thickness: number, span: number, x: number, y: number) => {
+            if (!date || (range && !inside(range, x, y))) return false;
+            // Drilled gaps already exclude both calendar intervals. An exact
+            // timestamp needs room for the two halves of the neighbouring bars.
+            const occupied = unit ? 0 : sizeRange ? Math.max(thickness, ...sizeRange) : Math.max(thickness, metrics.aggregateBarWidth);
             // Text spans [baseline - 10, baseline + 2]. A horizontal bar
             // leaves a pixel above and below its label, including at 20px steps.
-            return gap >= widest + span + (dateY ? 2 : 8);
+            return date.gaps[side] >= occupied + span + (dateY ? 2 : 8);
         };
-        const cellsToPaint: { x: number; y: number; width: number; height: number; color: string;
-            label: string; labelWidth: number; extra: Partial<Primitive> }[] = [];
+        type Cell = { x: number; y: number; width: number; height: number; color: string;
+            label: string; labelWidth: number; extra: Partial<Primitive> };
+        const cellsToPaint: Cell[] = [];
         for (const mark of pane.marks) {
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
@@ -371,16 +392,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (yBin) y = yBin.center;
             // A drilled date spans one calendar period, even if the next period is
             // absent or has a different length. This also covers a lone date axis.
-            let band = xBin?.size ?? yBin?.size;
-            if (unit) {
-                const end = periodEnd(dateX ? xValue : yValue, unit);
-                if (Number.isFinite(end)) {
-                    const far = dateX ? px(columnLeaf, end) : py(rowLeaf, end);
-                    const near = dateX ? x : y;
-                    band = Math.max(1, Math.abs(far - near) - 1);
-                    if (dateX) x = (near + far) / 2;
-                    else y = (near + far) / 2;
-                }
+            const date = dates.size ? dates.get(dateX ? xValue : yValue) : undefined;
+            const period = unit && (date ?? (dateX ? dateBand(columnLeaf, xValue, x) : dateBand(rowLeaf, yValue, y)));
+            const band = xBin?.size ?? yBin?.size ?? period?.size;
+            if (period) {
+                if (dateX) x = period.center;
+                else y = period.center;
             }
             let bx = x, by = y;
             if (isArea && lengthAxis) {
@@ -565,8 +582,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                             !piled && { x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' },
                             piled && fits && { x: at, y: y + 4, align: 'center', fill: inkOn(color) },
                             !piled && fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) },
-                            beside && besideDate(0, thickness, 12, at, y) && { x: at, y: y - thickness / 2 - 3, align: 'center' },
-                            beside && besideDate(1, thickness, 12, at, y) && { x: at, y: y + thickness / 2 + 11, align: 'center' },
+                            beside && besideDate(date, 0, thickness, 12, at, y) && { x: at, y: y - thickness / 2 - 3, align: 'center' },
+                            beside && besideDate(date, 1, thickness, 12, at, y) && { x: at, y: y + thickness / 2 + 11, align: 'center' },
                         ]);
                     }
                 } else {
@@ -583,8 +600,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         write(label, labelWidth, [
                             !piled && { x, y: forward ? end - 4 : end + 12, align: 'center' },
                             fits && { x, y: at + 4, align: 'center', fill: inkOn(color) },
-                            beside && besideDate(1, thickness, labelWidth, x, at) && { x: x + thickness / 2 + 4, y: at + 4, align: 'left' },
-                            beside && besideDate(0, thickness, labelWidth, x, at) && { x: x - thickness / 2 - 4, y: at + 4, align: 'right' },
+                            beside && besideDate(date, 1, thickness, labelWidth, x, at) && { x: x + thickness / 2 + 4, y: at + 4, align: 'left' },
+                            beside && besideDate(date, 0, thickness, labelWidth, x, at) && { x: x - thickness / 2 - 4, y: at + 4, align: 'right' },
                         ]);
                     }
                 }
@@ -630,14 +647,49 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
         }
         if (cellsToPaint.length) {
-            // The smallest bar is on top. Only that bar may label its centre,
-            // even if its own text is absent or too wide to fit.
+            // The smallest bar is on top. Disjoint bins and categorical
+            // cells only need to resolve ties at the same centre.
             if (paneSize || xContinuous && yContinuous) cellsToPaint.sort((a, b) => b.width * b.height - a.width * a.height);
-            const top = new Map<string, typeof cellsToPaint[number]>();
+            const top = new Map<string, Cell>();
+            const overlapping = xContinuous && yContinuous && !(binX && binY);
+            const stacks = new Map<number, Map<Cell, Spot[]>>();
+            const at = (x: number, y: number): Spot => ({ x, y: y + 4, align: 'center' });
             for (const cell of cellsToPaint) {
-                const { x, y, width, height, color, extra } = cell;
-                bar(x - width / 2, y - height / 2, width, height, color, extra);
-                if (labelField) top.set(`${x}|${y}`, cell);
+                const { x, y, width, height, color, extra, label, labelWidth } = cell;
+                const cut = bar(x - width / 2, y - height / 2, width, height, color, extra);
+                if (!labelField || !cut) continue;
+                if (!overlapping) {
+                    top.set(`${x}|${y}`, cell);
+                    continue;
+                }
+                // A bin paired with a date only overlaps other dates in that bin.
+                const key = binX ? x : binY ? y : 0;
+                let exposed = stacks.get(key);
+                if (!exposed) {
+                    exposed = new Map();
+                    stacks.set(key, exposed);
+                }
+                // Bars anchored at the same baseline overlap even when their
+                // centres differ. Remove covered candidates as we paint, even
+                // if the new bar has no label or is too small to carry one.
+                const [left, topEdge, w, h] = cut;
+                for (const [lower, spots] of exposed) {
+                    const half = lower.labelWidth / 2;
+                    for (let i = spots.length - 1; i >= 0; i--) {
+                        const p = spots[i];
+                        if (p.x + half > left && p.x - half < left + w && p.y + 2 > topEdge && p.y - 10 < topEdge + h) spots.splice(i, 1);
+                    }
+                    if (!spots.length) exposed.delete(lower);
+                }
+                if (!label || w < labelWidth + 4 || h < 12) continue;
+                const dx = labelWidth / 2 + 2, dy = Math.min(8, h / 2);
+                exposed.set(cell, [at(left + w / 2, topEdge + h / 2),
+                    at(left + w - dx, topEdge + dy), at(left + dx, topEdge + dy),
+                    at(left + w - dx, topEdge + h - dy), at(left + dx, topEdge + h - dy)]);
+            }
+            for (const exposed of stacks.values()) for (const [cell, spots] of exposed) {
+                const fill = inkOn(cell.color);
+                write(cell.label, cell.labelWidth, spots.map(spot => ({ ...spot, fill })));
             }
             for (const { x, y, width, height, color, label, labelWidth } of top.values()) {
                 if (!label) continue;
