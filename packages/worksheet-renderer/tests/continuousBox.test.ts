@@ -117,3 +117,32 @@ test('unusable positions and observations cannot stretch the opposite scale or s
     assert.deepEqual(m.panes[0].yDomain, [1, 20]);
     assert.deepEqual(m.panes[0].marks.filter(p => p.box).map(p => p.box!.count), [6, 6]);
 });
+
+test('one numeric position has useful width under a wide manual scale', async () => {
+    const m = await model({ ...base, scales: { columns: { min: 0, max: 10_000 } } }, observations([5000]));
+    assert.equal(m.columns.leaves[0].scale!.step, undefined);
+    assert.equal(bodies(m)[0].width, 12);
+});
+
+test('at one date grouped boxes stay in their pane', async () => {
+    const data = Array.from({ length: 10 }, (_, i) => observations([1]).map(row => ({ ...row, region: String(i) }))).flat();
+    const m = await model({ ...base, columns: field('time'), color: 'region', pane: { width: 80 } }, data);
+    const boxes = bodies(m);
+    assert.equal(boxes.length, 10);
+    assert.ok(boxes.every(b => b.x >= m.frame.left && b.x + b.width! <= m.frame.left + m.columns.size));
+});
+
+test('a date used for both axes retains its raw value for grouping and predicates', async () => {
+    const offset = 8 * 3600000;
+    const spec: WorksheetSpec = { ...base, columns: field('time'), rows: field('observed'), instances: {
+        ...base.instances, time: { ...base.instances.time, timeOffset: offset },
+        observed: { ...base.instances.time, id: 'observed', timeOffset: offset },
+    } };
+    const data = [{ time: '2024-01-01T00:00:00Z' }, { time: '2024-01-02T00:00:00Z' }];
+    const m = await model(spec, data);
+    const marks = m.panes[0].marks;
+    assert.deepEqual(marks.map(p => p.record.time), data.map(row => row.time));
+    assert.deepEqual(marks.map(p => p.box!.median), data.map(row => Date.parse(row.time) + offset));
+    const first = objects(m).find(p => p.selection!.values.time === data[0].time)!;
+    assert.deepEqual(first.selection!.predicates, [{ field: 'time', value: data[0].time }]);
+});

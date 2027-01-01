@@ -179,7 +179,9 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
                 const q1 = quantile(finite, .25), median = quantile(finite, .5), q3 = quantile(finite, .75), reach = 1.5 * (q3 - q1);
                 const low = finite.find(v => v >= q1 - reach)!, high = finite.filter(v => v <= q3 + reach).pop()!;
                 const slot: [number, number] | undefined = slots ? [slots.positions.get(key)!, slots.positions.size] : groups.size > 1 ? [index++, groups.size] : undefined;
-                const record = { ...Object.fromEntries(kept.map(k => [k, box[0].record[k]])), [resultKey(measure!)]: median };
+                // Keep the original member when the observation is also a grouping field.
+                // The median may already include a display timezone offset.
+                const record = { [resultKey(measure!)]: median, ...Object.fromEntries(kept.map(k => [k, box[0].record[k]])) };
                 marks.push({ ...place(box[0]), record, start: low, end: high, box: { low, q1, median, q3, high, count: finite.length }, slot });
                 box.forEach((item, i) => {
                     if (values[i] < low || values[i] > high) marks.push({ ...place(item), start: values[i], end: values[i], outlier: true, slot });
@@ -334,8 +336,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const sorted = [...positions.get(key) ?? []].filter(v => type !== 'log' || (negative ? v < 0 : v > 0)).sort((a, b) => a - b);
         let step: number | undefined;
         for (let i = 1; i < sorted.length; i++) step = Math.min(step ?? Infinity, to(sorted[i]) - to(sorted[i - 1]));
-        if (boxes && sorted.length === 1 && min === max && !time) step = 1;
-        if (step) { min = from(to(min) - step / 2); max = from(to(max) + step / 2); }
+        // A lone numeric group needs padding, but has no measured gap to use as its width.
+        const padding = step ?? (boxes && sorted.length === 1 && min === max && !time ? 1 : 0);
+        if (padding) { min = from(to(min) - padding / 2); max = from(to(max) + padding / 2); }
         // Two aggregates place narrow bars at points. Reserve half their width at both ends
         // in screen space, centering a lone position even on a non-linear axis.
         if (aggregatePositions.has(key) && (type !== 'log' || (min !== 0 && max !== 0))) {

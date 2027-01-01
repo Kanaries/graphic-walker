@@ -113,9 +113,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const barAt = (leaf: AxisLeaf, slots = 1) => {
         if (spec.mark === 'bar' && leaf.branch.position?.aggregate) return metrics.aggregateBarWidth;
         const { step, domain, type } = leaf.scale!;
-        if (!step) return 12;
+        const pixels = Math.max(1, leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
+        if (!step) return spec.mark === 'boxplot' ? Math.min(12, pixels * metrics.barFill / slots) : 12;
         const { to } = warp(spec.mark === 'boxplot' ? type : undefined, domain[0]);
-        const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
         const room = step / Math.abs(to(domain[1]) - to(domain[0])) * pixels * metrics.barFill / slots;
         return Math.min(28, Math.max(1, room));
     };
