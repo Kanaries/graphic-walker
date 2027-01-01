@@ -77,19 +77,31 @@ export function markQuery(model: WorksheetModel, selection: Selection): MarkQuer
     const task = plan.tasks.find(t => t.id === binding?.taskId);
     if (!task) return;
     const { spec } = plan;
-    if (spec.mark !== 'boxplot' || task.fold) return { payload: task.payload };
+    if (spec.mark !== 'boxplot') return { payload: task.payload };
     const value = valueAxis(spec.mark, column.position, row.position) === 'x' ? column.position : row.position;
     if (!value) return { payload: task.payload };
     const groups = boxFields(spec, row, column);
+    const coordinates = (keyOf: (field: FieldInstance) => string) => ({
+        valueKey: keyOf(value),
+        aggregates: groups.filter(f => f.aggregate).map(f => ({
+            key: keyOf(f), label: f.label, value: selection.values[resultKey(f)],
+        })),
+    });
+    // Measure Names on a grouping channel selects one source. On Detail or
+    // Text the box can combine several measures from the same grouped row.
+    const { fold } = task;
+    const byName = fold && groups.some(f => f.field === fold.key);
+    const folded = fold?.sources.filter(source => !byName || source.label === selection.values[fold.key]).map(source => coordinates(field => {
+        const key = resultKey(field), index = fold.values.indexOf(key);
+        return index < 0 ? key : source.keys[index];
+    }));
     return {
         payload: task.payload,
         box: {
-            valueKey: resultKey(value),
+            ...coordinates(resultKey),
             temporal: value.scale === 'time',
-            dimensions: groups.filter(f => !f.aggregate).map(f => f.field),
-            aggregates: groups.filter(f => f.aggregate).map(f => ({
-                key: resultKey(f), label: f.label, value: selection.values[resultKey(f)],
-            })),
+            dimensions: groups.filter(f => !f.aggregate && f.field !== fold?.key).map(f => f.field),
+            ...(folded && { folded }),
         },
     };
 }
