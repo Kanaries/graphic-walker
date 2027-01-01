@@ -68,6 +68,7 @@ function along(stops: string[], t: number): string {
  * Color of a value on a continuous scale. A range on one side of zero runs along the ramp,
  * further from zero meaning further along it. A range that crosses zero runs along the
  * diverging stops with zero in the middle and both sides scaled by the larger magnitude.
+ * Dimensions, including dates before 1970, follow the value order from low to high.
  * `cells` picks the heat map stops where the theme has them.
  */
 export function continuousColor(scale: ColorScale, value: number, theme: Theme = lightTheme, cells = false): string {
@@ -77,10 +78,12 @@ export function continuousColor(scale: ColorScale, value: number, theme: Theme =
         const reach = Math.max(Math.abs(low), Math.abs(high));
         return along(theme.diverging, .5 + value / reach / 2);
     }
-    const t = high === low ? 1 : position(scale.domain, value, scale.type);
+    const ordered = scale.field.dimension || scale.field.scale === 'time';
+    const t = high === low ? (ordered ? .5 : 1) : position(scale.domain, value, scale.type);
     // A value with no place on the scale, such as zero on a log scale, has no color either.
     if (Number.isNaN(t)) return missing;
-    return along(cells && theme.heatmap?.length ? theme.heatmap : theme.ramp, high <= 0 ? 1 - t : t);
+    const reverse = high <= 0 && !ordered;
+    return along(cells && theme.heatmap?.length ? theme.heatmap : theme.ramp, reverse ? 1 - t : t);
 }
 
 /** A raw boolean on color has two levels. It is still invalid as a numeric coordinate. */

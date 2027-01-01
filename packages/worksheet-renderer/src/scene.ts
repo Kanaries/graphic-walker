@@ -7,7 +7,7 @@ import { branchFields, isRawNumericBar, lineOrderAxis, valueAxis } from './compi
 import { stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, numberValue, positionValue } from './time';
-import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
+import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
 export interface Viewport { x: number; y: number; width: number; height: number }
@@ -124,9 +124,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
     const sizeRange = sizeScale?.range, opacityRange = opacityScale?.range;
+    const areaAt = (level: number) => sizeRange ? Math.max(1, inRange(sizeRange, level)) : pointArea(level);
     const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, angleField?.id, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
     // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
-    const seriesFields = encodingFields.filter(f => f.display === 'discrete' && f !== textField);
+    const seriesFields = encodingFields.filter(f => groupsMarks(f) && f !== textField);
     // Label boxes already written, so that a later label does not run into them.
     const written: [number, number, number, number][] = [];
     // White on a dark fill, dark on a light one.
@@ -282,7 +283,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const label = labelField && !mark.outlier ? labelOf(record) : '';
             const labelWidth = label ? textWidth(label, 10) : 0;
             // A box stands for all its records, so only its dimensions identify it.
-            const keys = mark.box ? dimensions.filter(f => f.display === 'discrete') : dimensions;
+            const keys = mark.box ? dimensions.filter(groupsMarks) : dimensions;
             const id = missing ? '' : JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[f.field]))]);
             const selected = selecting && state.selected!.has(id);
             if (joined) {
@@ -410,7 +411,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
                 if (label) write(label, labelWidth, [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]);
             } else {
-                const area = !sized ? 44 : sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) : pointArea(sizeLevel), reach = Math.sqrt(area / Math.PI) + 3;
+                const area = sized ? areaAt(sizeLevel) : 44, reach = Math.sqrt(area / Math.PI) + 3;
                 // A point is hollow, with a transparent fill so the inside still takes the pointer. A circle is filled.
                 items.push(spec.mark === 'point' && !ink.pointFilled ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: ink.pointStrokeWidth ?? 1.5, ...extra }
                     : { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: color, ...extra });
@@ -432,7 +433,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             if (!segments.length) continue;
             // A line or an area has one color. With a measure on color only its points are tinted.
-            const color = model.colorScale ? ink.mark : points[0].color;
+            const color = model.colorScale && !colorField?.dimension ? ink.mark : points[0].color;
             // It has one width and one opacity too: the average over its points, which for a dimension is the member's own.
             const drawn = segments.flat();
             const mean = (values: number[]) => { const finite = values.filter(Number.isFinite); return finite.length ? finite.reduce((a, b) => a + b, 0) / finite.length : NaN; };
@@ -598,13 +599,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         let y = 0;
         for (const block of model.legends) {
             const room = viewport.height - y - legendTitleHeight - 2;
-            if (block.kind === 'ramp' ? room < 36 : room < block.step) break;
+            if (block.kind === 'ramp' ? y + block.height > viewport.height : room < block.step) break;
             text('legend', x + 12, y + 17, fitText(block.title, inner, metrics.fontSize, 600), { fontWeight: 600, tooltip: block.title });
             if (block.kind === 'ramp' && model.colorScale) {
                 const [low, high] = model.colorScale.domain, steps = 40;
                 for (let i = 0; i < steps; i++) rect('legend', x + 12 + i * inner / steps, y + 28, inner / steps + .5, 10, continuousColor(model.colorScale, low + (high - low) * (i + .5) / steps, ink, cells));
-                text('legend', x + 12, y + 52, block.entries[0].label, { fontSize: 10, fill: ink.muted });
-                text('legend', x + 12 + inner, y + 52, block.entries[1].label, { fontSize: 10, fill: ink.muted, align: 'right' });
+                const [first, last] = block.entries;
+                text('legend', x + 12, y + 52, fitText(first.label, inner, 10), { fontSize: 10, fill: ink.muted, tooltip: first.label });
+                if (last) text('legend', x + 12 + inner, y + block.height - 12, fitText(last.label, inner, 10), { fontSize: 10, fill: ink.muted, align: 'right', tooltip: last.label });
                 y += block.height;
                 continue;
             }
@@ -615,10 +617,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const middle = y + legendTitleHeight + i * block.step + block.step / 2 - 4;
                 if (block.channel === 'color') rect('legend', x + 12, middle - 5, 10, 10, ink.category[entry.level % ink.category.length]);
                 // Sizes are drawn as circles whatever the mark, small enough for a row.
-                else if (block.channel === 'size') items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size: (4 + 14 * entry.level) ** 2 * Math.PI / 4, fill: ink.muted });
-                else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
+                else if (block.channel === 'size') {
+                    const size = sizeScale?.domain && (spec.mark === 'circle' || spec.mark === 'point')
+                        ? areaAt(entry.level) * Math.min(1, 256 / Math.max(areaAt(0), areaAt(1)))
+                        : (4 + 14 * entry.level) ** 2 * Math.PI / 4;
+                    items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size, fill: ink.muted });
+                } else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
                 else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
-                text('legend', x + 12 + gutter, middle + 4, fitText(entry.label, inner - gutter), { tooltip: entry.label });
+                const fontSize = textWidth(entry.label) > inner - gutter ? 10 : metrics.fontSize;
+                text('legend', x + 12 + gutter, middle + 4, fitText(entry.label, inner - gutter, fontSize), { tooltip: entry.label, fontSize });
             });
             if (shown < block.entries.length) text('legend', x + 12, y + legendTitleHeight + shown * block.step + block.step / 2, words.more(block.entries.length - shown), { fill: ink.muted });
             y += legendTitleHeight + Math.min(block.entries.length, shown + (shown < block.entries.length ? 1 : 0)) * block.step + 6;

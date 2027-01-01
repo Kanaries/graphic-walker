@@ -71,7 +71,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // A box shows where the records lie, so its axis does not reach back to zero.
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
 
-    function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'encoding'): FieldInstance | string {
+    function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | string {
         used.push(f);
         if (isMeasure(f)) {
             if (!aggregated) return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', zero });
@@ -95,12 +95,18 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // A date field as stored. Its values are shifted to the display time zone by the same rule the
         // editor's other renderers use: a timestamp by the display offset alone; text also by the offset
         // the field was recorded in, less the machine's own zone where the text is read in that zone.
-        const stored = f.semanticType === 'temporal' && !f.computed;
+        const stored = f.semanticType === 'temporal' && (!f.computed || position === 'channel');
         const local = new Date().getTimezoneOffset() * 60000;
         const display = (config.timezoneDisplayOffset ?? new Date().getTimezoneOffset()) * -60000;
         const recorded = f.offset === undefined ? local : f.offset * 60000;
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: { epoch: display, date: display + recorded, dateTime: display + recorded - local } } : undefined;
+        // Color, size and opacity place each dimension value on its own scale, while
+        // the original value still groups the marks. A bin holds a pair of bounds.
+        const binned = (f.expression ?? defined.get(f.fid)?.expression)?.op === 'bin';
+        if (position === 'channel' && !binned && (f.semanticType === 'quantitative' || time)) {
+            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true, ...(time ?? { scale: 'linear' as const }) });
+        }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: time ? 'time' : 'linear', zero: false, ...(time ? { timeOffset: time.timeOffset } : {}) });
@@ -148,7 +154,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (geom === 'boxplot' && encodings.color[0] && isMeasure(encodings.color[0])) {
         notes.push(`${encodings.color[0].name} on Color is ignored: a box plot takes a dimension there.`);
     } else if (encodings.color[0]) {
-        const made = instance('color', encodings.color[0], 'encoding');
+        const made = instance('color', encodings.color[0], 'channel');
         if (typeof made === 'string') return result({ error: made });
         color = made.id;
     }
@@ -159,13 +165,14 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (typeof made !== 'string') detail.push(made.id);
     }
 
+    const colorMeasure = color && isMeasure(encodings.color[0]) ? instances[color] : undefined;
     let mark = marks[geom];
     if (geom === 'auto') {
         // The editor's automatic choice: two value axes make a scatter; one makes a line along a date,
         // otherwise bars, or ticks when every record is drawn; none makes a table of text or colored cells.
         if (rows.measures && columns.measures) mark = 'point';
         else if (rows.measures || columns.measures) mark = (rows.measures ? columns : rows).terminal?.scale === 'time' ? 'line' : aggregated ? 'bar' : 'tick';
-        else mark = encodings.text[0] ? 'text' : color && instances[color].display === 'continuous' ? 'rect' : 'point';
+        else mark = encodings.text[0] ? 'text' : colorMeasure ? 'rect' : 'point';
     }
     if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.` });
     if (geom === 'trail') notes.push('Trail is drawn as a line of one width.');
@@ -190,7 +197,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         else if (channel === 'shape' && mark !== 'point' && mark !== 'circle') notes.push(`Shape is not drawn on ${mark} marks.`);
         else if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape is ignored: only a dimension picks symbols.`);
         else {
-            const made = instance(channel, f, 'encoding');
+            const made = instance(channel, f, channel === 'shape' ? 'encoding' : 'channel');
             if (typeof made === 'string') return result({ error: made });
             channels[channel] = made.id;
         }
@@ -218,7 +225,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     let ranked: { by: string; direction: 'ascending' | 'descending' } | undefined;
     for (const [own, other] of [[rows, columns], [columns, rows]] as const) {
         if (!own.sorted.length) continue;
-        const candidates = [other.values[0], own.values[0], angle ? instances[angle] : undefined, text ? instances[text] : undefined, color && instances[color].display === 'continuous' ? instances[color] : undefined];
+        const candidates = [other.values[0], own.values[0], angle ? instances[angle] : undefined, text ? instances[text] : undefined, colorMeasure];
         let by = candidates.find((f): f is FieldInstance => Boolean(f));
         if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };
@@ -243,11 +250,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (isNumber(set?.domainMax)) options.max = set!.domainMax;
         if (channel && to !== 'color' && isNumber(set?.rangeMin) && isNumber(set?.rangeMax)) options.range = [set!.rangeMin!, set!.rangeMax!];
         if (channel && Object.keys(options).length && id && !continuous(id)) {
-            // A dimension has members, not a range; only what the levels turn into applies to it.
+            // Only the output range applies to discrete members.
             if (options.type || options.min !== undefined || options.max !== undefined) notes.push(`The ${to} scale type and domain apply to a measure, not to a dimension.`);
             delete options.type; delete options.min; delete options.max;
         }
-        // Independent: every pane ranges over its own values. A dimension keeps one look per member everywhere.
+        // Independent: each pane ranges over its own continuous values.
         if (channel && layout.resolve?.[to]) {
             if (continuous(id)) options.independent = true;
             else if (id) notes.push(`An independent ${to} scale applies to a measure; each member of a dimension keeps its ${to} in every pane.`);

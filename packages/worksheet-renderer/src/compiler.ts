@@ -1,4 +1,4 @@
-import { resultKey, type AxisBranch, type AxisExpr, type Binding, type Computation, type FieldInstance, type Plan, type QueryTask, type Ranking, type Row, type WorksheetSpec } from './types';
+import { groupsMarks, resultKey, type AxisBranch, type AxisExpr, type Binding, type Computation, type FieldInstance, type Plan, type QueryTask, type Ranking, type Row, type WorksheetSpec } from './types';
 
 function expand(expr: AxisExpr): string[][] {
     if (expr.kind === 'empty') return [[]];
@@ -80,15 +80,12 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     if (spec.color) {
         const f = instance(spec.color, 'Color');
         if (f.aggregate && f.display !== 'continuous') throw new Error('Color takes a dimension or a continuous field, not a discrete aggregate.');
-        if (spec.mark === 'boxplot' && f.display !== 'discrete') throw new Error('A box plot takes a dimension on color.');
+        if (spec.mark === 'boxplot' && !groupsMarks(f)) throw new Error('A box plot takes a dimension on color.');
         encodings.unshift(f);
     }
     if (spec.text) encodings.push(instance(spec.text, 'Text'));
     for (const [id, role] of [[spec.size, 'Size'], [spec.opacity, 'Opacity']] as const) {
-        if (!id) continue;
-        const f = instance(id, role);
-        if (f.scale === 'time' && f.display === 'continuous') throw new Error(`${role} takes a dimension or a measure, not a date axis.`);
-        encodings.push(f);
+        if (id) encodings.push(instance(id, role));
     }
     if (spec.shape) {
         const f = instance(spec.shape, 'Shape');

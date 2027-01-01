@@ -1,6 +1,6 @@
 import { branchFields } from './compiler';
 import { isRange } from './keys';
-import { resultKey, type Plan, type Row } from './types';
+import { groupsMarks, resultKey, type Plan, type Row } from './types';
 
 /** The records behind the marks of a sheet, as a table a host can save. */
 export interface ResultTable {
@@ -20,8 +20,8 @@ export function resultTables(plan: Plan, results: Map<string, Row[]>): ResultTab
     const shelf = [...plan.rows, ...plan.columns].flatMap(branchFields).filter(f => !f.aggregate).map(f => f.field);
     return [...new Set(plan.bindings.map(binding => binding.taskId))].map(id => {
         const task = plan.tasks.find(t => t.id === id)!;
-        const discrete = (field: string) => instances.some(f => f.field === field && !f.aggregate && f.display === 'discrete');
-        const position = (field: string) => { const index = shelf.indexOf(field); return (discrete(field) ? 0 : 1e6) + (index < 0 ? shelf.length : index); };
+        const dimension = (field: string) => instances.some(f => f.field === field && groupsMarks(f));
+        const position = (field: string) => { const index = shelf.indexOf(field); return (dimension(field) ? 0 : 1e6) + (index < 0 ? shelf.length : index); };
         const dimensions = [...task.groupBy].sort((a, b) => position(a) - position(b));
         return {
             columns: [

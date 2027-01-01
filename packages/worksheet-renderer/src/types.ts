@@ -12,12 +12,14 @@ export interface FieldInstance {
     field: string;
     label: string;
     display: 'discrete' | 'continuous';
+    /** A continuous dimension on a visual channel groups marks by its original value, even on a gradient. */
+    dimension?: boolean;
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
-     * calendar axis; a discrete one labels its members as dates instead of raw values.
+     * calendar axis or uses the elapsed time on a channel. A discrete field labels its members as dates.
      */
     scale?: 'linear' | 'time';
-    /** For a discrete time field: the calendar unit its members were truncated to, which picks the label. A full date without it. */
+    /** The calendar unit a time field was truncated to. Names the period when labelling its members. */
     timeUnit?: TimeUnit;
     /**
      * Milliseconds added to every time of this field before it is placed or labelled. Labels are
@@ -92,11 +94,11 @@ export interface WorksheetSpec {
     text?: string;
     /**
      * Sizes marks by a field: the area of points, the thickness of bars, the length of ticks, the
-     * width of lines, the font size of text, the side of heat map cells. A measure sizes from
-     * zero; a dimension gives each member its own step.
+     * width of lines, the font size of text, the side of heat map cells. Numbers size from
+     * zero by default, dates from the start of their range and discrete members by rank.
      */
     size?: string;
-    /** Makes marks more or less opaque by a field. A dimension gives each member its own step. */
+    /** Makes marks more or less opaque by value on a continuous scale or by rank for discrete members. */
     opacity?: string;
     /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
     shape?: string;
@@ -364,4 +366,5 @@ export interface WorksheetModel {
 export const field = (instanceId: string): AxisExpr => ({ kind: 'field', instanceId });
 export const nest = (...items: AxisExpr[]): AxisExpr => ({ kind: 'nest', items });
 export const concat = (...items: AxisExpr[]): AxisExpr => ({ kind: 'concat', items });
+export const groupsMarks = (field: FieldInstance) => !field.aggregate && (field.display === 'discrete' || field.dimension === true);
 export const resultKey = (instance: FieldInstance) => instance.aggregate ? `__ws_${instance.id}` : instance.field;
