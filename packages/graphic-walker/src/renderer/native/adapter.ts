@@ -41,12 +41,17 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 export function chartToWorksheet(chart: IChart): AdaptedChart {
     const { config, layout } = chart;
     const aggregated = config.defaultAggregated;
+    const geom = config.geoms[0] ?? 'auto';
+    const shown = new Set<string>(viewEncodingKeys(geom));
+    // Switching marks keeps Details in history. Exclude hidden fields before validation
+    // as well as grouping, so an inactive expression or fold cannot block the new mark.
+    const active = shown.has('details') ? chart.encodings : { ...chart.encodings, details: [] };
     const notes: string[] = [];
     // A measure made from other aggregates, such as sum(Sales) / sum(Cost), has no value per source row.
     // Without aggregation the editor greys its pill out and no renderer draws it; it is left out here too.
-    const idle = aggregated ? [] : shelves.flatMap((shelf) => chart.encodings[shelf].filter((f) => f.aggName === 'expr'));
+    const idle = aggregated ? [] : shelves.flatMap((shelf) => active[shelf].filter((f) => f.aggName === 'expr'));
     if (idle.length) notes.push(`${[...new Set(idle.map((f) => f.name))].join(', ')}: an aggregate expression is not drawn while aggregation is off.`);
-    const encodings = { ...chart.encodings, ...Object.fromEntries(shelves.map((shelf) => [shelf, chart.encodings[shelf].filter((f) => !idle.includes(f))])) } as IChart['encodings'];
+    const encodings = { ...chart.encodings, ...Object.fromEntries(shelves.map((shelf) => [shelf, active[shelf].filter((f) => !idle.includes(f))])) } as IChart['encodings'];
     // The dataset's own entry for a field is what the editor's workflow builder reads an expression from.
     const defined = new Map([...chart.encodings.dimensions, ...chart.encodings.measures].map((f) => [f.fid, f]));
     const used: IViewField[] = [];
@@ -58,7 +63,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         ...extra,
     });
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.' });
-    const geom = config.geoms[0] ?? 'auto';
     const headersOnly = geom === 'arc' || geom === 'boxplot';
     const all = [...encodings.rows, ...encodings.columns, ...encodings.color, ...encodings.details, ...encodings.text, ...(geom === 'arc' ? encodings.theta : [])];
     if (all.some((f) => f.fid === MEA_KEY_ID || f.fid === MEA_VAL_ID)) {
@@ -164,9 +168,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.` });
     if (geom === 'trail') notes.push('Trail is drawn as a line of one width.');
 
-    // A shelf the editor hides for this mark type may still hold a field from an earlier mark type.
-    // Such a field is not part of the chart, as in the editor's own renderers.
-    const shown = new Set<string>(viewEncodingKeys(geom));
     let text: string | undefined;
     // On a text mark the text field is what is written; on other marks it labels them.
     if (encodings.text[0] && (mark === 'text' || shown.has('text'))) {
