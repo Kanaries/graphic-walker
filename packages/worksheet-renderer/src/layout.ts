@@ -283,8 +283,11 @@ export function fitAxis(layout: AxisLayout, room: number, minimum?: readonly num
     const floor = layout.axis === 'column' ? metrics.slotMinWidth : metrics.slotMinHeight;
     const least = (leaf: AxisLeaf) => leaf.kind === 'continuous' ? floor : 12;
     const size = (leaf: AxisLeaf) => Math.max(squeezed ? least(leaf) : 0, leaf.size * factor);
-    if (!minimum) return resizeAxis(layout, size);
-    reserveSpace(layout, size, leaf => Math.max(minimum[leaf.index], Math.min(size(leaf), least(leaf))));
+    if (!minimum) resizeAxis(layout, size);
+    else reserveSpace(layout, size, leaf => Math.max(minimum[leaf.index], Math.min(size(leaf), least(leaf))));
+    // Summing fractional steps can fall just below the requested size and
+    // cost the canvas a pixel on export. Preserve genuine overflow.
+    if (Math.abs(layout.size - room) < 1e-9) layout.size = room;
 }
 /** Minimum room for continuous slots, leaving discrete steps unchanged. */
 export function leastSize(layout: AxisLayout, floor: number, minimum?: readonly number[]): number {
