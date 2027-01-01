@@ -25,9 +25,9 @@ export interface FieldInstance {
      * Stored times come in three kinds that a host may need to shift differently: `epoch` for
      * numbers and Dates, `date` for text that names a day, month or year only, which is read
      * as UTC, and `dateTime` for any other text, which is read in the machine's own zone
-     * unless it names one.
+     * unless it names one. 'local' uses the machine's offset at the given instant.
      */
-    timeOffset?: number | { epoch: number; date: number; dateTime: number };
+    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number };
     /** Whether a linear axis for this field starts from zero. Defaults to true; a time axis never does. */
     zero?: boolean;
     aggregate?: Aggregate;

@@ -172,11 +172,18 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const xContinuous = xField?.display === 'continuous', yContinuous = yField?.display === 'continuous';
         const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields];
         const dimensions = [...new Map(used.filter(f => !f.aggregate).map(f => [f.field, f])).values()];
+        // Select the discrete roles before deduplicating: a header can also be a raw measure on Details.
+        const boxKeys = spec.mark === 'boxplot' ? [...new Map(used.filter(f => !f.aggregate && f.display === 'discrete').map(f => [f.field, f])).values()] : [];
         // A field that is on a shelf twice, such as a measure that is both the axis and the label, is described once.
         const described = used.filter((f, i) => used.findIndex(g => g.field === f.field && g.aggregate === f.aggregate) === i);
         // What a value of a field reads as: a moment or a period for a time field, a number for a continuous one, the member's name otherwise.
-        const read = (f: FieldInstance, value: unknown): string => f.display === 'continuous' && f.scale === 'time' ? format.time(fieldTime(f, value))
-            : f.display === 'continuous' && typeof value === 'number' ? format.number(value) : memberLabel(f, value as Value);
+        const read = (f: FieldInstance, value: unknown): string => {
+            if (f.display === 'continuous' && f.scale === 'time') {
+                const ms = fieldTime(f, value);
+                return Number.isFinite(ms) ? format.time(ms) : words.missing;
+            }
+            return f.display === 'continuous' && typeof value === 'number' ? format.number(value) : memberLabel(f, value as Value);
+        };
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value)}`;
         const lengthAxis = valueAxis(spec.mark, xField, yField);
         const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea;
@@ -258,7 +265,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const label = labelField && !mark.outlier ? labelOf(record) : '';
             const labelWidth = label ? textWidth(label, 10) : 0;
             // A box stands for all its records, so only its dimensions identify it.
-            const keys = mark.box ? dimensions.filter(f => f.display === 'discrete') : dimensions;
+            const keys = mark.box ? boxKeys : dimensions;
             const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[f.field]))]);
             const selected = selecting && state.selected!.has(id);
             if (joined) {
