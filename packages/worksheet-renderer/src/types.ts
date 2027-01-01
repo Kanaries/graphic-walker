@@ -15,8 +15,9 @@ export interface FieldInstance {
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
      * calendar axis; a discrete one labels its members as dates instead of raw values.
+     * 'bin' positions a bar between the two numeric bounds of a [lower, upper] pair.
      */
-    scale?: 'linear' | 'time';
+    scale?: 'linear' | 'time' | 'bin';
     /** For a discrete time field: the calendar unit its members were truncated to, which picks the label. A full date without it. */
     timeUnit?: TimeUnit;
     /**

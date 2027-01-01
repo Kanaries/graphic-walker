@@ -38,7 +38,9 @@ export function branchFields(branch: AxisBranch): FieldInstance[] {
     return branch.position ? [...branch.facets, branch.position] : branch.facets;
 }
 
-const isRawNumber = (field?: FieldInstance) => field?.display === 'continuous' && field.scale !== 'time' && !field.aggregate;
+// A bin is a grouping field. Its numeric edges locate a bar, never supply its length.
+const isScalarAxis = (field?: FieldInstance) => field?.display === 'continuous' && field.scale !== 'bin';
+const isRawNumber = (field?: FieldInstance) => isScalarAxis(field) && field?.scale !== 'time' && !field?.aggregate;
 
 export function isRawNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): boolean {
     return mark === 'bar' && isRawNumber(x) && isRawNumber(y);
@@ -50,7 +52,7 @@ export function isRawNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, 
  */
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
     if (isRawNumericBar(mark, x, y)) return 'y';
-    const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
+    const xContinuous = isScalarAxis(x), yContinuous = isScalarAxis(y);
     if (xContinuous && yContinuous) return y!.aggregate && !x!.aggregate ? 'y' : 'x';
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
 }
@@ -97,8 +99,10 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     const tasks = new Map<string, QueryTask>();
     const bindings: Binding[] = [];
     for (const row of rows) for (const column of columns) {
-        const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
-        const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
+        const axes = [row.position, column.position];
+        const continuous = axes.filter(isScalarAxis);
+        const rawBar = isRawNumericBar(spec.mark, column.position, row.position)
+            || (spec.mark === 'bar' && axes.some(f => f?.scale === 'bin') && isRawNumber(continuous[0]));
         if (!rawBar && (spec.mark === 'bar' || spec.mark === 'area') && (!continuous.length || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
             throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }

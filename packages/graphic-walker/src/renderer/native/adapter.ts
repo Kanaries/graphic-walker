@@ -60,6 +60,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.' });
     const geom = config.geoms[0] ?? 'auto';
     const headersOnly = geom === 'arc' || geom === 'boxplot';
+    const bars = geom === 'bar' || (geom === 'auto' && aggregated && (encodings.rows.some(isMeasure) || encodings.columns.some(isMeasure)));
     const all = [...encodings.rows, ...encodings.columns, ...encodings.color, ...encodings.details, ...encodings.text, ...(geom === 'arc' ? encodings.theta : [])];
     if (all.some((f) => f.fid === MEA_KEY_ID || f.fid === MEA_VAL_ID)) {
         return result({ error: 'Measure names and Measure values are not supported yet. Put the measures on the shelf one by one.' });
@@ -98,6 +99,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: { epoch: display, date: display + recorded, dateTime: display + recorded - local } } : undefined;
         // A dimension becomes an axis only where it ends a shelf that has no measure.
+        // A histogram uses the actual bin edges. The same field on a header or color still names discrete members.
+        if (position === 'terminal' && bars && (defined.get(f.fid) ?? f).expression?.op === 'bin') {
+            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'bin', zero: false });
+        }
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: time ? 'time' : 'linear', zero: false, ...(time ? { timeOffset: time.timeOffset } : {}) });
         }

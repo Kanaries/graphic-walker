@@ -1,7 +1,7 @@
 import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
 import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, shapes, thicknessShare } from './channels';
 import { position } from './warp';
-import { valueKey } from './keys';
+import { isBin, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { stackMode } from './model';
@@ -238,6 +238,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const xValue = xContinuous ? positionValue(xField!, record) : 0;
             const yValue = yContinuous ? positionValue(yField!, record) : 0;
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue)) || (yContinuous && !placed(rowLeaf, yValue));
+            if (missing && !joined) continue;
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
             let bx = x, by = y;
@@ -336,20 +337,39 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
                 // A thickness set in px may not spill over the member's own step.
                 const thick = (full: number, step: number) => sized && sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * slim;
+                // Project each edge so empty bins retain their space, even on a zoomed or nonlinear axis.
+                const horizontal = lengthAxis === 'x';
+                const across = horizontal ? rowLeaf : columnLeaf;
+                const field = across.branch.position;
+                let thickness: number;
+                if (field?.scale === 'bin') {
+                    const bounds = record[field.field];
+                    if (!isBin(bounds)) continue;
+                    const project = horizontal ? py : px;
+                    const a = project(across, bounds[0]), b = project(across, bounds[1]);
+                    if (horizontal) y = (a + b) / 2;
+                    else x = (a + b) / 2;
+                    // Keep a one-pixel gap when there is room. A constant field has a single bin of width zero.
+                    const span = Math.abs(b - a);
+                    const full = span ? span - Math.min(1, span / 2) : 12;
+                    thickness = thick(full, full);
+                } else {
+                    thickness = thick(across.kind === 'continuous' ? barAt(across) : Math.max(1, across.size * metrics.barFill), across.size);
+                }
                 // The far end of the bar is rounded where the theme asks for it.
                 const round = ink.barRadius ?? 0;
                 // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a
                 // neighbour's. A bar on its own is labelled past its end, or just inside the end when there is no room.
                 const piled = mark.stackTotal !== undefined || (Boolean(stackMode(model.plan)) && seriesFields.length > 0);
                 const forward = mark.end >= mark.start;
-                if (lengthAxis === 'x') {
-                    const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end), thickness = thick(yContinuous ? barAt(rowLeaf) : Math.max(1, rowLeaf.size * metrics.barFill), rowLeaf.size);
+                if (horizontal) {
+                    const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end);
                     bar(Math.min(a, b), y - thickness / 2, Math.max(.5, Math.abs(b - a)), thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
                     if (label) write(label, labelWidth, piled ? [fits && { x: (a + b) / 2, y: y + 4, align: 'center', fill: inkOn(color) }]
                         : [{ x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' }, fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) }]);
                 } else {
-                    const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end), thickness = thick(xContinuous ? barAt(columnLeaf) : Math.max(1, columnLeaf.size * metrics.barFill), columnLeaf.size);
+                    const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end);
                     bar(x - thickness / 2, Math.min(a, b), thickness, Math.max(.5, Math.abs(b - a)), color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
                     if (label) write(label, labelWidth, piled ? [fits && { x, y: (a + b) / 2 + 4, align: 'center', fill: inkOn(color) }]

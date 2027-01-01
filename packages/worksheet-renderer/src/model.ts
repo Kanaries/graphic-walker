@@ -1,4 +1,4 @@
-import { compareValue, pathKey, typed, valueKey } from './keys';
+import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, scaleAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { logTicks, position } from './warp';
@@ -108,8 +108,15 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         return marks;
     }
     // Marks pile up where they share a member, or a position along a continuous field.
-    const pile = (item: CellItem) => (axis === 'x' ? item.row : item.column) + (along ? `|${positionValue(along, item.record)}` : '');
+    const pile = (item: CellItem) => {
+        const member = axis === 'x' ? item.row : item.column;
+        if (!along) return member;
+        const at = along.scale === 'bin' ? valueKey(item.record[along.field]) : positionValue(along, item.record);
+        return `${member}|${at}`;
+    };
     const valueOf = (item: CellItem) => {
+        // Missing intervals stay in the query result and CSV, but do not contribute to any bar or its scale.
+        if (along?.scale === 'bin' && !isBin(item.record[along.field])) return NaN;
         if (rawBar && !Number.isFinite(positionValue(x!, item.record))) return NaN;
         return measure ? positionValue(measure, item.record) : 0;
     };
@@ -119,9 +126,11 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         for (const item of sorted) { const value = valueOf(item); if (Number.isFinite(value)) sums.set(pile(item), (sums.get(pile(item)) ?? 0) + Math.abs(value)); }
         const reached = new Map<string, number>();
         return sorted.map(item => {
-            const value = valueOf(item), key = pile(item), sum = sums.get(key) ?? 0;
+            const value = valueOf(item);
+            if (!Number.isFinite(value)) return { ...place(item), start: NaN, end: NaN };
+            const key = pile(item), sum = sums.get(key) ?? 0;
             // A pile that adds up to nothing has no shares to show.
-            if (!Number.isFinite(value) || (mode === 'normalize' && !(sum > 0))) return { ...place(item), start: NaN, end: NaN };
+            if (mode === 'normalize' && !(sum > 0)) return { ...place(item), start: NaN, end: NaN };
             const size = mode === 'normalize' ? Math.abs(value) / sum : Math.abs(value);
             const start = reached.get(key) ?? (mode === 'center' ? -sum / 2 : 0);
             reached.set(key, start + size);
@@ -176,22 +185,24 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         if (!f || f.display !== 'continuous') continue;
         const key = keyOf(layout.leaves[group.start]);
         const time = f.scale === 'time';
+        const bin = f.scale === 'bin';
         const log = !time && options?.type === 'log';
         // A value axis starts from zero. A date axis has no zero worth showing, and a log axis has no zero at all.
-        const extent = extents.get(key) ?? (time || log || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
+        const extent = extents.get(key) ?? (time || bin || log || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
         const carriesValue = valueAxis(plan.spec.mark, pane.column.branch.position, pane.row.branch.position) === axis;
-        const distinct = bars && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
+        const distinct = bars && !carriesValue && !bin ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
+            if (bin && !isBin(raw)) continue;
             const value = positionValue(f, mark.record);
             // A number that is not finite, such as the logarithm of zero, is a missing value and leaves no mark.
             // Anything that is not a number at all means the field is not continuous, which is the caller's mistake.
-            if (raw != null && (time ? Number.isNaN(value) : typeof raw !== 'number')) {
+            if (!bin && raw != null && (time ? Number.isNaN(value) : typeof raw !== 'number')) {
                 throw new Error(time ? `Time field ${f.label} returned a value that is not a date: ${String(raw)}`
                     : `Continuous field ${f.label} returned a value that is not a number: ${String(raw)}`);
             }
             if (Number.isFinite(value)) distinct?.add(value);
-            for (const v of spans && carriesValue ? [mark.start, mark.end] : [value]) {
+            for (const v of bin ? raw : spans && carriesValue ? [mark.start, mark.end] : [value]) {
                 if (Number.isFinite(v) && !(log && v <= 0)) { extent[0] = Math.min(extent[0], v); extent[1] = Math.max(extent[1], v); }
             }
         }
@@ -205,6 +216,12 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const time = leaf.branch.position!.scale === 'time';
         let [min, max] = extents.get(key) ?? [0, 1];
         if (min > max) [min, max] = time ? [0, 86_400_000] : [0, 1];
+        // Equal input values produce one zero-width interval. Leave room around its position.
+        if (leaf.branch.position!.scale === 'bin' && min === max) {
+            const pad = Math.abs(min) * .05 || .5;
+            min -= pad;
+            max += pad;
+        }
         // Bars along this axis need half a step of room at both ends, or the outer ones are cut in half.
         const sorted = [...positions.get(key) ?? []].sort((a, b) => a - b);
         const step = sorted.length > 1 ? Math.min(...sorted.slice(1).map((v, i) => v - sorted[i])) : undefined;
