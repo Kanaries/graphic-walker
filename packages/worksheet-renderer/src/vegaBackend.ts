@@ -22,7 +22,7 @@ function visible(box: Box, item: Primitive) {
         const size = item.fontSize ?? metrics.fontSize;
         const width = textWidth(item.text ?? '', size, item.fontWeight, item.font ?? defaultFont);
         const left = item.align === 'center' ? x - width / 2 : item.align === 'right' ? x - width : x;
-        return clipRect(box, left, y - size, width, size * 1.2);
+        return clipRect(box, left, y + (item.dy ?? 0) - size, width, size * 1.2);
     }
     if (item.kind === 'rect') return clipRect(box, x, y, item.width!, item.height!);
     if (sector) return intersectsSector(box, x, y, sector.inner, sector.outer, sector.start, sector.end);
@@ -127,7 +127,7 @@ export function vegaSpec(scene: Scene, target: Target = 'svg'): Spec {
                     type: 'text' as const, from: { data: dataName(layer, slot) }, ...(slot === 'label' && { interactive: false }),
                     encode: { update: {
                         ...accessibility(layer),
-                        x: { field: 'x' }, y: { field: 'y' }, text: { field: 'text' }, fill: { field: 'fill' }, align: { field: 'align' },
+                        x: { field: 'x' }, y: { field: 'y' }, dy: { field: 'dy' }, text: { field: 'text' }, fill: { field: 'fill' }, align: { field: 'align' },
                         angle: { field: 'angle' }, fontSize: { field: 'fontSize' }, fontWeight: { field: 'fontWeight' },
                         font: { signal: "datum.font || 'system-ui, sans-serif'" }, opacity: { field: 'opacity' }, cursor: pointer,
                     } },

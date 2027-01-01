@@ -26,7 +26,7 @@ export function formatMeasureValue(v: number): string {
     return trimZeros(v.toPrecision(3));
 }
 
-/** The selected mark and the cells of its evidence table share this display. */
+/** Evidence cells, scalar members and bin ranges share this display. */
 export function formatCell(value: unknown): string {
     if (value === null || value === undefined) return '';
     if (Array.isArray(value) && !value.some(item => typeof item === 'bigint')) return value.map(formatCell).join(' - ');
@@ -34,6 +34,28 @@ export function formatCell(value: unknown): string {
     if (value instanceof Date) return value.toJSON() ?? '';
     if (typeof value === 'object') return stringifyMember(value);
     return String(value);
+}
+
+// Only quote text that can look like a structured or empty member. Follow
+// existing quotes too, so [], '[]' and '"[]"' all have different titles.
+function needsQuotes(value: string, emptyLabel: string): boolean {
+    const text = value.trim();
+    if (!text || value === emptyLabel) return true;
+    if (!text.startsWith('[') && !text.startsWith('{') && !text.startsWith('"')) return false;
+    try {
+        const parsed = JSON.parse(text);
+        return typeof parsed !== 'string' || needsQuotes(parsed, emptyLabel);
+    } catch {
+        return false;
+    }
+}
+
+/** A selected array need not be a bin. Keep its brackets, nesting and types. */
+export function formatSelectedMember(value: unknown, emptyLabel: string, bin = false): string {
+    if (value === null) return emptyLabel;
+    if (typeof value === 'string' && needsQuotes(value, emptyLabel)) return JSON.stringify(value);
+    if (Array.isArray(value) && !bin) return stringifyMember(value);
+    return formatCell(value);
 }
 
 /** decimals appropriate to a bin's width so adjacent bins stay distinct */
