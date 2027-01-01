@@ -266,3 +266,19 @@ test('a host returning aggregate measures as BigInt keeps the corresponding slic
     assert.equal(slices(m).length, 2);
     assert.deepEqual(m.panes[0].marks.map(m => m.end - m.start), [5 / 8, 3 / 8]);
 });
+
+test('tied aggregate colors and normalized radius bands accept host integer measures', () => {
+    const value = { ...arc.instances.value, aggregate: 'sum' as const };
+    const cost = { ...arc.instances.cost, aggregate: 'sum' as const };
+    for (const radius of [undefined, 'cost']) {
+        const plan = compileWorksheet({ ...arc, color: 'value', detail: ['category'], stack: 'normalize',
+            radius, instances: { ...arc.instances, value, cost } });
+        const data = ['A', 'B'].map(category => ({ category, [resultKey(value)]: BigInt(5), [resultKey(cost)]: BigInt(4) }));
+        const m = buildModel(plan, new Map([[plan.tasks[0].id, data]]));
+        const numeric = data.map(row => ({ category: row.category, [resultKey(value)]: 5, [resultKey(cost)]: 4 }));
+        const reference = buildModel(plan, new Map([[plan.tasks[0].id, numeric]]));
+        assert.deepEqual(angles(m), angles(reference));
+        assert.deepEqual(radii(m), radii(reference));
+        assert.equal(slices(m).length, 2);
+    }
+});
