@@ -1,3 +1,4 @@
+import { applyFold, planFold } from './fold';
 import { resultKey, type AxisBranch, type AxisExpr, type Binding, type Computation, type FieldInstance, type Plan, type QueryTask, type Ranking, type Row, type WorksheetSpec } from './types';
 
 function expand(expr: AxisExpr): string[][] {
@@ -67,7 +68,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     };
     const details = (spec.detail ?? []).map(id => {
         const f = instance(id, 'Detail');
-        if (f.aggregate || f.display !== 'discrete') throw new Error('Detail requires discrete, unaggregated field instances.');
+        if (f.aggregate && f.display !== 'continuous') throw new Error('Detail takes a dimension or a continuous field, not a discrete aggregate.');
         return f;
     });
     const encodings = [...details];
@@ -179,6 +180,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
                 measures: task.measures.map(m => ({ field: m.field, agg: m.aggregate!, asFieldKey: resultKey(m) })) }] },
             ...(limited.get(task.id) ? [{ type: 'sort' as const, by: [resultKey(limited.get(task.id)!)], sort: limit!.direction ?? 'ascending' }] : []),
         ], ...(limited.has(task.id) ? { limit: limit!.rows } : {}) };
+        if (spec.fold) planFold(task, spec.fold, task.id.startsWith('order:'));
     }
     return { spec, rows, columns, tasks: [...tasks.values()], bindings, rankings };
 }
@@ -192,7 +194,7 @@ export async function executePlan(plan: Plan, computation: Computation, signal?:
             const task = plan.tasks[next++];
             const rows = await computation(task.payload);
             signal?.throwIfAborted();
-            results.set(task.id, rows);
+            results.set(task.id, task.fold ? applyFold(task, rows) : rows);
         }
     }));
     return results;
