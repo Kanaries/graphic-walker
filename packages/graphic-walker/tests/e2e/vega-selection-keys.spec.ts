@@ -6,8 +6,8 @@ type Channel = 'shape' | 'text' | 'theta' | 'radius' | 'line' | 'area' | 'trail'
 
 type Scenario = 'plain' | 'aggregate filter' | 'aggregate color' | 'imputed' | 'limited raw' | 'limited aggregate' | 'unique raw' | 'shifted year';
 
-async function open(page: Page, channel: Channel, scenario: Scenario) {
-    await page.goto('/tests/e2e/datasets.html?boxes&vega');
+async function open(page: Page, channel: Channel, scenario: Scenario, pairs?: 'unique' | 'duplicate') {
+    await page.goto('/tests/e2e/datasets.html?boxes&vega' + (pairs ? '&pairs=' + pairs : ''));
     await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('<svg');
     await page.evaluate(({ channel, scenario }) => {
         const having = scenario === 'aggregate filter';
@@ -226,6 +226,36 @@ test('a limited raw path can show its two orders when its projected fields disti
     await expect(rows.filter({ hasText: 'East' })).toHaveCount(2);
     await expect(rows.last().getByRole('cell').last()).toHaveText('2');
 });
+
+for (const pairs of ['unique', 'duplicate'] as const) {
+    test(`a limited raw area verifies ${pairs} pairs even when the host counts cross-combinations first`, async ({ page }) => {
+        await open(page, 'area', 'unique raw', pairs);
+        const area = page.locator('.vega-embed svg .mark-area.role-mark path[aria-label*="Alicia"]');
+        await expect(area).toBeVisible();
+        const before = await page.evaluate(() => window.datasets.queries.length);
+        await area.click();
+        await page.getByText('View Data', { exact: true }).click();
+        if (pairs === 'duplicate') {
+            await expectIncompleteSeries(page, before);
+            return;
+        }
+        const dialog = page.getByRole('dialog');
+        const picker = dialog.getByRole('combobox', { name: 'Matching group' });
+        await expect(picker.locator('option')).toHaveCount(2);
+        const rows = dialog.locator('tbody tr');
+        for (const [index, item, region, total] of [[0, 'Figs', 'East', '16'], [1, 'Limes', 'West', '20']] as const) {
+            if (index) await picker.selectOption({ index });
+            await expect(rows).toHaveCount(1);
+            await expect(rows.first()).toContainText(item);
+            await expect(rows.first()).toContainText(region);
+            await expect(rows.first().getByRole('cell').last()).toHaveText(total);
+        }
+        const queries = await page.evaluate(n => window.datasets.queries.slice(n), before);
+        const checks = queries.filter(q => q.workflow.some(s => s.type === 'view' && s.query.some(v => v.op === 'aggregate' && v.groupBy.length)));
+        expect(checks).toHaveLength(1);
+        expect(checks[0].limit).toBeLessThanOrEqual(5);
+    });
+}
 
 for (const kind of ['tick', 'point'] as const) {
     test(`a limited raw Auto ${kind} with Row count still identifies its source row`, async ({ page }) => {
