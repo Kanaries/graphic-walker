@@ -72,6 +72,12 @@ test('invalid values never extend the channel domain or create a spurious epoch 
         const m = await model(chart(field), data([...invalid, ...valid]));
         for (const scale of [m.colorScale, m.channels.size, m.channels.opacity]) assert.deepEqual(scale!.domain, expected);
         assert.ok(marks(m).slice(0, invalid.length).every(p => p.fill === '#c8cdd6' && p.size === 44 && p.opacity == null));
+        if (field.scale === 'time') {
+            for (const p of marks(m).slice(0, invalid.length)) {
+                assert.ok(p.tooltip!.includes('Date: ' + m.format.words.missing));
+                assert.doesNotMatch(p.tooltip!, /NaN|Invalid Date/);
+            }
+        }
         const empty = await model(chart(field), data(invalid));
         assert.deepEqual(empty.legends, []);
         assert.equal(marks(empty).length, invalid.length);
