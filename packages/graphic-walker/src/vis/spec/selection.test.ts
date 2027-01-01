@@ -1,7 +1,7 @@
 import type { IViewField } from '../../interfaces';
 import { toVegaSpec } from '../../lib/vega';
-import { initEncoding } from '../../utils/save';
-import { imputedPathMember, restoreSelection, scopeMark, selectedMark, selectionProjection } from './selection';
+import { emptyVisualConfig, initEncoding } from '../../utils/save';
+import { imputedPathMember, indexPathRows, pathSelection, restoreSelection, scopeMark, selectedMark, selectionProjection } from './selection';
 
 test('selection aliases never replace existing fields or normalize similar ids', () => {
     const projection = selectionProjection(['a.b', 'a..b', '__gw_selected_1', 'a.b'], [{ __gw_selected_0: 'reserved' }]);
@@ -96,5 +96,35 @@ describe('Vega path selections', () => {
 
     test('a separate vertex mark keeps its individual observation', () => {
         expect(scopeMark(point, 'symbol', encodings, true)).toEqual(point);
+    });
+
+    test('only real path members point back to pre-transform rows in their actual drawn order', () => {
+        const config = { ...emptyVisualConfig, geoms: ['area'], limit: 3 };
+        const rows = [point, { ...point, date: '2024-01-06', __gw_path_row: 999 }, { ...point, date: '2024-01-07' }];
+        expect(indexPathRows(rows, encodings, { ...config, limit: -1 })).toBeUndefined();
+        expect(indexPathRows(rows, encodings, { ...config, geoms: ['point'] })).toBeUndefined();
+        const indexed = indexPathRows(rows, encodings, config)!;
+        const [a, b, c] = indexed.data;
+        expect(b.__gw_path_row).toBe(999);
+        expect(indexed.members([
+            { datum: { _impute: true } }, { datum: { ...b, date: Date.UTC(2024, 0, 6) } },
+            { datum: c, defined: false }, { datum: a },
+        ])).toEqual([rows[1], rows[0]]);
+        expect(indexed.members([{ datum: a }, { datum: {} }])).toEqual([]);
+        expect(point).not.toHaveProperty('__gw_path_row_');
+    });
+
+    test('Shift toggles keep the path associated with the first remaining Vega tuple', () => {
+        const select = pathSelection(['id'], { id: 'orders.name' });
+        const a = { values: [undefined] };
+        const b = { values: ['B'] };
+        const first = [{ datum: { _impute: true } }, { datum: { id: 'A' } }];
+        const second = [{ datum: { id: 'B' } }];
+        const initial = select([a], first[0].datum, first);
+        expect(initial?.member).toEqual({ 'orders.name': 'A' });
+        expect(select([a, b], second[0].datum, second)).toBe(initial);
+        expect(select([a], second[0].datum, second)).toBe(initial);
+        expect(select([b], first[0].datum, first)?.items).toBe(second);
+        expect(select([{ values: ['C'] }], first[0].datum, first)).toBeUndefined();
     });
 });
