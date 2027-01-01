@@ -255,7 +255,7 @@ function omit(counts: AxisCounts, raw: unknown) {
 // range uses the full facet intersection as its identity, including for zoom.
 // The ranges are read from the records once. What comes back places the ticks for the sizes the
 // slots have at that moment, and is called again whenever the slots are resized.
-function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], omissions: Map<string, AxisCounts>, zoom?: Zoom): () => void {
+function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], omissions: Map<string, AxisCounts>, zoom?: Zoom, source?: AxisLayout): () => void {
     const set = plan.spec.scaleScope;
     const scope = (typeof set === 'object' ? set[axis === 'x' ? 'columns' : 'rows'] : set) ?? 'shared';
     const keyOf = (leaf: AxisLeaf) => {
@@ -263,6 +263,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         return scope === 'independent' ? leaf.id : scope === 'prefix' ? JSON.stringify([id, pathKey(layout.axis, leaf.path.slice(0, 1))]) : id;
     };
     const local = scope === 'pane';
+    const inherited = !local && source ? new Map(source.leaves.map(leaf => [leaf.scale?.key, leaf.scale])) : undefined;
     const slot = axis === 'x' ? 'xAxis' : 'yAxis';
     const targets: { leaf: AxisLeaf; key: string; pane?: Pane }[] = [];
     if (!local) for (const leaf of layout.leaves) {
@@ -389,7 +390,14 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const { to, from } = warp(boxes ? type : undefined, min);
         const sorted = [...positions.get(key) ?? []].filter(v => type !== 'log' || (negative ? v < 0 : v > 0)).sort((a, b) => a - b);
         let step: number | undefined;
-        for (let i = 1; i < sorted.length; i++) step = Math.min(step ?? Infinity, to(sorted[i]) - to(sorted[i - 1]));
+        if (boxes && sorted.length > 1) {
+            // Box widths encode Size, not the distance between neighbours. Use
+            // the average projected gap so a close pair (even float noise)
+            // cannot collapse every distribution. Centers stay at their values.
+            step = (to(sorted[sorted.length - 1]) - to(sorted[0])) / (sorted.length - 1);
+        } else {
+            for (let i = 1; i < sorted.length; i++) step = Math.min(step ?? Infinity, to(sorted[i]) - to(sorted[i - 1]));
+        }
         // A lone group offset from zero needs space on both sides as well as
         // a finite step to keep the combined width of its boxes inside that space.
         if (boxes && sorted.length === 1 && min < max && !time) step = to(max) - to(min);
@@ -448,6 +456,13 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // The range the data asks for, and in its place the one the viewer zoomed or panned to.
         // A zoom in values such as [10, 20] cannot be reused for shares in [0, 1].
         const id = shared.has(key) ? `${axis}|share|${key}` : `${axis}|${key}`;
+        // An exported cell can have fewer valid positions than the original shared
+        // axis. Reuse its domain and step, but choose ticks for this image's size.
+        const original = inherited?.get(id);
+        if (original) {
+            [min, max] = original.full ?? original.domain;
+            step = original.step;
+        }
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
         if (zoomed && zoomed.every(valid) && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
@@ -743,20 +758,37 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         panes.push(pane);
         paneIndex.set(id, pane);
     }
-    if (boxSlotCount > 1 && rows.leaves.length && columns.leaves.length) {
+    const floors = leafFloors(spec);
+    if (boxSlotCount > 0 && rows.leaves.length && columns.leaves.length) {
         // Give dense groups room in the default layout. Explicit band sizes and fit requests still win.
         const flat = valueAxis('boxplot', columns.leaves[0]?.branch.position, rows.leaves[0]?.branch.position) === 'x';
         const axis = flat ? rows : columns;
         const slot = spec.size ? metrics.sizedBoxSlotMin : metrics.boxSlotMin;
-        // Automatic expansion alone must not take the worksheet beyond an exportable canvas.
-        const minimum = Math.min(Math.ceil(boxSlotCount * slot / metrics.barFill), Math.floor(16_000 / axis.leaves.length));
-        const dimensions = axis.leaves[0].kind === 'continuous' ? spec.pane : spec.band;
-        if ((flat ? dimensions?.height : dimensions?.width) === undefined && axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
+        const continuous = axis.leaves[0].kind === 'continuous';
+        const dimensions = continuous ? spec.pane : spec.band;
+        if ((flat ? dimensions?.height : dimensions?.width) === undefined) {
+            // A continuous leaf contains multiple distributions. Allocate the same
+            // minimum per position as a band and carry it through auto stretch.
+            let groups = 1;
+            if (continuous) for (const pane of panes) {
+                const field = (flat ? pane.row : pane.column).branch.position;
+                if (!field) continue;
+                const positions = new Set<number>();
+                for (const m of pane.marks) if (m.box) positions.add(positionValue(field, m.record));
+                groups = Math.max(groups, positions.size);
+            }
+            const pad = continuous ? metrics.scalePadStart + metrics.scalePadEnd : 0;
+            // Automatic expansion alone must not take the worksheet beyond an exportable canvas.
+            const minimum = Math.min(Math.ceil(groups * boxSlotCount * slot / metrics.barFill + pad), Math.floor(16_000 / axis.leaves.length));
+            if (axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
+            const key = flat ? 'row' : 'column';
+            if (continuous) floors[key] = Math.max(floors[key], minimum);
+        }
     }
     const warnings: WorksheetWarning[] = [];
     if (spec.mark === 'arc') placeArcs(spec, panes, warnings);
-    const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom);
-    const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom);
+    const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom, source?.columns);
+    const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom, source?.rows);
     const scales = () => { scaleColumns(); scaleRows(); };
     scales();
     // A color range comes from the complete result, like an axis range.
@@ -820,7 +852,6 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     if (target && stretch && columns.leaves.length && rows.leaves.length) {
         const { width: windowWidth, height: windowHeight } = target;
         const pie = spec.mark === 'arc', wide = stretch !== 'height', tall = stretch !== 'width';
-        const floors = leafFloors(spec);
         // Pies are squares, so they only grow when both directions may.
         const grows = pie ? stretch === 'both' : true;
         // A sheet that does not fit one way gets a scroll bar, which takes room from the other way.
