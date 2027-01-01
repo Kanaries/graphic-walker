@@ -148,3 +148,19 @@ test.each(['bar', 'area'] as const)('%s with non-linear value scale keeps indivi
     expect(items.filter(p => p.selection)).toHaveLength(5);
     expect(items.every(p => !p.path?.match(/NaN|Infinity/))).toBe(true);
 });
+
+test.each([true, false])('a missing duplicate does not cut a raw area at a populated date, horizontal = %s', async horizontal => {
+    const axes = horizontal ? { columns: [sales], rows: [date] } : { columns: [date], rows: [sales] };
+    const c = chart(axes, { geoms: ['area'], defaultAggregated: false });
+    const point = (month: number, Sales: number | null) => ({ Date: Date.UTC(2024, month, 1), Sales });
+    const first = point(0, 10), missing = point(0, null), last = point(1, 15);
+    for (const rows of [[first, missing, last], [missing, first, last]]) {
+        const { model, csv } = await drawn(c, rows);
+        const items = scene(model);
+        expect(items.filter(p => p.selection)).toHaveLength(2);
+        expect(items.filter(p => p.kind === 'shape')).toHaveLength(1);
+        expect(csv[0].split('\n')).toHaveLength(4);
+    }
+    const gap = await drawn(c, [first, point(1, null), point(2, 15)]);
+    expect(scene(gap.model).filter(p => p.kind === 'shape')).toHaveLength(0);
+});

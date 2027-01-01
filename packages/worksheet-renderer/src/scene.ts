@@ -8,7 +8,7 @@ import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
-import { memberLabel as labelMember, positionValue, timeLabel } from './time';
+import { memberLabel as labelMember, periodEnd, positionValue, timeLabel } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
@@ -109,7 +109,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
-    // Dates and aggregate positions use narrow bars. Other continuous fields reserve a share of
+    // Exact timestamps and aggregate positions use narrow bars. Other continuous fields reserve a share of
     // the smallest gap between positions so every pane on the same scale gets the same width.
     const barAt = (leaf: AxisLeaf, slots = 1) => {
         if (spec.mark === 'bar' && (leaf.branch.position?.aggregate || leaf.branch.position?.scale === 'time')) return metrics.aggregateBarWidth;
@@ -454,6 +454,23 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
                 // A thickness set in px may not spill over the member's own step.
                 const thick = (full: number, step: number) => sized && sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * slim;
+                // A drilled date represents a period. Use its calendar boundary, even if
+                // adjacent periods are missing or have different lengths.
+                const across = lengthAxis === 'x' ? yField : xField;
+                const unit = across?.display === 'continuous' && across.scale === 'time' ? across.timeUnit : undefined;
+                let periodWidth: number | undefined;
+                if (unit) {
+                    const horizontal = lengthAxis === 'x';
+                    const end = periodEnd(horizontal ? yValue : xValue, unit);
+                    if (Number.isFinite(end)) {
+                        const far = horizontal ? py(rowLeaf, end) : px(columnLeaf, end);
+                        const near = horizontal ? y : x;
+                        const span = Math.max(1, Math.abs(far - near) - 1);
+                        periodWidth = thick(span, span);
+                        if (horizontal) y = (near + far) / 2;
+                        else x = (near + far) / 2;
+                    }
+                }
                 // The far end of the bar is rounded where the theme asks for it.
                 const round = ink.barRadius ?? 0;
                 // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a
@@ -467,14 +484,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const logBase = type === 'log' && mark.start === 0;
                 if (logBase && (domain[0] < 0 ? mark.end > domain[1] : mark.end < domain[0])) continue;
                 if (lengthAxis === 'x') {
-                    const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end), thickness = thick(yContinuous ? barAt(rowLeaf) : Math.max(1, rowLeaf.size * metrics.barFill), rowLeaf.size);
+                    const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end), thickness = periodWidth ?? thick(yContinuous ? barAt(rowLeaf) : Math.max(1, rowLeaf.size * metrics.barFill), rowLeaf.size);
                     const width = Math.max(.5, Math.abs(b - a));
                     bar(logBase && !forward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
                     if (label) write(label, labelWidth, piled ? [fits && { x: (a + b) / 2, y: y + 4, align: 'center', fill: inkOn(color) }]
                         : [{ x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' }, fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) }]);
                 } else {
-                    const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end), thickness = thick(xContinuous ? barAt(columnLeaf) : Math.max(1, columnLeaf.size * metrics.barFill), columnLeaf.size);
+                    const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end), thickness = periodWidth ?? thick(xContinuous ? barAt(columnLeaf) : Math.max(1, columnLeaf.size * metrics.barFill), columnLeaf.size);
                     const height = Math.max(.5, Math.abs(b - a));
                     // At an automatic zero baseline the half-pixel hit target
                     // must extend into the plotting range to survive clipping.
@@ -566,6 +583,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         vertices.push({ ...points[0], ...pos, bx: pos.x, by: pos.y, order, missing: false, size: NaN, alpha: NaN });
                     }
                 }
+            }
+            // A repeated position is a gap only when every observation there is missing.
+            if (isArea && points.some(p => p.missing)) {
+                const populated = new Set(points.filter(p => !p.missing).map(p => p.order));
+                vertices = vertices.filter(p => !p.missing || !populated.has(p.order));
             }
             vertices.sort((a, b) => a.order - b.order);
             // A missing value ends the current segment; the next valid point starts a new one.
