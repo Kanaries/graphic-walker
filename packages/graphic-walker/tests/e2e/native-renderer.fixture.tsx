@@ -157,6 +157,19 @@ if (params.has('dates')) {
     }
 }
 
+if (params.has('bin-visual')) {
+    const bin = dimension('Bin', {
+        semanticType: 'ordinal', computed: true,
+        expression: { op: 'bin', as: 'Bin', num: 10, params: [{ type: 'field', value: 'Sales' }] },
+    });
+    dimensions.push(bin);
+    byId.set(bin.fid, bin);
+    data.forEach((row, i) => {
+        row.Category = 'ABCDEFG'[i];
+        row.Sales = [0, 10, 77, 100, 10, 77, null][i];
+    });
+}
+
 if (params.has('mixed-measures')) {
     const fields: IViewField[] = [
         { ...measure('Customer'), semanticType: 'nominal', aggName: 'distinctCount' },

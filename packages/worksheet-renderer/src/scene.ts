@@ -428,7 +428,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const paneFill = pane.members?.color || pane.domains?.color
             ? fillOf(colorField, pane.members?.color ?? model.colors, paneColor(model.colorScale, pane), pane.palette ? { ...ink, category: pane.palette } : ink, cells)
             : fill;
-        const paneSize = paneChannel('size', sizeScale, pane);
+        const paneSize = paneChannel('size', sizeScale, pane, spec);
+        // Graphic Walker keeps bars with a valid category and quantity even
+        // when a visual bin is absent. The fallback is independent of its range.
+        const binSize = spec.size && spec.instances[spec.size].scale === 'bin';
+        const defaultAlpha = spec.mark === 'bar' && spec.opacity && spec.instances[spec.opacity].scale === 'bin' ? .96 : 1;
         // Fit the whole set to the cell, not to the scrolling window or each size
         // individually. Reserve the outer corners of stroked shapes, too.
         const largest = pane.marks[0]?.symbolSize;
@@ -591,7 +595,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const sizeLevel = paneSize && mark.symbolSize === undefined ? level(paneSize, record, true) : NaN;
             const sized = Number.isFinite(sizeLevel);
             const opacityLevel = paneOpacity ? level(paneOpacity, record) : NaN;
-            const alpha = !Number.isFinite(opacityLevel) ? 1 : opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, opacityLevel))) : opacityAt(opacityLevel);
+            const alpha = !Number.isFinite(opacityLevel) ? defaultAlpha : opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, opacityLevel))) : opacityAt(opacityLevel);
             const shapeIndex = paneShape ? memberIndex(paneShape, record[resultKey(paneShape.field)] as Value) : -1;
             const symbol = shapeIndex < 0 ? undefined : shapes[shapeIndex % shapes.length];
             const label = labelField && !mark.outlier ? labelOf(record) : '';
@@ -750,7 +754,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (!Number.isFinite(mark.start) || !Number.isFinite(mark.end)) continue;
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
                 // A thickness set in px may not spill over the member's own step.
-                const thick = (full: number, step: number) => sized && sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * slim;
+                const thick = (full: number, step: number) => !sized && binSize ? Math.min(step, metrics.aggregateBarWidth)
+                    : sized && sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * slim;
                 const horizontal = lengthAxis === 'x';
                 const across = horizontal ? rowLeaf : columnLeaf;
                 const bin = horizontal ? yBin : xBin;
@@ -1278,8 +1283,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 }
                 else if (block.channel === 'size') {
                     const size = spec.mark === 'circle' || pointLegend
-                        ? areaAt(entry.level) * Math.min(1, 256 / Math.max(areaAt(0), areaAt(1)))
-                        : (4 + 14 * entry.level) ** 2 * Math.PI / 4;
+                        ? Math.min(256, areaAt(entry.level) * Math.min(1, 256 / Math.max(areaAt(0), areaAt(1))))
+                        : (4 + 14 * Math.min(1, Math.max(0, entry.level))) ** 2 * Math.PI / 4;
                     items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size, fill: ink.muted });
                 } else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
                 else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(pointLegend && !ink.pointFilled ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
