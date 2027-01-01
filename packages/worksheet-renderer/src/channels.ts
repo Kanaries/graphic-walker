@@ -1,10 +1,11 @@
 import { valueKey } from './keys';
-import { resultKey, type FieldInstance, type Row, type Value } from './types';
+import { positionValue } from './time';
+import type { FieldInstance, Row, Value } from './types';
 import { position, type ScaleType } from './warp';
 
 /**
- * Shape always uses a set of distinct members. Size and opacity use members for dimensions
- * and a numeric range for measures. Both come from the complete result, like an axis range.
+ * Shape has members. For size and opacity, a discrete field has members, ranked in value order; a
+ * continuous field has a range. Both come from the complete result, like an axis range.
  */
 export interface ChannelScale {
     field: FieldInstance;
@@ -41,8 +42,7 @@ export function level(scale: ChannelScale, record: Row, fromZero = false): numbe
         const index = memberIndex(scale, record[resultKey(scale.field)]);
         return index < 0 ? NaN : memberLevel(scale, index);
     }
-    const raw = record[resultKey(scale.field)];
-    return raw == null ? NaN : levelOf(scale, Number(raw), fromZero);
+    return levelOf(scale, positionValue(scale.field, record), fromZero);
 }
 /** An explicit output range includes both endpoints, or its midpoint for a single category. */
 export function memberLevel(scale: ChannelScale, index: number) {
@@ -52,13 +52,18 @@ export function memberLevel(scale: ChannelScale, index: number) {
 export function levelOf(scale: ChannelScale, value: number, fromZero = false): number {
     if (!Number.isFinite(value) || !scale.domain) return NaN;
     let [low, high] = scale.domain;
-    // A log scale has no zero to measure from.
-    if (fromZero && !scale.fixed && scale.type !== 'log') {
+    // Dates run from the first instant, and a log scale has no zero to measure from.
+    if (fromZero && scale.field.scale !== 'time' && !scale.fixed && scale.type !== 'log') {
         if (low >= 0) low = 0;
-        else if (high <= 0) [low, high] = [0, low];
+        else if (high <= 0) {
+            // A dimension increases in value order. A measure shows magnitude.
+            if (scale.field.dimension) high = 0;
+            else [low, high] = [0, low];
+        }
     }
-    // A range of one value puts everything at the top.
-    return high === low ? 1 : Math.min(1, Math.max(0, position([low, high], value, scale.type)));
+    // A constant dimension lies at the midpoint. A single measure keeps its full size.
+    if (high === low) return scale.field.dimension || scale.field.scale === 'time' ? .5 : 1;
+    return Math.min(1, Math.max(0, position([low, high], value, scale.type)));
 }
 const indices = new WeakMap<ChannelScale, Map<string, number>>();
 export function memberIndex(scale: ChannelScale, value: Value): number {

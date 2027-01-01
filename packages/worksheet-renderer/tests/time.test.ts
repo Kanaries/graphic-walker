@@ -184,3 +184,65 @@ for (const horizontal of [false, true]) {
         }
     });
 }
+
+for (const horizontal of [true, false]) {
+    test(`date stack labels keep their space and drilled categorical cells use real periods, horizontal = ${horizontal}`, async () => {
+        const rows = [0, 1, 3].flatMap(i => ['a', 'b'].map(segment => ({ date: Date.UTC(2024, i, 1), segment, value: 10 })));
+        const bars: WorksheetSpec = { ...base, mark: 'bar', color: 'segment', text: 'sum', pane: { width: 380, height: 380 },
+            rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date') };
+        const exact = fullScene(await model(bars, rows)).items;
+        assert.equal(exact.filter(p => p.layer === 'body' && p.kind === 'text' && p.text === '10').length, 6);
+        for (const other of [field('segment'), { kind: 'empty' as const }]) {
+            const chart = await model({ ...bars, color: undefined, text: undefined, instances: { ...instances, date: { ...instances.date, timeUnit: 'month' } },
+                rows: horizontal ? field('date') : other, columns: horizontal ? other : field('date') }, rows);
+            const cells = fullScene(chart).items.filter(p => p.selection && p.kind === 'rect');
+            assert.equal(cells.length, other.kind === 'empty' ? 3 : 6);
+            assert.ok(cells.every(p => (horizontal ? p.height! : p.width!) > 60));
+            assert.deepEqual(horizontal ? chart.panes[0].yDomain : chart.panes[0].xDomain, [rows[0].date, Date.UTC(2024, 4, 1)]);
+        }
+    });
+}
+
+test('zero-length date bars stay selectable on either side of zero in both orientations', async () => {
+    for (const horizontal of [true, false]) for (const value of [-10, 10]) {
+        const spec: WorksheetSpec = { ...base, mark: 'bar', rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date') };
+        const m = await model(spec, [{ date: 0, value: 0 }, { date: day, value }]);
+        const bars = fullScene(m).items.filter(item => item.selection);
+        assert.equal(bars.length, 2);
+        const zero = bars.find(b => b.selection!.values.date === 0)!;
+        assert.equal(horizontal ? zero.width : zero.height, .5);
+    }
+});
+
+test('unlabelled daily bars fit within the smallest gap on a dense time axis', async () => {
+    const spec: WorksheetSpec = { ...base, mark: 'bar', rows: field('sum'), columns: field('date'), pane: { width: 800 } };
+    const m = await model(spec, Array.from({ length: 365 }, (_, i) => ({ date: i * day, value: 1 })));
+    const bars = fullScene(m).items.filter(item => item.selection).sort((a, b) => a.x - b.x);
+    assert.equal(bars.length, 365);
+    assert.ok(bars.slice(1).every((bar, i) => bar.x >= bars[i].x + bars[i].width!));
+});
+
+test('nearly coincident timestamps cannot collapse other aggregate bars on a long time axis', async () => {
+    for (const horizontal of [false, true]) {
+        const spec: WorksheetSpec = {
+            ...base, mark: 'bar', rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date'),
+        };
+        const m = await model(spec, [0, 1000, 182 * day].map((date, i) => ({ date, value: i + 1 })));
+        const bars = fullScene(m).items.filter(item => item.selection);
+        assert.equal(bars.length, 3);
+        for (const bar of bars) assert.ok((horizontal ? bar.height! : bar.width!) >= 1);
+    }
+});
+
+test('drilled year boundaries keep years below 100 in order and zoom can omit all boundaries', () => {
+    const first = utc('0000-01-01T00:00:00Z');
+    const years = timeScale(first, utc('2024-01-01'), 600, 62, undefined, 'year');
+    assert.equal(years.ticks[0], first);
+    assert.ok(years.ticks.every((t, i) => !i || t > years.ticks[i - 1]));
+    const iso = timeScale(utc('0097-12-01'), utc('0100-01-15'), 600, 62, undefined, 'iso_year');
+    assert.deepEqual(iso.labels, ['98', '99', '100']);
+    assert.ok(iso.ticks.every(t => new Date(t).getUTCDay() === 1));
+    const zoom = timeScale(utc('2024-08-05'), utc('2024-08-12'), 400, 62, undefined, 'quarter');
+    assert.deepEqual(zoom.ticks, [utc('2024-08-05')]);
+    assert.deepEqual(zoom.labels, ['2024 Q3']);
+});

@@ -64,6 +64,9 @@ export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: Fi
     // A box plot summarises the quantitative axis when paired with a date.
     // For two numbers or two dates, group by x and summarise y.
     if (mark === 'boxplot' && xContinuous && yContinuous) return y!.scale === 'time' && x!.scale !== 'time' ? 'x' : 'y';
+    // An explicitly identified dimension in an automatic chart (e.g. year)
+    // groups the values of the sole measure. Equal measure values are not a pile of years.
+    if (mark === 'bar' && x?.aggregate && y?.dimension && yContinuous) return 'x';
     if (mark === 'bar' || mark === 'area') {
         if (yContinuous && y!.scale !== 'time') return 'y';
         if (xContinuous && x!.scale !== 'time') return 'x';
@@ -71,6 +74,12 @@ export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: Fi
     }
     if (xContinuous && yContinuous) return y!.aggregate && !x!.aggregate ? 'y' : 'x';
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
+}
+
+/** A line follows the date axis in either orientation. Otherwise order by x
+ * unless x is the only continuous axis. Domain calculation must use this too. */
+export function lineOrderAxis(x?: FieldInstance, y?: FieldInstance): 'x' | 'y' {
+    return x?.display === 'continuous' && (y?.display !== 'continuous' || (y.scale === 'time' && x.scale !== 'time')) ? 'y' : 'x';
 }
 
 /** Query tasks are deduplicated by grain, never by pane. No dependency on Vega. */
@@ -96,10 +105,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     if (spec.text) encodings.push(instance(spec.text, 'Text'));
     for (const [id, role] of [[spec.size, 'Size'], [spec.opacity, 'Opacity']] as const) {
-        if (!id) continue;
-        const f = instance(id, role);
-        if (f.scale === 'time' && f.display === 'continuous') throw new WorksheetValidationError(role === 'Size' ? 'size_date' : 'opacity_date', `${role} takes a dimension or a measure, not a date axis.`);
-        encodings.push(f);
+        if (id) encodings.push(instance(id, role));
     }
     if (spec.shape) {
         const f = instance(spec.shape, 'Shape');
