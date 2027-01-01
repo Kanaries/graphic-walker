@@ -4,7 +4,7 @@ import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
 import { autoMark } from '../../vis/spec/mark';
 import { getMeaAggName } from '../../utils';
-import { shelfFields, viewEncodingKeys } from '../../models/visSpec';
+import { pieFoldEncodings, shelfFields, viewEncodingKeys } from '../../models/visSpec';
 import { getSort } from '../../utils';
 
 type Unsupported = { error: string; message: NonNullable<NativeUnsupported['message']> };
@@ -82,7 +82,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // A previous mark's pills stay in history. Exclude hidden fields before
     // checking for inactive expressions, folds or automatic mark choices.
     const active = {
-        ...chart.encodings,
+        ...pieFoldEncodings(chart),
         ...(!shown.has('details') && { details: [] }),
         ...(geom === 'auto' && { text: [] }),
         // Legacy pies leave axes in history. Only explicit facets should group the query.
