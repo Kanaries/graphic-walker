@@ -5,13 +5,24 @@ import type {} from './native-renderer.fixture';
 
 type Scenario = 'series' | 'facet' | 'having' | 'point' | 'limited aggregate' | 'limited raw' | 'duplicate raw';
 
-async function linePosition(paths: Locator, vertex = false) {
-    return paths.evaluateAll((nodes, vertex) => {
-        const line = (nodes as SVGPathElement[]).sort((a, b) => b.getTotalLength() - a.getTotalLength())[0];
-        const frame = line.closest('svg')!.getBoundingClientRect();
-        const p = line.getPointAtLength(line.getTotalLength() * (vertex ? 1 : 0.5)).matrixTransform(line.getScreenCTM()!);
-        return { x: Math.round(p.x) - frame.x, y: Math.round(p.y) - frame.y };
-    }, vertex);
+async function linePosition(paths: Locator, count = 1, vertex = false) {
+    // A redraw can detach paths between Playwright resolving the locator and measuring the line.
+    let position: { x: number; y: number } | null;
+    await expect.poll(async () => {
+        position = await paths.evaluateAll((nodes, { count, vertex }) => {
+            if (nodes.length !== count || nodes.some(node => !node.isConnected)) return null;
+            const line = (nodes as SVGPathElement[]).sort((a, b) => b.getTotalLength() - a.getTotalLength())[0];
+            const svg = line.ownerSVGElement;
+            const matrix = line.getScreenCTM();
+            const length = line.getTotalLength();
+            if (!svg || !matrix || !(length > 0)) return null;
+            const frame = svg.getBoundingClientRect();
+            const p = line.getPointAtLength(length * (vertex ? 1 : 0.5)).matrixTransform(matrix);
+            return { x: Math.round(p.x) - frame.x, y: Math.round(p.y) - frame.y };
+        }, { count, vertex });
+        return position;
+    }, { message: `Expected ${count} attached line paths with measurable geometry` }).not.toBeNull();
+    return position!;
 }
 
 async function clickLine(page: Page, renderer: 'svg' | 'canvas', scenario: Scenario) {
@@ -38,9 +49,10 @@ async function clickLine(page: Page, renderer: 'svg' | 'canvas', scenario: Scena
     }, scenario);
     const sheet = page.getByTestId('worksheet-scroll');
     const paths = sheet.locator('svg .mark-path.role-mark path[stroke][d*="L"]');
-    await expect(paths).toHaveCount(scenario === 'facet' ? 2 : 1);
+    const lineCount = scenario === 'facet' ? 2 : 1;
+    await expect(paths).toHaveCount(lineCount);
     // Reuse the SVG segment coordinates on the Canvas rendering of the same chart.
-    const position = await linePosition(paths, scenario === 'point');
+    const position = await linePosition(paths, lineCount, scenario === 'point');
     if (renderer === 'canvas') {
         await page.evaluate(() => {
             const chart: IChart = JSON.parse(window.datasets.save());
