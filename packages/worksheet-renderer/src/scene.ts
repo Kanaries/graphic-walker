@@ -1,4 +1,4 @@
-import { continuousColor, fillOf, labelInk, lightTheme, type Theme } from './color';
+import { continuousColor, fillOf, isTransparent, labelInk, lightTheme, type Theme } from './color';
 import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, shapes, symbolArea, thicknessShare, tickLength } from './channels';
 import { trailPath } from './trail';
 import { binTextRoom, markFontSize, markText } from './text';
@@ -559,6 +559,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         type Cell = { x: number; y: number; width: number; height: number; color: string;
             label: string; labelWidth: number; extra: Partial<Primitive> };
         const cellsToPaint: Cell[] = [];
+        // An omitted palette member can still have a useful label. Reserve
+        // space for the painted cells first, regardless of the drawing order.
+        const emptyLabels: { value: string; width: number; spots: Spot[] }[] = [];
+        const writeCell = (color: string, value: string, width: number, spots: Spot[]) => {
+            if (isTransparent(color)) emptyLabels.push({ value, width, spots });
+            else write(value, width, spots);
+        };
         for (const mark of pane.marks) {
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
@@ -896,11 +903,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const share = sized ? 0.3 + 0.7 * sizeLevel : 1;
                 const width = xSpan?.size ?? (xBin?.width ?? (xContinuous ? 10 : columnLeaf.size - 1)) * share;
                 const height = ySpan?.size ?? (yBin?.width ?? (yContinuous ? 10 : rowLeaf.size - 1)) * share;
-                // Draw the smaller of two nested rectangles last so both can
-                // be picked. Keep query and selection order unchanged.
-                const paint = xSpan || ySpan ? { ...extra, zindex: -width * height } : extra;
-                bar(x - width / 2, y - height / 2, width, height, color, paint);
-                if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                // Vega visits unranked marks first, then nonzero z-indices in
+                // increasing order. Keep unfilled hits behind painted marks.
+                // Within each set the smaller nested interval stays on top.
+                const empty = alpha === 0 || isTransparent(color);
+                const area = xSpan || ySpan ? width * height : 0;
+                const zindex = empty ? -(1 + area) : 1 / (1 + area);
+                bar(x - width / 2, y - height / 2, width, height, color, { ...extra, zindex });
+                if (label && alpha !== 0 && width >= labelWidth + 4 && height >= 12) {
+                    writeCell(color, label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                }
             } else if (joined) {
                 // A path width is a length, but a symbol size is an area. Keep a
                 // visible margin around the path and outline the symbol against it.
@@ -962,9 +974,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const overlapping = xContinuous && yContinuous && !(binX && binY);
             // Keep transparent hit targets behind visible rectangles. The
             // smallest visible bar owns the label and pointer at their overlap.
-            if (paneSize || paneOpacity || xContinuous && yContinuous) cellsToPaint.sort((a, b) => {
-                if ((a.extra.opacity === 0) !== (b.extra.opacity === 0)) return a.extra.opacity === 0 ? -1 : 1;
-                return b.width * b.height - a.width * a.height;
+            const byArea = paneSize || paneOpacity || xContinuous && yContinuous;
+            const empty = (cell: Cell) => cell.extra.opacity === 0 || isTransparent(cell.color);
+            if (byArea || cellsToPaint.some(empty)) cellsToPaint.sort((a, b) => {
+                const priority = Number(empty(b)) - Number(empty(a));
+                return priority || (byArea ? b.width * b.height - a.width * a.height : 0);
             });
             const top = new Map<string, Cell>();
             const stacks = new Map<number, Map<Cell, Spot[]>>();
@@ -1004,19 +1018,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             for (const exposed of stacks.values()) for (const [cell, spots] of exposed) {
                 const fill = inkOn(cell.color);
-                write(cell.label, cell.labelWidth, spots.map(spot => ({ ...spot, fill })));
+                writeCell(cell.color, cell.label, cell.labelWidth, spots.map(spot => ({ ...spot, fill })));
             }
             for (const { x, y, width, height, color, label, labelWidth } of top.values()) {
                 if (!label) continue;
                 if (width >= labelWidth + 4 && height >= 12) {
-                    write(label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                    writeCell(color, label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
                 } else if (xContinuous && !yContinuous) {
-                    write(label, labelWidth, [{ x: x + width / 2 + 4, y: y + 4, align: 'left' }, { x: x - width / 2 - 4, y: y + 4, align: 'right' }]);
+                    writeCell(color, label, labelWidth, [{ x: x + width / 2 + 4, y: y + 4, align: 'left' }, { x: x - width / 2 - 4, y: y + 4, align: 'right' }]);
                 } else if (yContinuous && !xContinuous) {
-                    write(label, labelWidth, [{ x, y: y - height / 2 - 4, align: 'center' }, { x, y: y + height / 2 + 13, align: 'center' }]);
+                    writeCell(color, label, labelWidth, [{ x, y: y - height / 2 - 4, align: 'center' }, { x, y: y + height / 2 + 13, align: 'center' }]);
                 }
             }
         }
+        for (const { value, width, spots } of emptyLabels) write(value, width, spots);
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
         const areaOpacity = stack ? 0.85 : 0.5;
         let neighbors: ReturnType<typeof areaNeighbors> | undefined;
