@@ -129,3 +129,10 @@ test('an inactive aggregate expression preserves the editor sort direction witho
     expect(sent[0].workflow.at(-1)).toEqual({ type: 'sort', by: ['Sales', 'Cost'], sort: 'ascending' });
     expect(csv[0]).toContain('East,B,1,5');
 });
+
+test('a text chart ranks records by the color measure before Text, independently of member order', async () => {
+    const c = chart({ columns: [{ ...dim('Cat'), sort: 'ascending' }], text: [mea('Sales')], color: [mea('Cost')] }, { geoms: ['text'], limit: 1 });
+    const { sent, marks } = await drawn(c, orders);
+    expect(sent[0].workflow.at(-1)).toEqual({ type: 'sort', by: ['__ws_color', '__ws_text'], sort: 'ascending' });
+    expect(marks.map(m => m.Cat)).toEqual(['B']);
+});

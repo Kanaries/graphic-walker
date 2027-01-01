@@ -279,12 +279,15 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // themselves to active measures. A limit must not change the member ranking.
     const direction = getSort(chart.encodings);
     if (direction !== 'none') {
-        const [by, ...thenBy] = visible.flatMap((shelf) => {
+        const keys = visible.flatMap((shelf) => {
             if (shelf === 'columns' || shelf === 'rows') return (shelf === 'columns' ? columns : rows).values.map((f) => f.id);
             if (shelf === 'details') return detail.filter((_, i) => isMeasure(encodings.details[i]));
             const id = shelf === 'theta' ? 'angle' : shelf;
             return instances[id]?.display === 'continuous' && encodings[shelf]?.[0]?.analyticType === 'measure' ? [id] : [];
         });
+        // The editor appends the source measures of a fold after the ordinary measures.
+        if (fold) keys.sort((a, b) => Number(instances[a].field === MEA_VAL_ID) - Number(instances[b].field === MEA_VAL_ID));
+        const [by, ...thenBy] = keys;
         if (by) ranked = { by, ...(thenBy.length ? { thenBy } : {}), direction };
     }
     for (const [own, other] of [[rows, columns], [columns, rows]] as const) {
