@@ -1,5 +1,5 @@
 import { continuousColor, fillOf, isTransparent, labelInk, lightTheme, type Theme } from './color';
-import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, pointArea, shapes, thicknessShare } from './channels';
+import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, shapes, symbolArea, thicknessShare, tickLength } from './channels';
 import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { isBin, isStructured, valueKey } from './keys';
@@ -284,7 +284,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const opacityRange = opacityScale?.range;
     const pointView = spec.views?.flat().find(view => view.mark === 'point');
     const pointRange = pointView?.sizeRange ?? sizeScale?.range;
-    const areaAt = (level: number, range = pointRange) => range ? Math.max(1, inRange(range, level)) : pointArea(level);
+    const areaAt = (level: number) => symbolArea(level, pointRange);
     // Fit an explicit pixel range into a slot without mapping all large sizes to one width.
     const fitSize = (step: number, t: number, range: [number, number]) => {
         const low = Math.min(...range), high = Math.max(...range);
@@ -429,6 +429,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             ? fillOf(colorField, pane.members?.color ?? model.colors, paneColor(model.colorScale, pane), pane.palette ? { ...ink, category: pane.palette } : ink, cells)
             : fill;
         const paneSize = paneChannel('size', sizeScale, pane);
+        // Fit the whole set to the cell, not to the scrolling window or each size
+        // individually. Reserve the outer corners of stroked shapes, too.
+        const largest = pane.marks[0]?.symbolSize;
+        const side = Math.min(pane.column.size, pane.row.size);
+        const hollow = spec.mark === 'point' && !ink.pointFilled;
+        const stroke = Math.min(ink.pointStrokeWidth ?? 1.5, largest ? side / 4 : Infinity);
+        const capacity = spec.mark === 'tick' ? pane.row.size : (side - (hollow ? 2 * stroke : 0)) ** 2;
+        const symbolFit = largest ? Math.min(1, capacity / largest) : 1;
         const paneOpacity = paneChannel('opacity', opacityScale, pane);
         const paneShape = spec.shape ? paneChannel('shape', shapeScale, pane) : undefined;
         // Only values on the same side of zero as the log domain can be drawn.
@@ -587,7 +595,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             const color = paneFill(record);
             // Where the record sits on size and opacity. Without a value there it keeps the default look.
-            const sizeLevel = paneSize ? level(paneSize, record, true) : NaN;
+            const sizeLevel = paneSize && mark.symbolSize === undefined ? level(paneSize, record, true) : NaN;
             const sized = Number.isFinite(sizeLevel);
             const opacityLevel = paneOpacity ? level(paneOpacity, record) : NaN;
             const alpha = !Number.isFinite(opacityLevel) ? 1 : opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, opacityLevel))) : opacityAt(opacityLevel);
@@ -709,10 +717,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 }
             } else if (spec.mark === 'tick') {
                 // A tick is a short line across its value axis. Between two value axes it stands upright.
-                const length = (leafSize: number, continuous: boolean) => sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
-                    : (continuous ? 14 : Math.max(3, leafSize * metrics.barFill)) * (sized ? thicknessShare(sizeLevel) : 1);
+                const length = (leafSize: number, continuous: boolean) => tickLength(continuous ? 14 : Math.max(3, leafSize * metrics.barFill), sizeLevel, sizeRange);
                 const upright = noAxes || binY || (xContinuous && !(binX && yContinuous));
-                if (upright) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
+                if (mark.symbolSize !== undefined) {
+                    const h = mark.symbolSize * symbolFit, w = Math.min(2, columnLeaf.size);
+                    bar(x - w / 2, y - h / 2, w, h, color, extra);
+                } else if (upright) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
                 else { const w = length(columnLeaf.size, xContinuous); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
                 if (label) write(label, labelWidth, upright ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
             } else if (spec.mark === 'bar' && !noAxes && !lengthAxis) {
@@ -897,13 +907,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     ? [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]
                     : [{ x, y: y - 6, align: 'center' }]);
             } else {
-                // With no axis a line becomes a dot. The line range specifies
-                // its diameter, while a point range measures area.
-                const area = !sized ? 44 : noAxes && spec.mark === 'line' && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) ** 2
-                    : areaAt(sizeLevel, sizeRange);
+                const area = mark.symbolSize !== undefined ? mark.symbolSize * symbolFit : symbolArea(sizeLevel, sizeRange ?? pointRange, noAxes && spec.mark === 'line');
                 const reach = Math.sqrt(area / Math.PI) + 3;
                 // A point is hollow, with a transparent fill so the inside still takes the pointer. A circle is filled.
-                items.push(spec.mark === 'point' && !ink.pointFilled ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: ink.pointStrokeWidth ?? 1.5, ...extra }
+                items.push(hollow ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: stroke, ...extra }
                     : { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: color, ...extra });
                 if (label) write(label, labelWidth, [{ x: x + reach, y: y + 4, align: 'left' }, { x, y: y - reach - 1, align: 'center' }, { x: x - reach, y: y + 4, align: 'right' }]);
             }

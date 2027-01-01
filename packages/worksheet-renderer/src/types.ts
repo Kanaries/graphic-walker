@@ -376,6 +376,8 @@ export interface PaneMark {
      */
     start: number;
     end: number;
+    /** Requested area (length for ticks) of a symbol sharing the single unpositioned cell. */
+    symbolSize?: number;
     /** Inner and outer shares of the radial scale when both polar coordinates are present. */
     radii?: [number, number];
     /** Final polar geometry in turns and pixels, shared by all viewports. */
