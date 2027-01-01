@@ -7,6 +7,12 @@ import { projectedWorkflow, toWorkflow } from '../utils/workflow';
 const virtual = new Set([MEA_KEY_ID, MEA_VAL_ID, COUNT_FIELD_ID]);
 const oneOf = (fid: string, value: unknown[]): IVisFilter => ({ fid, rule: { type: 'one of', value } });
 
+// Both client engines group absent properties with explicit nulls. Recover
+// every contributor to that group without changing raw member filters.
+const groupMembers = (fid: string, values: unknown[]) => oneOf(fid,
+    values.some(value => value == null) ? [...values.filter(value => value != null), null, undefined] : values
+);
+
 export function detailFields(chart: IChart) {
     return getAllFields(chart.encodings).filter(f => f.aggName !== 'expr' && !virtual.has(f.fid));
 }
@@ -101,20 +107,25 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
 
     async function load(): Promise<DetailGroup[]> {
         // Replay only the grouped query, with the same HAVING, ordering and global limit.
-        // Without a limit the host can narrow the grouped result to this box directly.
-        const keys = Array.from(coordinates, ([fid, value]) => oneOf(fid, [value]));
-        const result = await computation(request.limit || !keys.length ? request : {
-            ...request, workflow: [...request.workflow, { type: 'filter', filters: keys }],
+        // Only restrict by grouping fields at the host. Comparing a computed
+        // average or a null with IN on the server can discard a matching box.
+        const keys = [...coordinates.keys()];
+        const filters = keys.filter(fid => groupBy.includes(fid) && coordinates.get(fid) != null)
+            .map(fid => oneOf(fid, [coordinates.get(fid)]));
+        const result = await computation(request.limit || !filters.length ? request : {
+            ...request, workflow: [...request.workflow, { type: 'filter', filters }],
         });
         const tuples = new Map<string, unknown[]>();
         for (const row of result) {
-            if (groupBy.some(fid => row[fid] === undefined) || aggregates.some(({ key }) => row[key] === undefined)) throw new Error('Missing key in grouped result');
-            if (keys.some(({ fid }) => JSON.stringify(row[fid]) !== JSON.stringify(coordinates.get(fid)))) continue;
+            if (groupBy.some(fid => !Object.prototype.hasOwnProperty.call(row, fid)) || aggregates.some(({ key }) => row[key] === undefined)) {
+                throw new Error('Missing key in grouped result');
+            }
+            if (keys.some(fid => JSON.stringify(row[fid] ?? null) !== JSON.stringify(coordinates.get(fid) ?? null))) continue;
             // A hidden measure can pass HAVING even when the observation cannot enter the box.
             const value = row[valueKey];
             if (value === undefined) throw new Error('Missing observation in grouped result');
             if (value === null || !Number.isFinite(temporal ? new Date(value).getTime() : Number(value))) continue;
-            const tuple = missing.map(fid => row[fid]);
+            const tuple = missing.map(fid => row[fid] ?? null);
             tuples.set(JSON.stringify(tuple), tuple);
         }
         if (!tuples.size) return [];
@@ -122,9 +133,9 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         const sets = missing.map((_, i) => new Map(values.map(tuple => [JSON.stringify(tuple[i]), tuple[i]])));
         // Independent IN predicates are exact only if the entire Cartesian product passed.
         if (sets.reduce((count, set) => count * set.size, 1) === tuples.size) {
-            return [{ label: '', computation: rowsFor(missing.map((fid, i) => oneOf(fid, Array.from(sets[i].values())))) }];
+            return [{ label: '', computation: rowsFor(missing.map((fid, i) => groupMembers(fid, Array.from(sets[i].values())))) }];
         }
-        const labels = [...keys.map(f => f.fid), ...missing].map(fid => {
+        const labels = [...keys, ...missing].map(fid => {
             const aggregate = aggregates.find(f => f.key === fid);
             if (aggregate) return aggregate.label;
             const field = fields.find(f => f.fid === fid);
@@ -133,7 +144,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         const fixed = Array.from(coordinates.values());
         return values.map(tuple => ({
             label: [...fixed, ...tuple].map((value, i) => labels[i] + ' = ' + JSON.stringify(value)).join(' · '),
-            computation: rowsFor(missing.map((fid, i) => oneOf(fid, [tuple[i]]))),
+            computation: rowsFor(missing.map((fid, i) => groupMembers(fid, [tuple[i]]))),
         }));
     }
     return { kind: 'groups', load };

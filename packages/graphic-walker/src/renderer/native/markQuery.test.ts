@@ -1,3 +1,5 @@
+import { rowsOf, sourceOf } from '../../../tests/queryHelpers';
+import { runQuery } from '../../computation/engine/query';
 import { markQuery } from '../../../../worksheet-renderer/src/model';
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
 import { detailPlan } from '../../components/dataBoardQuery';
@@ -18,8 +20,10 @@ const orders = [
     { category: 'A', region: 'North', product: 'Plums', sales: 3 },
 ];
 
-async function selections(c: IChart, data: IRow[]) {
-    const { model, sent, around } = await drawn(c, data);
+async function selections(c: IChart, data: IRow[], columnar = false) {
+    const source = columnar && sourceOf(data, ['category', 'region', 'sales'], 2);
+    const query = async (q: IDataQueryPayload) => source ? rowsOf(await runQuery(source, q)) : local(data, q.workflow, q.limit);
+    const { model, sent, around } = await drawn(c, data, query);
     const scene = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
     const marks = scene.items.flatMap(item => item.selection ? [item.selection] : []);
     return Array.from(new Map(marks.map(mark => [mark.id, mark])).values()).map(mark => {
@@ -27,7 +31,7 @@ async function selections(c: IChart, data: IRow[]) {
         const request = { workflow: composeWorkflow(around, c.config.defaultAggregated, payload), limit: payload.limit };
         expect(sent).toContainEqual(request);
         const fields = markFields(mark.predicates, model.plan.spec.fold);
-        const host = jest.fn((q: IDataQueryPayload) => local(data, q.workflow, q.limit));
+        const host = jest.fn(query);
         const plan = detailPlan(c, fields, host, { request, box });
         return { fields, request, box, host, plan };
     });
@@ -120,4 +124,42 @@ test('a null aggregate coordinate is a real box, a missing coordinate cannot exp
     const host = jest.fn();
     expect(detailPlan(c, fields, host, { request, box: invalid }).kind).toBe('missing');
     expect(host).not.toHaveBeenCalled();
+});
+
+test.each([false, true])('a limited box retains sparse JSON properties grouped with null, columnar = %s', async columnar => {
+    const c = chart({ ...base, filters: [], details: [region], color: [mea('sales', 'mean')] },
+        { geoms: ['boxplot'], limit: 100 });
+    const data = [
+        { category: 'A', sales: 10 },
+        { category: 'A', sales: 14 },
+        { category: 'A', region: null, sales: 19 },
+        { category: 'B', region: 'West', sales: 30 },
+    ];
+    const boxes = await selections(c, data, columnar);
+    expect(boxes).toHaveLength(2);
+    for (const { plan, box } of boxes) {
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const [group] = await plan.load();
+        const value = box!.aggregates[0].value;
+        const rows = await group.computation({ workflow: [] });
+        expect(rows).toEqual(value === 30 ? [data[3]] : data.slice(0, 3));
+    }
+});
+
+test('a fractional aggregate stays local when looking up eligible detail groups', async () => {
+    const c = chart({ ...base, filters: [], details: [region], color: [mea('sales', 'mean')] }, { geoms: ['boxplot'] });
+    const data = [
+        ...[10, 10, 11].map(sales => ({ category: 'A', region: 'East', sales })),
+        { category: 'A', region: 'West', sales: 30 },
+    ];
+    const boxes = await selections(c, data);
+    expect(boxes).toHaveLength(2);
+    for (const { plan, host, box } of boxes) {
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const [group] = await plan.load();
+        const filters = host.mock.calls[0][0].workflow.flatMap(step => step.type === 'filter' ? step.filters : []);
+        expect(filters.map(f => f.fid)).toEqual(['category']);
+        const rows = await group.computation({ workflow: [] });
+        expect(rows).toEqual(box!.aggregates[0].value === 30 ? data.slice(3) : data.slice(0, 3));
+    }
 });
