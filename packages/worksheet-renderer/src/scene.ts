@@ -1,4 +1,4 @@
-import { continuousColor, fillOf, labelInk, lightTheme, type Theme } from './color';
+import { continuousColor, fillOf, isTransparent, labelInk, lightTheme, type Theme } from './color';
 import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, shapes, symbolArea, thicknessShare, tickLength } from './channels';
 import { trailPath } from './trail';
 import { binTextRoom, markFontSize, markText } from './text';
@@ -6,10 +6,10 @@ import { position, warp } from './warp';
 import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
-import { boxFields, cartesianStack } from './model';
+import { boxFields, cartesianStack, lineMembers } from './model';
 import { bandIndex, fitMemberText, fitText, headerBounds, visibleRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodBounds, periodEnd, positionValue, timeLabel } from './time';
-import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
+import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Row, type Selection, type Value, type WorksheetModel } from './types';
 
 const cellSide = (leaf: AxisLeaf, group: AxisGroup) => leaf.size - (group.bandRange ? Math.min(1, leaf.size / 2) : 1);
 
@@ -46,6 +46,8 @@ export interface Primitive {
     symbol?: string;
     align?: 'left' | 'center' | 'right'; angle?: number; size?: number; fontSize?: number; fontWeight?: number; opacity?: number;
     selection?: Selection; tooltip?: string;
+    /** A stroke identifies its whole series, independently of the records at its vertices. */
+    seriesSelection?: Selection;
     /** Geometry for a sector and visibility of transparent series hit targets in live SVG. */
     sector?: Sector; aria?: boolean;
 }
@@ -411,8 +413,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // A missing series contributes zero at the previous series' endpoint.
         // Extra vertices belong only to the path, never to the source data.
         const levels = joined && stack && (stack.mode !== 'stack' || (isArea && xContinuous && yContinuous)) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
+        // A line is shared by all positions in one series of one pane. Keep the
+        // facet path but omit the terminal axis members and individual measures.
+        const lineFields = isLine ? distinct([...pane.row.branch.facets, ...pane.column.branch.facets, ...seriesFields]) : [];
+        const lineId = (key: string) => JSON.stringify(['line', pane.id, key]);
         type Vertex = { order: number; x: number; y: number; bx: number; by: number; missing: boolean; positive: boolean; color: string; size: number; alpha: number; hit?: Primitive };
-        const lines = new Map<string, { selected: boolean; transparent: boolean; points: Vertex[] }>();
+        const lines = new Map<string, { selected: boolean; seriesSelected: boolean; record: Row; transparent: boolean; points: Vertex[]; members?: Row[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
@@ -556,6 +562,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         type Cell = { x: number; y: number; width: number; height: number; color: string;
             label: string; labelWidth: number; extra: Partial<Primitive> };
         const cellsToPaint: Cell[] = [];
+        // An omitted palette member can still have a useful label. Reserve
+        // space for the painted cells first, regardless of the drawing order.
+        const emptyLabels: { value: string; width: number; spots: (Spot | false)[] }[] = [];
+        const writeCell = (unpainted: boolean, value: string, width: number, spots: (Spot | false)[]) => {
+            if (unpainted) emptyLabels.push({ value, width, spots });
+            else write(value, width, spots);
+        };
         for (const mark of pane.marks) {
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
@@ -609,7 +622,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const labelWidth = label ? textWidth(label, 10) : 0;
             const keys = mark.box ? groups : mark.outlier ? outlierKeys : dimensions;
             const id = missing ? '' : JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
-            const selected = selecting && state.selected!.has(id);
+            let selected = selecting && state.selected!.has(id);
             let vertex: Vertex | undefined;
             if (joined) {
                 // Follow the data order even when a continuous axis runs backwards.
@@ -619,10 +632,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         levels.set(order, isArea ? { x: bx, y: by } : lengthAxis === 'x' ? { x: px(columnLeaf, mark.start), y } : { x, y: py(rowLeaf, mark.start) });
                     }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
-                    const line = lines.get(key) ?? { selected: false, points: [], transparent: false };
+                    const line = lines.get(key) ?? {
+                        selected: false, transparent: false, seriesSelected: isLine && selecting && state.selected!.has(lineId(key)), record, points: [],
+                        members: isLine && (spec.limit || spec.hasAggregateFilter) ? [] : undefined,
+                    };
+                    selected ||= line.seriesSelected;
                     vertex = { order, x, y, bx, by, missing, positive: mark.end >= mark.start, color, size: sizeLevel, alpha };
                     line.transparent ||= alpha === 0;
                     line.points.push(vertex);
+                    if (!missing) line.members?.push(record);
                     line.selected ||= selected;
                     lines.set(key, line);
                 }
@@ -812,13 +830,18 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const length = Math.max(.5, Math.abs(b - a));
                 // Leave ordinary zero marks at their anchor. Clipped and log axes need the hit target inside.
                 const offset = b < a || (a === b && (clip || type === 'log') && forward !== horizontal) ? a - length : a;
+                // With stacking disabled, a transparent bar can overlap a
+                // painted one. Rank the painted bars above unranked hits
+                // and let them claim their label positions first.
+                const unpainted = alpha === 0 || isTransparent(color);
+                if (!unpainted && (colorField || paneOpacity)) extra.zindex = 1;
                 if (horizontal) {
                     const visible = bar(offset, y - thickness / 2, length, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = b, out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
                     if (label && visible) {
                         const at = piled ? (a + b) / 2 : end - out * (labelWidth / 2 + 4);
                         const beside = !fits && length >= labelWidth + 8;
-                        write(label, labelWidth, [
+                        writeCell(unpainted, label, labelWidth, [
                             !piled && { x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' },
                             zero && (forward ? end + labelWidth + 5 > box.x1 : end - labelWidth - 5 < box.x0)
                                 && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left' },
@@ -834,7 +857,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (label && visible) {
                         const at = piled ? (a + b) / 2 : end + (forward ? 8 : -8);
                         const beside = !fits && length >= 14;
-                        write(label, labelWidth, [
+                        writeCell(unpainted, label, labelWidth, [
                             !piled && { x, y: forward ? end - 4 : end + 12, align: 'center' },
                             zero && (forward ? end - 14 < box.y0 : end + 14 > box.y1)
                                 && { x, y: forward ? end + 12 : end - 4, align: 'center' },
@@ -890,11 +913,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A one-pixel gap can erase a whole category in a short output range.
                 const width = xSpan?.size ?? (xBin?.width ?? (xContinuous ? 10 : cellSide(columnLeaf, pane.column))) * share;
                 const height = ySpan?.size ?? (yBin?.width ?? (yContinuous ? 10 : cellSide(rowLeaf, pane.row))) * share;
-                // Draw the smaller of two nested rectangles last so both can
-                // be picked. Keep query and selection order unchanged.
-                const paint = xSpan || ySpan ? { ...extra, zindex: -width * height } : extra;
-                bar(x - width / 2, y - height / 2, width, height, color, paint);
-                if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                // Vega visits unranked marks first, then nonzero z-indices in
+                // increasing order. Keep unfilled hits behind painted marks.
+                // Within each set the smaller nested interval stays on top.
+                const empty = alpha === 0 || isTransparent(color);
+                const area = xSpan || ySpan ? width * height : 0;
+                const zindex = empty ? -(1 + area) : 1 / (1 + area);
+                bar(x - width / 2, y - height / 2, width, height, color, { ...extra, zindex });
+                if (label && alpha !== 0 && width >= labelWidth + 4 && height >= 12) {
+                    writeCell(empty, label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                }
             } else if (joined) {
                 // A path width is a length, but a symbol size is an area. Keep a
                 // visible margin around the path and outline the symbol against it.
@@ -956,9 +984,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const overlapping = xContinuous && yContinuous && !(binX && binY);
             // Keep transparent hit targets behind visible rectangles. The
             // smallest visible bar owns the label and pointer at their overlap.
-            if (paneSize || paneOpacity || xContinuous && yContinuous) cellsToPaint.sort((a, b) => {
-                if ((a.extra.opacity === 0) !== (b.extra.opacity === 0)) return a.extra.opacity === 0 ? -1 : 1;
-                return b.width * b.height - a.width * a.height;
+            const byArea = paneSize || paneOpacity || xContinuous && yContinuous;
+            const empty = (cell: Cell) => cell.extra.opacity === 0 || isTransparent(cell.color);
+            if (byArea || cellsToPaint.some(empty)) cellsToPaint.sort((a, b) => {
+                const priority = Number(empty(b)) - Number(empty(a));
+                return priority || (byArea ? b.width * b.height - a.width * a.height : 0);
             });
             const top = new Map<string, Cell>();
             const stacks = new Map<number, Map<Cell, Spot[]>>();
@@ -998,23 +1028,24 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             for (const exposed of stacks.values()) for (const [cell, spots] of exposed) {
                 const fill = inkOn(cell.color);
-                write(cell.label, cell.labelWidth, spots.map(spot => ({ ...spot, fill })));
+                writeCell(isTransparent(cell.color), cell.label, cell.labelWidth, spots.map(spot => ({ ...spot, fill })));
             }
             for (const { x, y, width, height, color, label, labelWidth } of top.values()) {
                 if (!label) continue;
                 if (width >= labelWidth + 4 && height >= 12) {
-                    write(label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                    writeCell(isTransparent(color), label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
                 } else if (xContinuous && !yContinuous) {
-                    write(label, labelWidth, [{ x: x + width / 2 + 4, y: y + 4, align: 'left' }, { x: x - width / 2 - 4, y: y + 4, align: 'right' }]);
+                    writeCell(isTransparent(color), label, labelWidth, [{ x: x + width / 2 + 4, y: y + 4, align: 'left' }, { x: x - width / 2 - 4, y: y + 4, align: 'right' }]);
                 } else if (yContinuous && !xContinuous) {
-                    write(label, labelWidth, [{ x, y: y - height / 2 - 4, align: 'center' }, { x, y: y + height / 2 + 13, align: 'center' }]);
+                    writeCell(isTransparent(color), label, labelWidth, [{ x, y: y - height / 2 - 4, align: 'center' }, { x, y: y + height / 2 + 13, align: 'center' }]);
                 }
             }
         }
+        for (const { value, width, spots } of emptyLabels) write(value, width, spots);
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
         const areaOpacity = stack ? 0.85 : 0.5;
         let neighbors: ReturnType<typeof areaNeighbors> | undefined;
-        for (const { points, selected, transparent } of lines.values()) {
+        for (const [key, { points, selected, record, transparent, members }] of lines) {
             type Point = typeof points[number];
             let vertices = points;
             // Each populated area run tapers to zero at its immediate neighbours.
@@ -1105,7 +1136,17 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (shown.length > 2) items.push({ kind: 'shape', layer: 'body', x: 0, y: 0, fill: color, opacity: faded * areaOpacity, path: `M${shown.map(p => at(p[0], p[1])).join('L')}Z` });
             }
             const strokes = segments.flatMap(segment => { const line = segment.map(p => [p.x, p.y] as [number, number]); return clip ? clipLine(clip, line) : [line]; });
-            if (strokes.length) items.push({ kind: 'path', layer: 'body', x: 0, y: 0, path: strokes.map(line => `M${line.map(p => at(p[0], p[1])).join('L')}`).join(' '), stroke: color,
+            if (!strokes.length) continue;
+            let seriesSelection: Selection | undefined;
+            if (isLine && faded > 0 && strokes.some(line => line.length > 1)) {
+                const predicates = lineFields.map(f => ({ field: f.field, value: record[f.field] as Value }));
+                seriesSelection = {
+                    id: lineId(key), paneId: pane.id, rowPath: pane.row.path, columnPath: pane.column.path,
+                    predicates, values: Object.fromEntries(predicates.map(p => [p.field, p.value])),
+                };
+                if (members) lineMembers.set(seriesSelection, members);
+            }
+            items.push({ kind: 'path', layer: 'body', x: 0, y: 0, seriesSelection, path: strokes.map(line => `M${line.map(p => at(p[0], p[1])).join('L')}`).join(' '), stroke: color,
                 ...(isLine && Number.isFinite(sizeLevel) ? { strokeWidth: lineWidth(sizeLevel) } : ink.lineWidth ? { strokeWidth: ink.lineWidth } : {}),
                 ...(faded < 1 ? { opacity: faded } : {}) });
         }

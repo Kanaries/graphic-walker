@@ -190,6 +190,8 @@ export interface WorksheetSpec {
      * Ties use each instance in `thenBy` in turn, in the same direction.
      */
     limit?: { rows: number; by?: string; thenBy?: string[]; direction?: 'ascending' | 'descending' };
+    /** The host filters grouped results before drawing. Line clicks need the surviving group keys. */
+    hasAggregateFilter?: boolean;
     /** Where the innermost column headers go. By default at the bottom when rows carry a value axis, as in Tableau. */
     innerColumnHeader?: 'top' | 'bottom';
     filters?: { field: string; values: Value[] }[];
@@ -360,6 +362,8 @@ export interface AxisLayout {
 /** The task that supplied a clicked pane, kept separate from the public selection. */
 export interface MarkQuery {
     payload: QueryPayload;
+    /** Members of a line after aggregate filters and row limits, never a vertex selection. */
+    path?: readonly Row[];
     box?: BoxCoordinates & {
         temporal: boolean;
         /** Validate dates after the same shift used to compute the box. */

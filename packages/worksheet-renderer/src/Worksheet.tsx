@@ -224,11 +224,15 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const current = useRef(selection);
     current.current = selection;
     const select = (next: ReadonlyMap<string, Selection>) => { current.current = next; setSelection(next); notify.current?.([...next.values()]); };
-    // Moving a field from a grouping channel to Detail can keep the same raw query
-    // while changing which records identify each box.
-    const boxGroups = spec.mark === 'boxplot' ? JSON.stringify([spec.rows, spec.columns, spec.color, spec.size, spec.opacity,
-        Object.values(spec.instances).map(f => [f.id, f.field, f.aggregate, f.display, f.scale, f.timeUnit, f.timeOffset])]) : '';
-    useEffect(() => { if (current.current.size) select(new Map()); }, [boxGroups]);
+    // A chart edit can keep the same query while changing which records
+    // identify a box or a line. Ignore appearance changes, including widths.
+    const grouped = spec.mark === 'boxplot' || spec.mark === 'line' || spec.views?.some(row => row.some(v => v.mark === 'line'));
+    const selectionGroups = grouped ? JSON.stringify([
+        spec.mark, spec.views?.map(row => row.map(v => [v.mark, v.tooltipOnly])),
+        spec.rows, spec.columns, spec.color, spec.size, spec.opacity, spec.detail, spec.shape, spec.text,
+        Object.values(spec.instances).map(f => [f.id, f.field, f.aggregate, f.display, f.scale, f.timeUnit, f.timeOffset]),
+    ]) : '';
+    useEffect(() => { if (current.current.size) select(new Map()); }, [selectionGroups]);
     // Axis ranges the viewer zoomed or panned to. They belong to one set of queries and go when it changes.
     const [zoom, setZoom] = useState<Zoom>({});
     useEffect(() => setZoom({}), [queryKey]);
