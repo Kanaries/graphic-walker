@@ -132,6 +132,13 @@ function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onE
         <div ref={host} style={{ height: '100%', padding: 8, color: theme.text, overflow: 'hidden', boxSizing: 'border-box' }}>
             {spec ? <Worksheet ref={sheet} spec={spec} computation={run} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
                 onError={(message) => { if (message) onError(message); }}
+                onWarningsChange={(warnings) => {
+                    for (const warning of warnings) {
+                        if (warning.code === 'log-axis-omitted') {
+                            console.info(`[worksheet renderer] The logarithmic ${warning.axis} axis for ${warning.label} omitted ${warning.count} ${warning.reason} value${warning.count === 1 ? '' : 's'}.`);
+                        }
+                    }
+                }}
                 // The worksheet's own words for where it stands, in the editor's.
                 onStatusChange={(status) => onStatusChange?.(status === 'querying' ? 'computing' : status === 'drawing' ? 'rendering' : status)}
                 // What identifies the mark: its dimension values, as stored. Measures are left out, as an aggregated value is not a filter on rows.

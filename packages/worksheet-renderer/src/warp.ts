@@ -1,6 +1,6 @@
 /**
  * How values are spread along an axis or a channel. 'linear' spreads them evenly. 'log'
- * gives every power of ten the same room and has no place for zero or negative values.
+ * gives every power of ten the same room on either side of zero, never across it.
  * 'sqrt' and 'symlog' compress large values and keep zero and negative ones.
  */
 export type ScaleType = 'linear' | 'pow' | 'log' | 'sqrt' | 'symlog';
@@ -15,21 +15,29 @@ const warps: Record<ScaleType, Warp> = {
     symlog: { to: v => Math.sign(v) * Math.log1p(Math.abs(v)), from: w => Math.sign(w) * Math.expm1(Math.abs(w)) },
 };
 
+// Reflect both directions so increasing values still move up or to the right.
+const negativeLog: Warp = { to: v => v < 0 ? -Math.log10(-v) : NaN, from: w => -(10 ** -w) };
 /** The two directions of a scale type: into the space where values are spread evenly, and back. */
-export const warp = (type: ScaleType = 'linear'): Warp => warps[type];
+export const warp = (type: ScaleType = 'linear', start = 0): Warp => type === 'log' && start < 0 ? negativeLog : warps[type];
+
+/** A saved zoom must still fit the axis type after the viewer changes its settings. */
+export function acceptsRange(range: readonly [number, number], domain: readonly [number, number], type?: ScaleType): boolean {
+    return range[0] < range[1] && range.every(Number.isFinite)
+        && (type !== 'log' || (domain[0] < 0 ? range[1] < 0 : range[0] > 0));
+}
 
 /**
  * Where a value sits in a range, from 0 at its start to 1 at its end; outside that for a
  * value outside the range. NaN when the value has no place, such as zero on a log scale.
  */
 export function position(domain: readonly [number, number], value: number, type: ScaleType = 'linear'): number {
-    const { to } = warps[type];
+    const { to } = warp(type, domain[0]);
     const low = to(domain[0]), high = to(domain[1]);
     return (to(value) - low) / (high - low);
 }
 /** The value at a share of a range. The inverse of `position`. */
 export function valueAt(domain: readonly [number, number], share: number, type: ScaleType = 'linear'): number {
-    const { to, from } = warps[type];
+    const { to, from } = warp(type, domain[0]);
     const low = to(domain[0]), high = to(domain[1]);
     return from(low + (high - low) * share);
 }
@@ -39,6 +47,9 @@ export function valueAt(domain: readonly [number, number], share: number, type: 
  * 2 and 5 while there is room for them. A range inside one power of ten gets linear ticks.
  */
 export function logTicks(min: number, max: number, wanted: number): number[] | undefined {
+    if (!(min < max)) return undefined;
+    if (max < 0) return logTicks(-max, -min, wanted)?.reverse().map(v => -v);
+    if (!(min > 0)) return undefined;
     const first = Math.ceil(Math.log10(min) - 1e-9), last = Math.floor(Math.log10(max) + 1e-9);
     const decades = last - first + 1;
     if (decades < 1 || (decades === 1 && Math.log10(max / min) < 1)) return undefined;
