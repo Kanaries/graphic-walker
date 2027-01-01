@@ -142,12 +142,18 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     // A row limit applies to the records that become marks, never to the values that only order members.
     const limit = spec.limit && spec.limit.rows > 0 ? spec.limit : undefined;
-    const limitBy = limit?.by ? instance(limit.by, 'Limit') : undefined;
-    const limited = new Map<string, FieldInstance | undefined>();
+    const limitBy = limit?.by ? [limit.by, ...(limit.thenBy ?? [])].map(id => instance(id, 'Limit')) : [];
+    const limited = new Map<string, string[]>();
     if (limit) for (const task of tasks.values()) {
-        // An aggregate joins the query; a plain field can order the rows only where it is part of the grain.
-        if (limitBy?.aggregate && !task.raw && !task.measures.some(m => m.id === limitBy.id)) task.measures.push(limitBy);
-        limited.set(task.id, limitBy && (limitBy.aggregate ? !task.raw : task.groupBy.includes(limitBy.field)) ? limitBy : undefined);
+        const keys: string[] = [];
+        for (const field of limitBy) {
+            // An aggregate can join a grouped query. A plain field must be part of the grain.
+            // Stop at the first unavailable key so the next one cannot take its place.
+            if (field.aggregate ? task.raw : !task.groupBy.includes(field.field)) break;
+            if (field.aggregate && !task.measures.some(m => m.id === field.id)) task.measures.push(field);
+            keys.push(resultKey(field));
+        }
+        limited.set(task.id, keys);
     }
     // Members ordered by a measure need that measure per member, at the grain of the member's own
     // axis path. Where a query of that grain already exists the measure joins it.
@@ -177,11 +183,12 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     for (const task of tasks.values()) {
         // Alias collisions must fail before dispatch rather than overwrite grouped data.
         if (task.measures.some(m => task.groupBy.includes(resultKey(m)))) throw new Error('A source field conflicts with a reserved worksheet result alias.');
+        const by = limited.get(task.id);
         task.payload = { workflow: [
             ...(spec.filters?.length ? [{ type: 'filter' as const, filters: spec.filters.map(f => ({ fid: f.field, rule: { type: 'one of' as const, value: f.values } })) }] : []),
             { type: 'view', query: [task.raw ? { op: 'raw', fields: task.groupBy } : { op: 'aggregate', groupBy: task.groupBy,
                 measures: task.measures.map(m => ({ field: m.field, agg: m.aggregate!, asFieldKey: resultKey(m) })) }] },
-            ...(limited.get(task.id) ? [{ type: 'sort' as const, by: [resultKey(limited.get(task.id)!)], sort: limit!.direction ?? 'ascending' }] : []),
+            ...(by?.length ? [{ type: 'sort' as const, by, sort: limit!.direction ?? 'ascending' }] : []),
         ], ...(limited.has(task.id) ? { limit: limit!.rows } : {}) };
         if (spec.fold) planFold(task, spec.fold, task.id.startsWith('order:'));
     }
