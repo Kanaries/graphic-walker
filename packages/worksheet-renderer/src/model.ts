@@ -372,7 +372,11 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             const raw = mark.record[resultKey(f)];
             // A missing interval has no drawable coordinate on either axis.
             // Keep the source row for exports without stretching its partner.
-            if ((f.scale === 'bin' && !isBin(raw)) || (other?.scale === 'bin' && !isBin(mark.record[other.field]))) continue;
+            if (f.scale === 'bin' && !isBin(raw)) {
+                omit(counts, raw);
+                continue;
+            }
+            if (other?.scale === 'bin' && !isBin(mark.record[other.field])) continue;
             // Summary timestamps have already been shifted to the display time zone.
             const value = mark.box && carriesValue ? mark.box.median : positionValue(f, mark.record, spec.mark);
             if (!Number.isFinite(value)) {
@@ -391,9 +395,16 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (log && (!crossesZero || (!bars && spec.mark !== 'rect'))) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             // Zero cannot be a log endpoint. Reserve a decade on each side the
             // interval reaches. A crossing bin can be shown on either signed axis.
-            const edges = crossesZero ? [raw[0], raw[0] / 10, raw[1] / 10, raw[1]]
-                : bin && log && (raw[0] === 0 || raw[1] === 0)
-                    ? [raw[0] || raw[1] / 10, raw[1] || raw[0] / 10] : raw;
+            let edges = raw;
+            if (crossesZero) {
+                // Only intervals can straddle zero. A mark placed at its
+                // midpoint can contribute to the domain of just that sign.
+                if (bars || spec.mark === 'rect') edges = [raw[0], raw[0] / 10, raw[1] / 10, raw[1]];
+                else if (value !== 0) edges = value < 0 ? [raw[0], value / 10] : [value / 10, raw[1]];
+                else continue;
+            } else if (bin && log && (raw[0] === 0 || raw[1] === 0)) {
+                edges = [raw[0] || raw[1] / 10, raw[1] || raw[0] / 10];
+            }
             for (const v of bin ? edges : (spans || stack) && carriesValue ? [mark.start, mark.end] : [value]) {
                 if (!Number.isFinite(v) || (log && v === 0)) continue;
                 populated = true;
