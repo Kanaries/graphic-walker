@@ -1,8 +1,8 @@
-import { resultKey, type MeasureFold, type QueryTask, type Row } from './types';
+import { resultKey, type Aggregate, type MeasureFold, type QueryTask, type Row } from './types';
 
 /**
  * The worksheet groups and exports by the virtual name and value. The host
- * groups by the original dimensions and returns one column per source measure.
+ * groups by the original dimensions and returns columns for the source measures.
  * Run filters, sorting and the limit on that wide table before expanding it.
  */
 export function planFold(task: QueryTask, fold: MeasureFold, ranking: boolean) {
@@ -17,23 +17,36 @@ export function planFold(task: QueryTask, fold: MeasureFold, ranking: boolean) {
     const dimensions = task.groupBy.filter(field => field !== fold.key && field !== fold.value);
     const outputs = [...values.map(resultKey), ...(rawValue ? [fold.value] : [])];
     const measures = query.op === 'aggregate' ? query.measures.filter(m => m.field !== fold.value) : [];
-    const reserved = new Set([...dimensions, ...measures.map(m => m.asFieldKey)]);
-    const sources = fold.fields.map(({ field, label, aggregate }, index) => {
-        const agg = aggregate ?? values[0]?.aggregate;
-        if (!agg || query.op === 'raw') {
-            if (!dimensions.includes(field)) dimensions.push(field);
-            return { label, key: field };
-        }
-        let key = '__ws_fold_' + index;
-        while (reserved.has(key)) key += '_';
-        reserved.add(key);
-        measures.push({ field, agg, asFieldKey: key });
-        return { label, key };
+    const reserved = new Set([...dimensions, ...measures.map(m => m.asFieldKey), ...fold.fields.map(f => f.field)]);
+    let ordinal = 0;
+    const sources = fold.fields.map(({ field, label, aggregate }) => {
+        const aliases = new Map<Aggregate, string>();
+        // Two uses of Measure Values can have independent aggregations. Reuse
+        // a column only when the source field and aggregate both match.
+        const keys = outputs.map((_, i) => {
+            const agg = aggregate ?? values[i]?.aggregate;
+            if (!agg || query.op === 'raw') {
+                if (!dimensions.includes(field)) dimensions.push(field);
+                return field;
+            }
+            const alias = aliases.get(agg);
+            if (alias) return alias;
+            let key = '__ws_fold_' + ordinal++;
+            while (reserved.has(key)) key += '_';
+            reserved.add(key);
+            aliases.set(agg, key);
+            measures.push({ field, agg, asFieldKey: key });
+            return key;
+        });
+        return { label, keys };
     });
     if (query.op === 'raw') query.fields = dimensions;
     else { query.groupBy = dimensions; query.measures = measures; }
     for (const step of task.payload.workflow) if (step.type === 'sort') {
-        step.by = step.by.flatMap(key => outputs.includes(key) ? sources.map(s => s.key) : [key]);
+        step.by = step.by.flatMap(key => {
+            const i = outputs.indexOf(key);
+            return i < 0 ? [key] : sources.map(s => s.keys[i]);
+        });
     }
     task.fold = { key: fold.key, values: outputs, sources, rankTotal: ranking && !hasName };
 }
@@ -45,14 +58,21 @@ export function applyFold(task: QueryTask, rows: Row[]): Row[] {
     for (const row of rows) {
         const base = Object.fromEntries(keep.map(k => [k, row[k]]));
         if (rankTotal) {
-            // A member on another shelf ranks by the sum of all of its series.
-            const total = sources.reduce((sum, s) => sum + (Number(row[s.key]) || 0), 0);
-            result.push({ ...base, ...Object.fromEntries(values.map(k => [k, total])) });
+            // A member on another shelf ranks by the sum of its non-missing series.
+            for (const [i, output] of values.entries()) {
+                let total: number | null = null;
+                for (const source of sources) {
+                    const value = row[source.keys[i]];
+                    if (value != null && Number.isFinite(Number(value))) total = (total ?? 0) + Number(value);
+                }
+                base[output] = total;
+            }
+            result.push(base);
             continue;
         }
         for (const source of sources) {
             const record = { ...base, [key]: source.label };
-            for (const k of values) record[k] = row[source.key];
+            for (const [i, output] of values.entries()) record[output] = row[source.keys[i]];
             result.push(record);
         }
     }

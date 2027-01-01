@@ -73,3 +73,40 @@ test('incomplete virtual pairs and unavailable measures are rejected before quer
         expect(chartToWorksheet(chart({ ...shelves, color, measures }, config)).error).toMatch(/Measure/);
     }
 });
+
+test('a sum on Rows and a mean on Text request separate aggregates for each source', async () => {
+    const { csv, model, sent } = await drawn(chart({ ...shelves, text: [{ ...value, aggName: 'mean' }] }, config), rows);
+    expect(csv[0].split('\n').slice(0, 3)).toEqual([
+        'cat,Measure Names,sum(Measure Values),mean(Measure Values)', 'A,Sales,20,10', 'A,Cost,4,2',
+    ]);
+    expect(sent[0].workflow).toMatchObject([{ type: 'view', query: [{ op: 'aggregate', measures: [
+        { field: 'sales', agg: 'sum' }, { field: 'sales', agg: 'mean' }, { field: 'cost', agg: 'sum' }, { field: 'cost', agg: 'mean' },
+    ] }] }]);
+    const scene = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+    const a = scene.items.find(p => p.selection?.values.cat === 'A' && p.selection.values[MEA_KEY_ID] === 'Sales');
+    expect(a?.tooltip).toContain('sum(Measure Values): 20');
+    expect(a?.tooltip).toContain('mean(Measure Values): 10');
+});
+
+test('nested ranking by an ordinary measure duplicates the category totals without changing their grain', async () => {
+    const { sent, model } = await drawn(chart({ ...shelves, columns: [key, { ...dim('cat'), sort: 'ascending' }],
+        rows: [sales], color: [], size: [value] }, { ...config, geoms: ['point'], defaultAggregated: false }),
+        [...rows, { cat: 'A', sales: 1, cost: 20 }]);
+    expect(sent[1].workflow).toMatchObject([{ type: 'view', query: [{ op: 'aggregate', groupBy: ['cat'], measures: [{ field: 'sales', agg: 'sum' }] }] }]);
+    expect(model.columns.leaves.map(l => l.path[1].value)).toEqual(['C', 'B', 'A', 'C', 'B', 'A']);
+});
+
+test('a folded member with no values sorts after a genuine zero', async () => {
+    const { model } = await drawn(chart({ ...shelves, columns: [{ ...dim('cat'), sort: 'ascending' }] }, config),
+        [...rows, { cat: '0', sales: null, cost: null }, { cat: 'Z', sales: 0, cost: 0 }]);
+    expect(model.columns.leaves.map(l => l.path[0].value)).toEqual(['Z', 'C', 'B', 'A', '0']);
+});
+
+test('identical display names still select the right raw fields', async () => {
+    const measures = [{ ...sales, name: 'Amount' }, { ...cost, name: 'Amount' }, value];
+    const { plan, model } = await drawn(chart({ ...shelves, measures }, { ...config, defaultAggregated: false }), rows);
+    const scene = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+    expect(model.colors).toEqual(['Amount', 'Amount (cost)']);
+    const a = scene.items.find(p => p.selection?.values.cat === 'A' && p.selection.values[MEA_KEY_ID] === 'Amount (cost)');
+    expect(markFields(a!.selection!.predicates, plan.spec.fold)).toEqual({ cat: 'A', cost: 2 });
+});

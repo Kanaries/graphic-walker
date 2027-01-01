@@ -185,7 +185,7 @@ export interface QueryTask {
     /** Every source row is wanted, not one row per group. */
     raw?: boolean;
     /** Projection from source columns to the logical grain of a folded sheet. */
-    fold?: { key: string; values: string[]; sources: { label: string; key: string }[]; rankTotal: boolean };
+    fold?: { key: string; values: string[]; sources: { label: string; keys: string[] }[]; rankTotal: boolean };
     payload: QueryPayload;
 }
 export interface Binding {

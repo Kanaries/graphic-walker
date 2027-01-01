@@ -225,13 +225,25 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (names || value) {
         if (!names || !value) return result({ error: 'Measure names and Measure values must be used together.' });
         const fields: NonNullable<WorksheetSpec['fold']>['fields'] = [];
-        for (const id of config.folds ?? []) {
+        // A single aggregate appears in the series title. When pills have different
+        // aggregations, their own axis or encoding labels distinguish them instead.
+        const functions = new Set(used.filter(f => f.fid === MEA_VAL_ID).map(f => f.aggName ?? 'sum'));
+        for (const id of new Set(config.folds ?? [])) {
             const f = defined.get(id);
             if (!f || id === MEA_KEY_ID || id === MEA_VAL_ID || (!aggregated && f.aggName === 'expr')) continue;
-            const aggregate = aggregated ? (f.aggName === 'expr' ? 'expr' : value.aggName ?? 'sum') as Aggregate : undefined;
-            fields.push({ field: id, label: getMeaAggName(f.name || f.fid, aggregate), aggregate });
+            const aggregate = aggregated && f.aggName === 'expr' ? 'expr' : undefined;
+            const title = aggregated && functions.size === 1 ? aggregate ?? value.aggName ?? 'sum' : undefined;
+            fields.push({ field: id, label: getMeaAggName(f.name || f.fid, title), aggregate });
         }
         if (!fields.length) return result({ error: 'Choose at least one measure for Measure values.' });
+        // Distinct source fields can have the same display name after a join.
+        const labels = new Set<string>();
+        for (const source of fields) {
+            const name = source.label;
+            if (labels.has(name)) source.label = `${name} (${source.field})`;
+            while (labels.has(source.label)) source.label += '_';
+            labels.add(source.label);
+        }
         fold = { key: MEA_KEY_ID, value: MEA_VAL_ID, fields };
     }
 
