@@ -4,10 +4,10 @@ import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { isBin, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
-import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
+import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
-import { memberLabel as labelMember, periodEnd, positionValue, timeLabel } from './time';
+import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
@@ -273,15 +273,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const boxPredicates = groups.filter(f => !f.aggregate);
         const outlierKeys = spec.mark === 'boxplot' ? [...dimensions, ...groups.filter(f => f.aggregate)] : dimensions;
         // What a value of a field reads as: a moment or a period for a time field, a number for a continuous one, the member's name otherwise.
-        const read = (f: FieldInstance, value: unknown, number = format.number): string =>
-            f.display === 'continuous' && f.scale !== 'time' && typeof value === 'number' ? number(value) : memberLabel(f, value as Value);
+        const read = (f: FieldInstance, value: unknown, number = format.number): string => {
+            if (f.display === 'continuous' && f.scale !== 'time') {
+                const n = numberValue(value);
+                if (Number.isFinite(n)) return number(n);
+            }
+            return memberLabel(f, value as Value);
+        };
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value, format.tooltipNumber)}`;
         const endpoint = normalizedAxis(spec, xField, yField);
         const lengthAxis = endpoint ?? valueAxis(spec.mark, xField, yField);
         const noAxes = !xField && !yField;
         const isLine = spec.mark === 'line' && !noAxes, isArea = spec.mark === 'area' && !noAxes, joined = isLine || isArea || isTrail;
-        // A line runs along x unless x is the only value axis. An area runs across its value axis.
-        const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && xContinuous && !yContinuous;
+        // Trails follow X. Lines follow their date axis, and areas run across the value axis.
+        const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && lineOrderAxis(xField, yField) === 'y';
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
         // Complete a sparse stack at every continuous position. A missing
         // series adds zero to the underlying stack, without creating a record.
@@ -414,6 +419,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const xValue = mark.box && lengthAxis === 'x' ? mark.box.median : endpoint === 'x' ? mark.end : xContinuous ? positionValue(xField!, record) : 0;
             const yValue = mark.box && lengthAxis === 'y' ? mark.box.median : endpoint === 'y' ? mark.end : yContinuous ? positionValue(yField!, record) : 0;
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue, record)) || (yContinuous && !placed(rowLeaf, yValue, record));
+            // An unknown position has no order in a line. A missing measure at
+            // a known position still breaks the line at that point.
+            if (missing && (!joined || !Number.isFinite(alongY ? yValue : xValue))) continue;
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
             const xBin = binX ? binBand(columnLeaf, record[xField!.field], px) : undefined;
@@ -448,7 +456,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const label = labelField && !mark.outlier ? labelOf(record) : '';
             const labelWidth = label ? textWidth(label, 10) : 0;
             const keys = mark.box ? groups : mark.outlier ? outlierKeys : dimensions;
-            const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
+            const id = missing ? '' : JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
             const selected = selecting && state.selected!.has(id);
             if (joined) {
                 const order = alongY ? (yContinuous ? (isArea ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
@@ -649,7 +657,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const f = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
                 const raw = f ? record[resultKey(f)] : undefined;
                 const cell = !xContinuous && !yContinuous;
-                const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
+                const shown = !f ? '•' : raw == null ? '' : read(f, raw, n =>
+                    cell || (n !== 0 && Math.abs(n) < 1) ? format.number(n) : format.tick(n));
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
                 const list = noAxes && (f?.display === 'discrete' || columnLeaf.size > bodyRight - left);
                 text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown,
