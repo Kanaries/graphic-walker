@@ -111,7 +111,7 @@ test('a bar between two measures queries both aggregates and exports a worksheet
 test('R1: a chart the worksheet renderer cannot draw says why and is not drawn by another renderer', async ({ page }) => {
     await open(page, [noBoxValues]);
     await expect(notice(page)).toHaveAttribute('data-state', 'unsupported');
-    await expect(page.getByTestId('chart-notice-reason')).toContainText('A box plot needs exactly one measure axis');
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('A box plot needs at least one continuous axis');
     await nothingDrawn(page);
     const [chart] = await saved(page);
     expect(chart.layout.renderer).toBe('native');

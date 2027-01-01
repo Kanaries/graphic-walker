@@ -31,6 +31,8 @@ export default function ChartNotice({ notice, onRetry }: { notice: ChartNoticeCo
     const reasons =
         notice.state === 'levels'
             ? notice.shelves.map((held) => say('levels_reason', { shelf: say(`shelf_${held.shelf}`), count: held.fields.length, fields: held.fields.join(', '), renderer }))
+            : notice.state === 'unsupported' && notice.message
+            ? [t(`reasons.${notice.message.key}`, { defaultValue: notice.reason, ...notice.message.values, interpolation: { escapeValue: false } })]
             : notice.reason
             ? [notice.reason]
             : [];

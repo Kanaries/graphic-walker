@@ -6,6 +6,10 @@ import { buildScene } from './scene';
 import type { Row, WorksheetModel } from './types';
 import { sceneToPNG, sceneToSVG } from './vegaBackend';
 
+export class WorksheetExportError extends Error {
+    constructor(public readonly code: 'pending' | 'pngSize' | 'vectorSize', message: string) { super(message); }
+}
+
 type Mode = 'svg' | 'data-url';
 interface Image { width: number; height: number; data: string }
 export interface WorksheetImageGrid {
@@ -30,15 +34,22 @@ export function worksheetImageSize(model: WorksheetModel, theme: Theme): { width
 export async function worksheetImage(model: WorksheetModel, theme: Theme, mode: Mode, scale = 2): Promise<Image> {
     const { width, height } = worksheetImageSize(model, theme);
     const area = width * height;
-    if (mode === 'svg' && area > 100_000_000) throw new Error('Full export exceeds the V0 size limit. Filter the worksheet first.');
     const fit = Math.min(scale, maxCanvasSide / width, maxCanvasSide / height, Math.sqrt(maxCanvasArea / area));
-    if (mode === 'data-url' && fit < 0.25) throw new Error('The worksheet is too large for an image. Filter it first, or export SVG.');
+    if (mode === 'data-url' && fit < 0.25) throw new WorksheetExportError('pngSize', 'The worksheet is too large for an image. Filter it first, or export SVG.');
+    const scene = worksheetImageScene(model, theme, mode === 'svg');
+    return { width, height, data: mode === 'svg' ? await sceneToSVG(scene) : await sceneToPNG(scene, fit) };
+}
+
+/** SVG and portable Vega exports share the full scene, its empty-state handling and its size limit. */
+export function worksheetImageScene(model: WorksheetModel, theme: Theme, vector = true) {
+    const { width, height } = worksheetImageSize(model, theme);
+    if (vector && width * height > 100_000_000) throw new WorksheetExportError('vectorSize', 'Full export is too large. Filter the worksheet first.');
     const scene = buildScene(model, { x: 0, y: 0, width, height }, { theme });
     if (!model.panes.length) scene.items = [{
         kind: 'text', layer: 'body', x: width / 2, y: height / 2 + metrics.fontSize / 3,
         align: 'center', text: model.format.words.empty, fontSize: metrics.fontSize, font: theme.font, fill: theme.text,
     }];
-    return { width, height, data: mode === 'svg' ? await sceneToSVG(scene) : await sceneToPNG(scene, fit) };
+    return scene;
 }
 
 /**
@@ -59,6 +70,7 @@ export async function worksheetImageGrid(
         // This target reserves the same space for headers as the on-screen sheet.
         // Uncapped labels would otherwise take that space out of the fitted plot.
         headerWidth: frame.left - frame.yAxisWidth,
+        boxSource: plan.spec.mark === 'boxplot' ? model : undefined,
         font: theme.font,
     };
     // Render in shelf order and release each temporary view before creating the next one.

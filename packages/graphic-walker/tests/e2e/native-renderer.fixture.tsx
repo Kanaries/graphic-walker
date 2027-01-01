@@ -18,6 +18,9 @@ export interface ChartRequest {
     geom?: string;
     scale?: IChart['layout']['scale'];
     map?: boolean;
+    useSvg?: boolean;
+    interactiveScale?: boolean;
+    showActions?: boolean;
 }
 export interface RendererFixture {
     load(charts: ChartRequest[]): void;
@@ -25,7 +28,10 @@ export interface RendererFixture {
     /** The charts as the editor would save them. */
     saved(): IChart[];
     setRenderer(renderer: NonNullable<IChart['layout']['renderer']>): void;
+    setScale(scale: IChart['layout']['scale']): void;
     setMap(on: boolean): void;
+    setDisplay(option: 'useSvg' | 'showActions', on: boolean): void;
+    selected(): Record<string, unknown>;
     setGeom(geom: string): void;
     /** Makes every query fail from now on, or work again. */
     failQueries(on: boolean): void;
@@ -37,7 +43,7 @@ export interface RendererFixture {
         chartIndex(): number;
         openChart(index: number): void;
         exportResult(mode: IChartExportResult['mode']): Promise<IChartExportResult>;
-        exportChart(): Promise<{ title: string; chartType?: string; images: number; data: string }>;
+        exportChart(): Promise<{ title: string; chartType?: string; images: number; data: string; surface?: string }>;
         exportChartList(): Promise<{ index: number; title: string; chartType?: string; images: number }[]>;
     };
 }
@@ -48,6 +54,7 @@ declare global {
     }
 }
 
+const params = new URLSearchParams(window.location.search);
 const dimension = (fid: string, extra: Partial<IViewField> = {}): IViewField => ({ fid, name: fid, semanticType: 'nominal', analyticType: 'dimension', ...extra });
 const measure = (fid: string): IViewField => ({ fid, name: fid, semanticType: 'quantitative', analyticType: 'measure', aggName: 'sum' });
 const ratio: IViewField = {
@@ -67,10 +74,17 @@ const data: IRow[] = [
     { Region: 'West', Category: 'A', Subcategory: 'a2', Sales: 15, Cost: 5, Lat: 34.1, Lon: -118.2 },
     { Region: 'West', Category: 'B', Subcategory: 'b1', Sales: 7, Cost: 2, Lat: 47.6, Lon: -122.3 },
 ];
+if (params.has('dates')) {
+    const date = dimension('Date', { semanticType: 'temporal' });
+    dimensions.push(date);
+    byId.set(date.fid, date);
+    data.forEach((row, index) => { row.Date = Date.UTC(2024, index, 1); });
+}
 
 function chartOf(request: ChartRequest, index: number): IChart {
     const pick = (ids: string[] = []) => ids.map((id) => byId.get(id)!);
     const { renderer, ...layout } = emptyVisualLayout;
+    if (params.has('dates')) layout.interactiveScale = true;
     return {
         visId: `chart-${index}`,
         name: request.name,
@@ -80,13 +94,14 @@ function chartOf(request: ChartRequest, index: number): IChart {
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...layout, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
+        layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
 
-const params = new URLSearchParams(window.location.search);
 const pure = params.has('pure');
-const local = getComputation(params.has('no-data') ? [] : data);
+const local = getComputation(params.has('no-data') ? [] : params.has('long')
+    ? Array.from({ length: 80 }, (_, i) => ({ ...data[i % data.length], Region: 'Member ' + (100 + i), Sales: i + 1 }))
+    : data);
 const queries: IDataQueryPayload[] = [];
 let failing = false;
 let releaseQueries = () => {};
@@ -120,8 +135,11 @@ window.gw = {
     remount: (defaultRenderer) => mount(defaultRenderer),
     saved: () => JSON.parse(JSON.stringify(store().exportCode())),
     setRenderer: (renderer) => store().setVisualLayout('renderer', renderer),
+    setDisplay: (option, on) => store().setVisualLayout(option, on),
+    selected: () => ({ ...store().selectedMarkObject }),
     setMap: (on) => store().setCoordSystem(on ? 'geographic' : 'generic'),
     setGeom: (geom) => store().setVisualConfig('geoms', [geom]),
+    setScale: (scale) => store().setVisualLayout('scale', scale),
     failQueries: (on) => void (failing = on),
     releaseQueries: async () => {
         releaseQueries();
@@ -134,7 +152,10 @@ window.gw = {
         chartIndex: () => host().chartIndex,
         openChart: (index) => host().openChart(index),
         exportResult: (mode) => host().exportChart(mode),
-        exportChart: async () => told(await host().exportChart('svg')),
+        exportChart: async () => {
+            const result = await host().exportChart('svg');
+            return { ...told(result), surface: result.charts[0]?.canvas()?.tagName.toLowerCase() };
+        },
         exportChartList: async () => {
             const list: { index: number; title: string; chartType?: string; images: number }[] = [];
             for await (const item of host().exportChartList('svg')) {

@@ -151,3 +151,37 @@ test('zero bars on fixed endpoints retain their target in both directions, while
         }
     }
 });
+
+test('dual quantitative areas keep horizontal positions and stack vertical magnitudes without fabricating records', async () => {
+    const spec: WorksheetSpec = {
+        ...chart, mark: 'area', columns: field('cost'),
+        instances: {
+            ...chart.instances,
+            cost: { ...chart.instances.cost, aggregate: undefined },
+            sales: { ...chart.instances.sales, aggregate: undefined },
+        },
+    };
+    const data = [-2, 0, -4, 3, 0, 5].map((sales, i) => ({ cost: [1, 2, 4][i % 3], sales, region: i < 3 ? 'East' : 'West' }));
+    for (const stack of ['center', 'normalize', false] as const) {
+        const m = await model({ ...spec, stack }, data);
+        const pane = m.panes[0];
+        assert.deepEqual(pane.xDomain, [1, 4]);
+        assert.deepEqual(pane.yDomain, stack === 'center' ? [0, 9] : stack === 'normalize' ? [0, 1] : [-4, 5]);
+        assert.equal(pane.records.length, data.length);
+        const at = (x: number) => pane.marks.filter(p => p.record.cost === x).map(p => [p.record.region, p.start, p.end]);
+        if (stack === 'center') {
+            assert.deepEqual(at(1), [['West', 2, 5], ['East', 5, 7]]);
+            assert.deepEqual(at(2), [['West', 4.5, 4.5], ['East', 4.5, 4.5]]);
+            assert.deepEqual(at(4), [['West', 0, 5], ['East', 5, 9]]);
+        } else if (stack === 'normalize') {
+            assert.deepEqual(at(1), [['West', 0, .6], ['East', .6, 1]]);
+            assert.deepEqual(at(4), [['West', 0, 5 / 9], ['East', 5 / 9, 1]]);
+            assert.ok(hits(m).every(h => h.selection!.values.cost !== 2));
+        } else {
+            assert.deepEqual(at(1), [['East', 0, -2], ['West', 0, 3]]);
+        }
+        assert.equal(hits(m).length, stack === 'normalize' ? 4 : 6);
+        const paths = fullScene(m).items.filter(p => p.kind === 'shape' && p.layer === 'body');
+        assert.equal(paths.length, stack === 'normalize' ? 0 : 2);
+    }
+});

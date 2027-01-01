@@ -255,3 +255,14 @@ test('centered half rings keep concentric rims when the totals give fractional r
         assert.ok(offset < .01, half);
     }
 });
+
+test('a near-full sector stays visible when the ends would round to the same pixel', async () => {
+    const m = await model(arc, [
+        { category: 'A', value: 100000, cost: 1 }, { category: 'B', value: 99999, cost: 1 },
+    ]);
+    const shapes = slices(m);
+    assert.equal(shapes.length, 2);
+    assert.equal(shapes[1].path!.match(/A/g)?.length, 2);
+    assert.equal(shapes[1].selection!.values.value, 99999);
+    assert.doesNotMatch(await sceneToSVG(fullScene(m)), /NaN|Infinity/);
+});
