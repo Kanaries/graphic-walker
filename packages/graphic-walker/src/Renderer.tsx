@@ -25,7 +25,7 @@ import { ErrorContext } from './utils/reportError';
 import { ErrorBoundary } from 'react-error-boundary';
 import Errorpanel from './components/errorpanel';
 import { useCurrentMediaTheme } from './utils/media';
-import { classNames, getFilterMeaAggKey, parseErrorMessage } from './utils';
+import { classNames, cn, getFilterMeaAggKey, parseErrorMessage } from './utils';
 import { SimpleOneOfSelector, SimpleRange, SimpleSearcher, SimpleTemporalRange } from './fields/filterField/simple';
 import { toWorkflow } from './utils/workflow';
 import { useResizeDetector } from 'react-resize-detector';
@@ -104,6 +104,11 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
         [reportError, computation, computationTimeout]
     );
     const [portal, setPortal] = useState<HTMLDivElement | null>(null);
+    // Give the worksheet a definite height to observe, minus the filter
+    // controls. An auto-height wrapper would just measure the sheet itself.
+    const { layout, config } = vizStore;
+    const fullSheet = (props.overrideSize ?? layout.size).mode === 'full'
+        && (layout.renderer ?? 'native') === 'native' && config.geoms[0] !== 'table' && config.coordSystem !== 'geographic';
 
     return (
         <ErrorContext value={{ reportError }}>
@@ -115,10 +120,10 @@ export const RendererApp = observer(function VizApp(props: BaseVizProps) {
                     portalContainerContext={portal}
                 >
                     <div className={`${darkMode === 'dark' ? 'dark' : ''} App font-sans bg-background text-foreground m-0 p-0`}>
-                        <div className="flex flex-col space-y-2 bg-background text-foreground">
+                        <div className={classNames('flex flex-col space-y-2 bg-background text-foreground', fullSheet ? 'h-full' : undefined)}>
                             <Errorpanel />
                             <FilterSection />
-                            <div className={props.containerClassName} style={props.containerStyle}>
+                            <div className={fullSheet ? cn('h-full min-h-0', props.containerClassName) : props.containerClassName} style={props.containerStyle}>
                                 {computation && (
                                     <ReactiveRenderer
                                         vizThemeConfig={currentTheme}
