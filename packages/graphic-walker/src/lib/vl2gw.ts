@@ -99,7 +99,7 @@ const dimensionTypeMap = {
     color: 'color',
 } as const;
 
-const analogChannels = new Set(['theta', 'x', 'y']);
+const analogChannels = new Set(['theta', 'radius', 'x', 'y']);
 
 function createBinField(field: IViewField): IViewField {
     const newId = `gw_${nanoid(4)}`;
