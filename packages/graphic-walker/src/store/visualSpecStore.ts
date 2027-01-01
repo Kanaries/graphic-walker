@@ -1,7 +1,6 @@
 import { autorun, computed, makeAutoObservable, observable, reaction } from 'mobx';
 import {
     VisSpecWithHistory,
-    convertChart,
     exportFullRaw,
     exportNow,
     fromFields,
@@ -9,13 +8,12 @@ import {
     importFull,
     importNow,
     newChart,
-    parseChart,
     performers,
     redo,
     undo,
 } from '../models/visSpecHistory';
 import { create } from '../models/withHistory';
-import { emptyEncodings, forwardVisualConfigs, visSpecDecoder } from '../utils/save';
+import { emptyEncodings } from '../utils/save';
 import { toFeatureCollection } from '../lib/geo/parse';
 import type { FeatureCollection } from 'geojson';
 import {
@@ -648,32 +646,26 @@ export class VizSpecStore {
     }
 
     importCode(data: IChart[] | IVisSpec[]) {
-        this.visList = data.map((x: IChart | IVisSpec) => {
-            if ('layout' in x) {
-                return importNow(x);
-            } else {
-                return fromSnapshot(convertChart(visSpecDecoder(forwardVisualConfigs(x))));
-            }
-        });
+        this.visList = data.map((chart) => importNow(chart, this.defaultConfig?.layout));
         this.createdVis = this.visList.length;
         this.visIndex = 0;
     }
 
     appendRaw(data: string) {
-        const newChart = importFull(data);
+        const newChart = importFull(data, this.defaultConfig?.layout);
         this.visList.push(newChart);
         this.createdVis += 1;
         this.visIndex = this.visList.length - 1;
     }
 
     importRaw(data: string[]) {
-        this.visList = data.map(importFull);
+        this.visList = data.map((raw) => importFull(raw, this.defaultConfig?.layout));
         this.createdVis = this.visList.length;
         this.visIndex = 0;
     }
 
     appendFromCode(data: IVisSpec | IChart) {
-        const newChart = fromSnapshot(parseChart(data));
+        const newChart = importNow(data, this.defaultConfig?.layout);
         this.visList.push(newChart);
         this.createdVis += 1;
         this.visIndex = this.visList.length - 1;
@@ -685,7 +677,7 @@ export class VizSpecStore {
 
     /** replace the current chart and RESET its history (used by controlled `spec` prop syncing) */
     replaceNow(chart: IChart) {
-        this.visList[this.visIndex] = fromSnapshot(chart);
+        this.visList[this.visIndex] = fromSnapshot(chart, this.defaultConfig?.layout);
     }
 
     /** replace the current chart as an undoable/redoable timeline action (used by Auto Viz) */
@@ -921,9 +913,8 @@ export class VizSpecStore {
 
 /** @deprecated Superseded by `normalize()` with a {@link TerseSpec}; will be removed in the next major version. */
 export function renderSpec(spec: Specification, meta: IMutField[], name: string, visId: string) {
-    const chart = newChart(meta, name, visId);
+    const chart = newChart(meta, name, visId, { config: { defaultAggregated: Boolean(spec.aggregate) } });
     const fields = chart.encodings.dimensions.concat(chart.encodings.measures);
-    chart.config.defaultAggregated = Boolean(spec.aggregate);
     if ((spec.geomType?.length ?? 0) > 0) {
         chart.config.geoms = spec.geomType?.map((g) => geomAdapter(g)) ?? ['tick'];
     }

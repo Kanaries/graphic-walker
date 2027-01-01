@@ -117,7 +117,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // timestamp. It is shifted to the display time zone, as the editor's other renderers do, and
         // its members are named after the period.
         const drilled = f.semanticType === 'temporal' && f.computed && f.timeUnit;
-        const stored = f.semanticType === 'temporal' && !f.computed;
+        const stored = f.semanticType === 'temporal' && (!f.computed || id === 'angle');
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
         // A quantitative dimension on angle still groups by its original value,

@@ -271,6 +271,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (raw == null) return '';
             return read(labelField!, raw);
         };
+        const sectorLabels = new Map<string, { label: string; width: number; spot: Spot }>();
         const cellsToPaint: { x: number; y: number; width: number; height: number; color: string;
             label: string; labelWidth: number; extra: Partial<Primitive> }[] = [];
         for (const mark of pane.marks) {
@@ -348,7 +349,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
                 // Inside the slice, where it is wide enough to hold the text.
                 const middle = (mark.start + mark.end) * Math.PI;
-                if (label && mark.end - mark.start >= 0.05) write(label, labelWidth, [{ x: x + Math.sin(middle) * radius * 0.62, y: y - Math.cos(middle) * radius * 0.62 + 4, align: 'center', fill: inkOn(color) }]);
+                if (labelField && mark.end > mark.start) {
+                    const spot: Spot = { x: x + Math.sin(middle) * radius * 0.62, y: y - Math.cos(middle) * radius * 0.62 + 4, align: 'center', fill: inkOn(color) };
+                    // Coincident sectors are drawn in query order. Only the last can
+                    // supply its label, even if that label is missing or too wide.
+                    if (angleIsPosition) sectorLabels.set(`${x}|${y}|${mark.start % 1}`, { label: mark.end - mark.start >= 0.05 ? label : '', width: labelWidth, spot });
+                    else if (label && mark.end - mark.start >= 0.05) write(label, labelWidth, [spot]);
+                }
             } else if (spec.mark === 'boxplot') {
                 // The box sits in the member step across the value axis. Several colors share the step side by side.
                 const flat = lengthAxis === 'x';
@@ -472,6 +479,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (label) write(label, labelWidth, [{ x: x + reach, y: y + 4, align: 'left' }, { x, y: y - reach - 1, align: 'center' }, { x: x - reach, y: y + 4, align: 'right' }]);
             }
         }
+        for (const { label, width, spot } of sectorLabels.values()) if (label) write(label, width, [spot]);
         if (cellsToPaint.length) {
             // The smallest bar is on top. Only that bar may label its centre,
             // even if its own text is absent or too wide to fit.
