@@ -36,6 +36,7 @@ test('Interpret Data explains how to group an entire path and recovers after add
         if (grouped) {
             expect(selected).toEqual({ Region: expect.stringMatching(/^(East|West)$/) });
             await expect(dialog).toContainText(String(selected.Region));
+            await expect(dialog).toHaveAccessibleDescription(String(selected.Region));
             await expect(dialog.getByRole('button', { name: /All ·/ })).toBeVisible();
             await expect(dialog).not.toContainText(advice);
         } else {

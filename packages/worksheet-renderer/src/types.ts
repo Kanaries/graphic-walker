@@ -324,6 +324,8 @@ export interface MarkQuery {
     payload: QueryPayload;
     box?: BoxCoordinates & {
         temporal: boolean;
+        /** Validate dates after the same shift used to compute the box. */
+        timeOffset?: FieldInstance['timeOffset'];
         dimensions: string[];
         /** Columns in the wide grouped result for each measure contributing to this box. */
         folded?: BoxCoordinates[];
@@ -403,6 +405,8 @@ export interface ColorMapping {
     max?: number;
     /** Interior values of a numeric domain, such as the center of a diverging scale. */
     stops?: number[];
+    /** Interior samples for a time interpolator that already positions its own stops. */
+    legendFractions?: number[];
     interpolate?: (fraction: number) => string;
 }
 export type ColorSource = ColorMapping | ((values: Value[]) => ColorMapping | undefined);

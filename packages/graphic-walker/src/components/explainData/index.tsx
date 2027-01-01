@@ -2,6 +2,8 @@ import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import { toJS } from 'mobx';
 import { useCompututaion, useVizStore } from '../../store';
+import { getAllFields, getViewEncodingFields } from '../../store/storeStateLib';
+import { datasetComputation, planDatasets } from '../../utils/datasets';
 import { useTranslation } from 'react-i18next';
 import embed from 'vega-embed';
 import { VegaGlobalConfig, IThemeKey, IRow } from '../../interfaces';
@@ -16,7 +18,7 @@ import {
     type IExplanation,
     type IExplanationType,
 } from '../../lib/explain';
-import { formatCell } from '../../lib/explain/format';
+import { formatCell, formatSelectedMember } from '../../lib/explain/format';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { themeContext } from '@/store/theme';
@@ -115,19 +117,23 @@ const EvidenceChart: React.FC<{
 
 const EvidenceRows: React.FC<{
     rows: IRow[];
-}> = ({ rows }) => {
+    columnLabel: (fid: string) => string;
+}> = ({ rows, columnLabel }) => {
     const visibleRows = rows.slice(0, 10);
     const columns = Array.from(new Set(visibleRows.flatMap((row) => Object.keys(row)))).slice(0, 6);
     if (visibleRows.length === 0 || columns.length === 0) return null;
+    const labels = columns.map(columnLabel);
+    // Two paths to the same dataset can still have identical display names.
+    const headings = labels.map((label, i) => labels.indexOf(label) === labels.lastIndexOf(label) ? label : columns[i]);
 
     return (
         <div className="overflow-x-auto">
             <table className="min-w-full border-collapse text-xs">
                 <thead>
                     <tr className="border-b">
-                        {columns.map((column) => (
+                        {columns.map((column, index) => (
                             <th key={column} className="whitespace-nowrap px-2 py-1 text-left font-medium text-muted-foreground">
-                                {column}
+                                {headings[index]}
                             </th>
                         ))}
                     </tr>
@@ -207,7 +213,8 @@ const ExplanationDetail: React.FC<{
     explanation: IExplanation;
     config: VegaGlobalConfig;
     dark: string;
-}> = ({ explanation, config, dark }) => {
+    columnLabel: (fid: string) => string;
+}> = ({ explanation, config, dark, columnLabel }) => {
     const { t } = useTranslation();
     return (
         <div className="space-y-4">
@@ -224,7 +231,7 @@ const ExplanationDetail: React.FC<{
                     <EvidenceChart spec={explanation.evidence.chartSpec} config={config} dark={dark} />
                 </div>
             )}
-            {explanation.evidence.rows && <EvidenceRows rows={explanation.evidence.rows} />}
+            {explanation.evidence.rows && <EvidenceRows rows={explanation.evidence.rows} columnLabel={columnLabel} />}
         </div>
     );
 };
@@ -267,12 +274,16 @@ const OverviewChips: React.FC<{
 
 const ExplainData: React.FC<{
     themeKey: IThemeKey;
-}> = observer(({ themeKey }) => {
+    datasetNames?: Record<string, string>;
+}> = observer(({ themeKey, datasetNames }) => {
     const vizStore = useVizStore();
     const dark = useContext(themeContext);
-    const computationFunction = useCompututaion();
-    const { allFields, viewMeasures, viewDimensions, viewFilters, showInsightBoard, selectedMarkObject, config } = vizStore;
-    const { timezoneDisplayOffset } = config;
+    const compute = useCompututaion();
+    const { currentVis, showInsightBoard, selectedMarkObject } = vizStore;
+    // Joined marks carry the renderer's path-qualified field ids. Use the same
+    // projection for the explanation and the join that supplies its rows.
+    const plan = useMemo(() => planDatasets(currentVis), [currentVis]);
+    const computationFunction = useMemo(() => datasetComputation(plan, compute), [plan, compute]);
     const [results, setResults] = useState<IExplainerResult[]>([]);
     const [loading, setLoading] = useState(false);
     const [candidateLimit, setCandidateLimit] = useState(DEFAULT_CANDIDATE_LIMIT);
@@ -298,18 +309,43 @@ const ExplainData: React.FC<{
         setCandidateLimit(DEFAULT_CANDIDATE_LIMIT);
     }, [selectedMark, showInsightBoard]);
 
-    const ctx = useMemo<IExplainContext>(() => ({
-        allFields, viewDimensions, viewMeasures, viewFilters, selectedMark, timezoneDisplayOffset, candidateLimit,
-    }), [allFields, candidateLimit, selectedMark, timezoneDisplayOffset, viewDimensions, viewFilters, viewMeasures]);
+    const ctx = useMemo<IExplainContext>(() => {
+        const { encodings, config } = plan.chart;
+        const fields = getViewEncodingFields(encodings, config.geoms[0]);
+        return {
+            allFields: getAllFields(encodings),
+            viewDimensions: fields.filter(f => f.analyticType === 'dimension'),
+            viewMeasures: fields.filter(f => f.analyticType === 'measure'),
+            viewFilters: encodings.filters,
+            timezoneDisplayOffset: config.timezoneDisplayOffset,
+            selectedMark,
+            candidateLimit,
+        };
+    }, [plan, selectedMark, candidateLimit]);
+    const { allFields, viewDimensions } = ctx;
+    const columnLabel = (fid: string) => {
+        if (!plan.join?.length) return fid;
+        const field = allFields.find(f => f.fid === fid);
+        if (!field) return fid;
+        const name = field.name || field.originalFid || fid;
+        return field.dataset ? `${datasetNames?.[field.dataset] || field.dataset} · ${name}` : name;
+    };
 
-    const hasSelection = Object.keys(ctx.selectedMark).length > 0;
+    // Raw marks may contain only measures. Explain queries filter by selected dimensions,
+    // so without one they would analyze the whole view instead of the clicked mark.
+    const hasSelection = viewDimensions.some(({ fid }) => Object.prototype.hasOwnProperty.call(ctx.selectedMark, fid));
+    const emptyLabel = t('data_table.empty_value');
     const selectedMarkSummary = useMemo(() => {
         return viewDimensions
-            .map((dimension) => ctx.selectedMark[dimension.fid])
-            .filter((value) => value !== undefined)
-            .map(formatCell)
+            .filter(({ fid }) => ctx.selectedMark[fid] !== undefined)
+            .map(({ fid, expression }) => {
+                const value = ctx.selectedMark[fid];
+                // Imported shelves can leave the bin expression on the dataset field.
+                const bin = Array.isArray(value) && (expression ?? allFields.find(field => field.fid === fid)?.expression)?.op === 'bin';
+                return formatSelectedMember(value, emptyLabel, bin);
+            })
             .join(' · ');
-    }, [ctx.selectedMark, viewDimensions]);
+    }, [allFields, ctx.selectedMark, emptyLabel, viewDimensions]);
 
     useEffect(() => {
         let cancelled = false;
@@ -386,7 +422,6 @@ const ExplainData: React.FC<{
     const trunc = candidateTruncation(ctx);
     const showTruncation = !loading && results.length > 0 && trunc.truncated;
 
-    // A single path without a grouping dimension has no individual observation to explain.
     const content = !hasSelection
         ? (
             <DialogContent className="lg:w-[520px]">
@@ -399,7 +434,9 @@ const ExplainData: React.FC<{
                 <div className="flex max-h-[min(760px,88vh)] flex-col">
                     <div className="border-b px-6 py-4">
                         <DialogTitle>{t('explain.title')}</DialogTitle>
-                        {selectedMarkSummary && <div className="mt-1 text-sm text-muted-foreground">{selectedMarkSummary}</div>}
+                        {selectedMarkSummary && (
+                            <DialogDescription className="mt-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words">{selectedMarkSummary}</DialogDescription>
+                        )}
                         {results.length > 0 && (
                             <OverviewChips counts={insightCounts} total={totalInsights} activeType={activeType} onSelect={setActiveType} />
                         )}
@@ -408,7 +445,7 @@ const ExplainData: React.FC<{
                         <ExplanationList sections={explanationSections} selectedId={selectedId} empty={showEmpty} onSelect={setSelectedId} />
                         <div className="min-h-[22rem] min-w-0 flex-1 overflow-y-auto px-6 py-4">
                             {selectedItem ? (
-                                <ExplanationDetail explanation={selectedItem.explanation} config={vegaConfig} dark={dark} />
+                                <ExplanationDetail explanation={selectedItem.explanation} config={vegaConfig} dark={dark} columnLabel={columnLabel} />
                             ) : (
                                 <div className="flex min-h-full items-center justify-center py-16 text-center text-sm text-muted-foreground">
                                     {results.length > 0 ? t('explain.detail.empty') : null}
