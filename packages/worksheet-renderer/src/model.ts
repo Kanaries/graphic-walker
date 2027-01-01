@@ -4,7 +4,7 @@ import { polarOrder } from './angle';
 import { placeArcs } from './polar';
 import { compareCategory, compareValue, isBin, isStructured, orderedMembers, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
-import { axisOutput, buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
+import { axisOutput, buildAxis, imageLimits, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, valueAt, warp } from './warp';
 import { memberLabel, periodBounds, periodEnd, periodSamples, positionValue, rankingValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
@@ -17,6 +17,24 @@ function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDra
     if (branch.position?.display !== 'discrete') return { id: groupId, groupId, branch, path: facets, kind: branch.position ? 'continuous' : 'single' };
     const path = [...facets, { instanceId: branch.position.id, value: record[branch.position.field] as Value }];
     return { id: JSON.stringify([branch.id, pathKey(axis, path)]), groupId, branch, path, kind: 'band' };
+}
+
+// The number of allocated slots alone cannot predict exportability. Check the
+// final plot after fitting, excluding legend height that an export can reflow.
+function warnSlotSize(layout: AxisLayout, drafts: Map<string, LeafDraft>, side: number, area: number, warnings: WorksheetWarning[]) {
+    if (layout.leaves.length === drafts.size) return;
+    const png = side > imageLimits.side / imageLimits.minScale || area > imageLimits.area / imageLimits.minScale ** 2;
+    const svg = area > imageLimits.vectorArea;
+    if (!png && !svg) return;
+    const added = new Map<FieldInstance, number>();
+    for (const leaf of layout.leaves) {
+        const field = leaf.branch.position;
+        if (field && !drafts.has(leaf.id)) added.set(field, (added.get(field) ?? 0) + 1);
+    }
+    for (const [{ field, label }, count] of added) warnings.push({
+        code: 'axis-slots-export', reason: png && svg ? 'png-svg' : png ? 'png' : 'svg',
+        axis: layout.axis === 'column' ? 'x' : 'y', field, label, count,
+    });
 }
 
 // Intervals stack along their length, including vertical bars positioned by
@@ -1018,8 +1036,9 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
             sizes.column.band = Math.max(sizes.column.band, Math.min(maxListWidth, Math.ceil(textWidth(label, font)) + 10));
         }
     }
-    const rows = buildAxis('row', rowDrafts.values(), compare, sizes.row, spec.instances);
-    const columns = buildAxis('column', columnDrafts.values(), compare, sizes.column, spec.instances);
+    const warnings: WorksheetWarning[] = [];
+    const rows = buildAxis('row', [...rowDrafts.values()], compare, sizes.row, plan, warnings);
+    const columns = buildAxis('column', [...columnDrafts.values()], compare, sizes.column, plan, warnings);
     const rowIndex = new Map(rows.leaves.map(leaf => [leaf.id, leaf.index]));
     const columnIndex = new Map(columns.leaves.map(leaf => [leaf.id, leaf.index]));
     const rowGroups = new Map(rows.groups.map(group => [group.id, group]));
@@ -1142,7 +1161,6 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
             if (continuous) floors[key] = Math.max(floors[key], minimum);
         }
     }
-    const warnings: WorksheetWarning[] = [];
     const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom, source?.columns, target?.imageCell);
     const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom, source?.rows, target?.imageCell);
     // A split image inherits the final plot geometry. Its own tick labels
@@ -1348,8 +1366,11 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
             }
         }
     }
-    const model: WorksheetModel = { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
-        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, legendHeight, legendWidth: fullWidth, format, boxSlotCount, boxSlots: slots, ...(warnings.length ? { warnings } : {}) };
+    const width = frame.left + columns.size + frame.right, plotHeight = frame.top + rows.size + frame.bottom;
+    warnSlotSize(columns, columnDrafts, width, width * plotHeight, warnings);
+    warnSlotSize(rows, rowDrafts, plotHeight, width * plotHeight, warnings);
+    const model: WorksheetModel = { plan, rows, columns, panes, paneIndex, frame, width,
+        height: Math.max(plotHeight, legendHeight), colors: palette, colorScale, channels, legends, legendHeight, legendWidth: fullWidth, format, boxSlotCount, boxSlots: slots, ...(warnings.length ? { warnings } : {}) };
     if (fitBar && target) fittedImages.set(model, () => {
         const image = buildModel(plan, results, { ...target, scrollbar: 0 }, formats, zoom);
         fittedImages.set(model, () => image);

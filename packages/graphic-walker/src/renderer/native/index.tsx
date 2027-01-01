@@ -152,7 +152,12 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, chann
                 onError={(message) => { if (message) onError(message); }}
                 onWarningsChange={(warnings) => {
                     for (const warning of warnings) {
-                        if (warning.code === 'log-axis-omitted') {
+                        if (warning.code === 'axis-slots-export') {
+                            const format = warning.reason === 'png-svg' ? 'PNG and SVG' : warning.reason.toUpperCase();
+                            console.info(`[worksheet renderer] The ${warning.axis} axis for ${warning.label} includes ${warning.count} empty slots and exceeds the ${format} export limit. Shorten the domain or filter the parent categories.`);
+                        } else if (warning.code === 'axis-slots-omitted') {
+                            console.info(`[worksheet renderer] The ${warning.axis} axis domain for ${warning.label} omitted ${warning.count} empty slots across facets. Use a smaller domain or filter the parent categories to show them.`);
+                        } else if (warning.code === 'log-axis-omitted') {
                             console.info(`[worksheet renderer] The logarithmic ${warning.axis} axis for ${warning.label} omitted ${warning.count} ${warning.reason} value${warning.count === 1 ? '' : 's'}.`);
                         } else {
                             const reason = { missing: 'missing', 'invalid-number': 'invalid numeric', 'invalid-date': 'invalid date' }[warning.reason];

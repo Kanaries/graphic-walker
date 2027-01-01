@@ -1,5 +1,5 @@
 import { pathKey, valueKey } from './keys';
-import type { WorksheetModel, AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, AxisScaleOptions, HeaderSpan, PathPart, Value, WorksheetSpec } from './types';
+import type { WorksheetModel, AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, AxisScaleOptions, FieldInstance, HeaderSpan, PathPart, Plan, Value, WorksheetSpec, WorksheetWarning } from './types';
 
 /** The only place layout sizes are defined. CSS px. */
 export const metrics = {
@@ -176,12 +176,58 @@ export interface LeafDraft {
     kind: AxisLeaf['kind'];
 }
 
+interface BandDomain {
+    field: FieldInstance;
+    values: Value[];
+    rank: Map<string, number>;
+    parents: Set<string>;
+    observed: number;
+    sparse: boolean;
+}
+
+// Count empty slots before laying any out. A domain returned from the full data
+// can otherwise multiply a sparse result by the number of parent headers.
+function bandDomains(axis: 'row' | 'column', drafts: LeafDraft[], scales: Plan['axisScales'], warnings: WorksheetWarning[]) {
+    const domains = new Map<string, BandDomain>();
+    if (!scales || !Object.values(scales).some(scale => scale.members?.length)) return domains;
+    for (const leaf of drafts) {
+        const field = leaf.branch.position;
+        if (!field || leaf.kind !== 'band') continue;
+        const values = scales[field.id]?.members;
+        if (!values?.length) continue;
+        let domain = domains.get(field.id);
+        if (!domain) {
+            const rank = new Map<string, number>();
+            values.forEach((value, i) => {
+                const key = valueKey(value);
+                if (!rank.has(key)) rank.set(key, i);
+            });
+            domains.set(field.id, domain = { field, values, rank, parents: new Set(), observed: 0, sparse: false });
+        }
+        domain.parents.add(leaf.groupId);
+        if (domain.rank.has(valueKey(leaf.path[leaf.path.length - 1].value))) domain.observed++;
+    }
+    // Bound only the added headers on this axis. Real members are never
+    // discarded, and a compacted field keeps its host order in every parent.
+    let budget = 250_000;
+    for (const domain of domains.values()) {
+        const count = domain.parents.size * domain.rank.size - domain.observed;
+        if (count <= budget) budget -= count;
+        else {
+            domain.sparse = true;
+            const { field, label } = domain.field;
+            warnings.push({ code: 'axis-slots-omitted', reason: 'domain-size', axis: axis === 'row' ? 'y' : 'x', field, label, count });
+        }
+    }
+    return domains;
+}
+
 // Orders leaves as a tree walk. Children of a node are bucketed by field, buckets follow
 // branch order, members inside a bucket follow value order. This is a total order for any
 // mix of concatenated branches, and it keeps the leaves under one header contiguous.
 /** `parent` is the header path above the two members, which a per-parent order needs. */
 export type MemberCompare = (instanceId: string, a: Value, b: Value, parent: PathPart[]) => number;
-function orderLeaves(drafts: LeafDraft[], compare: MemberCompare): LeafDraft[] {
+function orderLeaves(drafts: LeafDraft[], compare: MemberCompare, domains: Map<string, BandDomain>): LeafDraft[] {
     const visit = (items: LeafDraft[], level: number): LeafDraft[] => {
         const buckets = new Map<string, { rank: number; terminal: boolean; items: LeafDraft[] }>();
         for (const item of items) {
@@ -203,18 +249,42 @@ function orderLeaves(drafts: LeafDraft[], compare: MemberCompare): LeafDraft[] {
                 list.push(item);
                 members.set(key, list);
             }
-            const field = bucket.items[0].path[level].instanceId, parent = bucket.items[0].path.slice(0, level);
-            return [...members.values()].sort((a, b) => compare(field, a[0].path[level].value, b[0].path[level].value, parent)).flatMap(list => visit(list, level + 1));
+            const first = bucket.items[0], field = first.path[level].instanceId, parent = first.path.slice(0, level);
+            const domain = first.kind === 'band' && level === first.path.length - 1 ? domains.get(field) : undefined;
+            const fixed: LeafDraft[] = [];
+            if (domain && !domain.sparse) {
+                // Only terminal bands have one leaf per member. Reserve the same
+                // slots under each real parent without creating cells or records.
+                for (const [key, i] of domain.rank) {
+                    fixed.push(members.get(key)?.[0] ?? {
+                        ...first, id: first.groupId + ':' + key, path: [...parent, { instanceId: field, value: domain.values[i] }],
+                    });
+                    members.delete(key);
+                }
+            }
+            const rest = [...members.values()].sort((a, b) => {
+                const av = a[0].path[level].value, bv = b[0].path[level].value;
+                if (domain?.sparse) {
+                    const ra = domain.rank.get(valueKey(av)) ?? Infinity, rb = domain.rank.get(valueKey(bv)) ?? Infinity;
+                    if (ra !== rb) return ra - rb;
+                }
+                return compare(field, av, bv, parent);
+            }).flatMap(list => visit(list, level + 1));
+            return fixed.length ? fixed.concat(rest) : rest;
         });
     };
     return visit(drafts, 0);
 }
 
-export function buildAxis(axis: 'row' | 'column', drafts: Iterable<LeafDraft>, compare: MemberCompare, sizes: LeafSizes, instances: WorksheetSpec['instances']): AxisLayout {
+export function buildAxis(
+    axis: 'row' | 'column', drafts: LeafDraft[], compare: MemberCompare, sizes: LeafSizes, plan: Plan, warnings: WorksheetWarning[],
+): AxisLayout {
+    const { instances } = plan.spec;
+    const domains = bandDomains(axis, drafts, plan.axisScales, warnings);
     const leaves: AxisLeaf[] = [];
     const groups: AxisGroup[] = [];
     let offset = 0;
-    for (const draft of orderLeaves([...drafts], compare)) {
+    for (const draft of orderLeaves(drafts, compare, domains)) {
         const size = draft.kind === 'continuous' ? sizes.continuous : sizes.band;
         let group = groups[groups.length - 1];
         if (!group || group.id !== draft.groupId) {
