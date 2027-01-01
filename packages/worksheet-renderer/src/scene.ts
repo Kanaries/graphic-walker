@@ -246,7 +246,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (raw == null) return '';
             return read(labelField!, raw);
         };
-        for (const mark of pane.marks) {
+        // Overlapping categories still expose the edges of larger marks when
+        // smaller ones are painted last. Keep the underlying export order.
+        const categorySize = spec.mark === 'bar' && !lengthAxis && paneSize;
+        const drawOrder = categorySize ? pane.marks.map(mark => {
+            const t = level(categorySize, mark.record, true);
+            const size = !Number.isFinite(t) ? Infinity : sizeRange ? inRange(sizeRange, t) : t;
+            return { mark, size };
+        }).sort((a, b) => b.size - a.size).map(item => item.mark) : pane.marks;
+        for (const mark of drawOrder) {
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
             const { record } = mark;
@@ -351,7 +359,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // Match a band on every category axis and fill an omitted axis.
                 // No measure is implied and sparse intersections stay empty.
                 const extent = (step: number, member: boolean) => {
-                    const full = member ? step * .9 : step;
+                    if (!member) return step;
+                    const full = step * .9;
                     if (!sized) return full;
                     return sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * thicknessShare(sizeLevel);
                 };
