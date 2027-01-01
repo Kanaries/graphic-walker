@@ -1,4 +1,5 @@
 import type { Theme } from './color';
+import { viewSpec } from './compiler';
 import type { Formats } from './formats';
 import { metrics, setFont, textWidth } from './layout';
 import { buildModel, type Zoom } from './model';
@@ -70,6 +71,7 @@ export async function worksheetImageGrid(
         // This target reserves the same space for headers as the on-screen sheet.
         // Uncapped labels would otherwise take that space out of the fitted plot.
         headerWidth: frame.left - frame.yAxisWidth,
+        sheetWarnings: model.warnings,
         boxSource: plan.spec.mark === 'boxplot' ? model : undefined,
         font: theme.font,
     };
@@ -77,7 +79,7 @@ export async function worksheetImageGrid(
     for (const binding of plan.bindings) {
         const { row, column } = binding;
         const image = !model.panes.length || plan.bindings.length === 1 ? whole : await worksheetImage(
-            buildModel({ ...plan, rows: [row], columns: [column], bindings: [binding] }, results, target, formats, zoom),
+            buildModel({ ...plan, spec: viewSpec(plan.spec, row, column), rows: [row], columns: [column], bindings: [binding] }, results, target, formats, zoom),
             theme, mode,
         );
         charts.push({ rowIndex: row.order, colIndex: column.order, ...image });

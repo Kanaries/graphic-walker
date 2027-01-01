@@ -6,14 +6,31 @@ import { resultKey, type AxisScale, type FieldInstance, type Row, type TimeUnit,
 export function timeValue(raw: unknown): number {
     if (raw == null) return NaN;
     if (raw instanceof Date) return raw.getTime();
-    if (typeof raw === 'number') return raw;
-    return typeof raw === 'string' ? Date.parse(raw) : NaN;
+    // Date accepts epoch milliseconds within 100 million days of its origin.
+    if (typeof raw === 'number') return Math.abs(raw) <= 8.64e15 ? raw : NaN;
+    if (typeof raw !== 'string') return NaN;
+    const text = raw.trim();
+    // Date.parse can normalize a day past the end of a month. Validate the ISO
+    // day before the timezone is applied, since the offset may change the day.
+    const endOfMonth = /^(\d{4}-\d{2}-(29|30|31))(?:[Tt ]|$)/.exec(text);
+    if (endOfMonth && new Date(endOfMonth[1]).getUTCDate() !== Number(endOfMonth[2])) return NaN;
+    return text ? Date.parse(text) : NaN;
 }
+
+/** Only a complete decimal number can place a mark. In particular, a blank, a boolean and an array are not zero. */
+const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+export function numberValue(raw: unknown): number {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+    if (typeof raw !== 'string' || !decimal.test(raw.trim())) return NaN;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : NaN;
+}
+
 /** The number a continuous field places a record at. NaN when the record has no value. */
 export function positionValue(field: FieldInstance, record: Row): number {
     const raw = record[resultKey(field)];
     if (field.scale === 'bin') return isBin(raw) ? raw[0] / 2 + raw[1] / 2 : NaN;
-    return field.scale === 'time' ? fieldTime(field, raw) : raw == null ? NaN : Number(raw);
+    return field.scale === 'time' ? fieldTime(field, raw) : numberValue(raw);
 }
 /** The time a time field stands for, with the field's own offset applied. */
 export function fieldTime(field: FieldInstance, raw: unknown): number {
@@ -80,6 +97,15 @@ function periodStart(index: number, unit: TimeUnit): number {
         default: return index * duration[unit] + origin(unit);
     }
 }
+/** Sample a continuous legend at a real period boundary, keeping adjacent periods distinct. */
+export function periodSamples(low: number, high: number, unit: TimeUnit): number[] {
+    if (low === high) return [low];
+    const a = periodIndex(low, unit), b = periodIndex(high, unit);
+    if (a === b) return [low];
+    if (Math.abs(a - b) === 1) return [low, high];
+    return [low, periodStart(Math.floor((a + b) / 2), unit), high];
+}
+
 export function periodEnd(ms: number, unit: TimeUnit): number {
     return periodStart(periodIndex(ms, unit) + 1, unit);
 }

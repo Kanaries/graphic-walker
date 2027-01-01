@@ -5,7 +5,7 @@ import { ISemanticType } from "../../interfaces";
  * @param subViewFieldsSemanticTypes subViewFieldsSemanticTypes.length <= 2, subView means the single view visualization in facet system, we only need to consider the semantic types of the fields in the subView
  * @returns geom(mark) type
  */
-export function autoMark(subViewFieldsSemanticTypes: ISemanticType[], aggregate?: boolean | undefined): string {
+export function autoMark(subViewFieldsSemanticTypes: ISemanticType[], aggregate?: boolean | undefined): 'tick' | 'bar' | 'line' | 'point' {
     if (subViewFieldsSemanticTypes.length < 2) {
         if (subViewFieldsSemanticTypes[0] === "temporal" || subViewFieldsSemanticTypes[0] === 'quantitative') return "tick";
         // aggregate can be undefined, this is designed on purpose, do not just check Boolean(aggregate).
