@@ -1,6 +1,7 @@
-import { MEA_KEY_ID, MEA_VAL_ID } from '../constants';
+import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../constants';
 import type { IDataQueryPayload, IRow, IViewField } from '../interfaces';
 import { calc, chart, dim, local, mea } from '../renderer/native/testing';
+import { projectedWorkflow } from '../utils/workflow';
 import { detailPlan } from './dataBoardQuery';
 
 const category = dim('category');
@@ -201,5 +202,64 @@ describe('classic Vega paths', () => {
         }
         expect(detailPlan(chart(sized, { geoms: ['line'] }, classic), {}, compute).kind).toBe('missing');
         expect(detailPlan(chart(sized, { geoms: ['line'], defaultAggregated: false }, classic), { sales: 8 }, compute).kind).toBe('rows');
+    });
+
+    test.each(['line', 'area', 'trail'])('%s uses the actual qualifying tuples without replaying the chart or crossing pairs', async geom => {
+        const c = chart(boxes.encodings, { geoms: [geom] }, classic);
+        const request = projectedWorkflow(c);
+        const compute = host(orders);
+        const path = [
+            { category: 'A', region: 'East', channel: 'Web', sales_sum: 16 },
+            { category: 'A', region: 'West', channel: 'Shop', sales_sum: 21 },
+        ];
+        const plan = detailPlan(c, { category: 'A' }, compute, { request, path });
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const groups = await plan.load();
+        expect(compute).not.toHaveBeenCalled();
+        expect(groups).toHaveLength(2);
+        expect(groups[0].label).toContain('East');
+        expect(await groups[0].computation(raw)).toEqual(orders.slice(0, 2));
+        expect(await groups[1].computation(raw)).toEqual(orders.slice(2, 4));
+        expect(detailPlan(c, {}, compute, { request, path: [] }).kind).toBe('missing');
+        expect(detailPlan(c, {}, compute, { request, path: [{ ...path[0] }, { category: 'A' }] }).kind).toBe('missing');
+        expect(detailPlan(c, {}, compute, 'expired').kind).toBe('missing');
+    });
+
+    test('a limited aggregate path can combine null and ordinary keys without using the measure as a predicate', async () => {
+        const c = chart({ ...series, color: [sales] }, { geoms: ['area'], limit: 2 }, classic);
+        const compute = host(source);
+        const request = projectedWorkflow(c);
+        const plan = detailPlan(c, {}, compute, { request, path: [{ category: null }, { category: 'A' }] });
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const groups = await plan.load();
+        expect(groups).toHaveLength(1);
+        expect(compute).not.toHaveBeenCalled();
+        expect(await groups[0].computation(raw)).toEqual([...source.slice(0, 3), source[4]]);
+        expect(JSON.stringify(compute.mock.calls)).not.toContain('sales_sum');
+    });
+
+    test('a raw limit can split identical projected rows. Only an exact match may open its rows', async () => {
+        const c = chart(series, { geoms: ['trail'], limit: 2, defaultAggregated: false }, classic);
+        const path = source.slice(0, 2);
+        const request = projectedWorkflow(c);
+        for (const extra of [false, true]) {
+            const compute = host(extra ? [...source, { ...path[0] }] : source);
+            const plan = detailPlan(c, { category: 'A' }, compute, { request, path });
+            if (plan.kind !== 'groups') throw Error(plan.kind);
+            const groups = await plan.load();
+            expect(compute).toHaveBeenCalledTimes(1);
+            expect(compute.mock.calls[0][0].limit).toBeLessThanOrEqual(3);
+            expect(compute.mock.calls[0][0].workflow).toContainEqual(expect.objectContaining({ type: 'view', query: [
+                expect.objectContaining({ op: 'aggregate', groupBy: ['category', 'sales'] }),
+            ] }));
+            if (extra) expect(groups).toHaveLength(0);
+            else expect(await groups[0].computation(raw)).toEqual(path);
+        }
+    });
+
+    test.each([category, sales])('a limited raw Auto mark with Row count on $fid keeps its non-virtual field', field => {
+        const count = mea(COUNT_FIELD_ID);
+        const c = chart({ ...series, rows: [count], columns: [field] }, { geoms: ['auto'], limit: 10, defaultAggregated: false }, classic);
+        expect(detailPlan(c, { [field.fid]: 'A', [COUNT_FIELD_ID]: 1 }, compute).kind).toBe('rows');
     });
 });

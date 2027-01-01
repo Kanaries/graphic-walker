@@ -616,6 +616,7 @@
         "no_rows": "No data",
         "matching_group": "Matching group",
         "group_hint": "This box contains several groups. Choose a group to see the rows that contributed to it.",
+        "series_hint": "This series contains several groups. Choose a group to see its rows.",
         "groups_loading": "Loading matching groups…",
         "groups_failed": "Could not load the matching groups.",
         "incomplete_group": "This selection does not identify a single group. If you selected the entire series, switch to Scatter and select one point. Otherwise, move the grouping fields to Rows or Columns.",
