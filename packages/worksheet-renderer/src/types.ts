@@ -63,10 +63,17 @@ export type AxisExpr =
  * pane: a separate range and visible ticks for each populated facet intersection.
  */
 export type ScaleScope = 'shared' | 'independent' | 'prefix' | 'pane';
+/** Fields read in one wide query, then expanded to a series name and value per measure. */
+export interface MeasureFold {
+    key: string;
+    value: string;
+    fields: { field: string; label: string; aggregate?: Aggregate }[];
+}
 export interface WorksheetSpec {
     kind: 'worksheet';
     specVersion: 2;
     instances: Record<string, FieldInstance>;
+    fold?: MeasureFold;
     rows: AxisExpr;
     columns: AxisExpr;
     /**
@@ -184,6 +191,8 @@ export interface QueryTask {
     measures: FieldInstance[];
     /** Every source row is wanted, not one row per group. */
     raw?: boolean;
+    /** Projection from source columns to the logical grain of a folded sheet. */
+    fold?: { key: string; values: string[]; sources: { label: string; keys: string[] }[]; rankTotal: boolean };
     payload: QueryPayload;
 }
 export interface Binding {
