@@ -20,6 +20,7 @@ import SpecRenderer from './specRenderer';
 import { runInAction } from 'mobx';
 import { useVizStore } from '../store';
 import { IReactVegaHandler } from '../vis/react-vega';
+import { selectedMark } from '../vis/spec/selection';
 import { unstable_batchedUpdates } from 'react-dom';
 import { useRenderer } from './hooks';
 import { download } from '../utils/save';
@@ -155,8 +156,7 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                     vizStore.showEmbededMenu([e.clientX, e.clientY]);
                     vizStore.setFilters(values);
                 });
-                const { vlPoint, ...datums } = values;
-                const selectedMarkObject = Object.fromEntries(Object.entries(datums).map(([k, vs]) => [k, vs instanceof Array ? vs[0] : undefined]));
+                const selectedMarkObject = selectedMark(values);
                 // check selected fields include temporal, and return temporal timestamp to original data
                 const allFields = viewEncodingKeys(visualConfig.geoms[0]).flatMap((k) => encodings[k] as IViewField[]);
                 const selectedTemporalFields = Object.keys(selectedMarkObject)

@@ -99,6 +99,16 @@ describe('dates', () => {
         expect(items[0].tooltip.d).toBe('Jan 05, 2024');
     });
 
+    test('a joined date in Details uses the literal shifted timestamp for selection', async () => {
+        const fid = 'orders.date';
+        const timestamp = Date.UTC(2024, 0, 5, 1);
+        const { spec, items } = await draw([{ c: 'a', [fid]: timestamp, v_sum: 7 }], {
+            rows: [value], columns: [category], details: [dimension(fid, 'temporal')], displayOffset: 480,
+        });
+        expect(spec.params[0].select.fields).toContain(fid);
+        expect(items[0].datum[fid]).toBe(timestamp - 8 * 3600000);
+    });
+
     test('a mark is selected by the time of a date that is only in the details', async () => {
         const rows = [
             { c: 'a', d: '2024-01-05', v_sum: 7 },

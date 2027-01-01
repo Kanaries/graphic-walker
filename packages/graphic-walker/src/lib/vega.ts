@@ -1,6 +1,6 @@
 import { GLOBAL_CONFIG } from '../config';
 import { IChannelScales, IRow, IStackMode, IViewField, VegaGlobalConfig } from '../interfaces';
-import { encodeFid } from '../vis/spec/encode';
+import { selectionField } from '../vis/spec/selection';
 import { NULL_FIELD } from '../vis/spec/field';
 import { getSingleView, resolveScales } from '../vis/spec/view';
 
@@ -73,10 +73,14 @@ export function toVegaSpec({
     const geomFieldIds = [...rows, ...columns, color, opacity, size, ...details]
         .filter((f) => Boolean(f))
         .filter((f) => f!.aggName !== 'expr')
-        .map((f) => (f as IViewField).fid);
+        .map((f) => selectionField((f as IViewField).fid));
+    // Joined rows already have flat keys. Prevent Vega-Lite from inferring a
+    // nested path from a selection field and overwriting the original column.
+    const dotted = geomType === 'boxplot' ? [] : geomFieldIds.filter(fid => fid.includes('.'));
     const spec: any = {
         data: {
             values: dataSource,
+            ...(dotted.length && { format: { parse: Object.fromEntries(dotted.map(fid => [fid, null])) } }),
         },
         params:
             geomType === 'boxplot'
@@ -86,7 +90,7 @@ export function toVegaSpec({
                           name: 'geom',
                           select: {
                               type: 'point',
-                              fields: geomFieldIds.map(encodeFid),
+                              fields: geomFieldIds,
                           },
                       },
                   ],

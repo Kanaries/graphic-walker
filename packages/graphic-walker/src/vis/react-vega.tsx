@@ -2,7 +2,7 @@ import React, { useEffect, useState, useMemo, forwardRef, useRef, useContext } f
 import embed from 'vega-embed';
 import { Subject, Subscription } from 'rxjs';
 import * as op from 'rxjs/operators';
-import { expressionFunction, type ScenegraphEvent } from 'vega';
+import { expressionFunction, type View } from 'vega';
 import styled from 'styled-components';
 import { useVegaExportApi } from '../utils/vegaApiExport';
 import { IViewField, IRow, IStackMode, VegaGlobalConfig, IVegaChartRef, IChannelScales, IDarkMode, IConfigScaleSet } from '../interfaces';
@@ -106,18 +106,6 @@ interface ReactVegaProps {
     displayOffset?: number;
 }
 
-const click$ = new Subject<ScenegraphEvent>();
-const selection$ = new Subject<any>();
-const geomClick$ = selection$.pipe(
-    op.withLatestFrom(click$),
-    op.filter(([values, _]) => {
-        if (Object.keys(values).length > 0) {
-            return true;
-        }
-        return false;
-    })
-);
-
 const BRUSH_SIGNAL_NAME = '__gw_brush__';
 const POINT_SIGNAL_NAME = '__gw_point__';
 
@@ -195,15 +183,10 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
     //   return config;
     // }, [themeConfig, format.normalizedNumberFormat, format.numberFormat, format.timeFormat])
 
+    const clickHandler = useRef(onGeomClick);
     useEffect(() => {
-        const clickSub = geomClick$.subscribe(([values, e]) => {
-            if (onGeomClick) {
-                onGeomClick(values, e);
-            }
-        });
-        return () => {
-            clickSub.unsubscribe();
-        };
+        clickHandler.current = onGeomClick;
+        return () => { clickHandler.current = undefined; };
     }, [onGeomClick]);
     const guardedRows = useMemo(() => rows.filter((x) => defaultAggregate || x.aggName !== 'expr'), [rows, defaultAggregate]);
     const guardedCols = useMemo(() => columns.filter((x) => defaultAggregate || x.aggName !== 'expr'), [columns, defaultAggregate]);
@@ -317,6 +300,19 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
         );
         vegaRefs.current = [];
         renderTaskRefs.current = [];
+        function listenForClicks(view: View, index: number) {
+            if (geomType === 'boxplot') return; // No geom parameter on composite box plots.
+            view.addEventListener('click', (event, item) => {
+                if (!clickHandler.current || item?.mark?.role !== 'mark' || item.mark.marktype === 'group' || !item.datum) return;
+                // SVG and Canvas notify signal and click listeners in different orders.
+                // Read this view's selection once Vega has processed this same event.
+                view.runAsync().then(() => {
+                    if (vegaRefs.current[index]?.view !== view) return;
+                    const values = view.signal(SELECTION_NAME);
+                    if (values && Object.keys(values).length) clickHandler.current?.(values, event);
+                }).catch(error => console.warn(error));
+            });
+        }
         if (rowRepeatFields.length <= 1 && colRepeatFields.length <= 1) {
             if (viewPlaceholders.length > 0 && viewPlaceholders[0].current) {
                 const task = embed(viewPlaceholders[0].current, addMissingTooltipFormat(specs[0], vegaConfig), {
@@ -376,15 +372,7 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
                         },
                     ];
                     try {
-                        res.view.addEventListener('click', (e) => {
-                            click$.next(e);
-                        });
-                        // boxplot don't support selection
-                        if (geomType !== 'boxplot') {
-                            res.view.addSignalListener(SELECTION_NAME, (name: any, values: any) => {
-                                selection$.next(values);
-                            });
-                        }
+                        listenForClicks(res.view, 0);
                     } catch (error) {
                         console.warn(error);
                     }
@@ -518,15 +506,7 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
                                         setCrossFilterTriggerIdx(sourceId);
                                     }
                                 });
-                                res.view.addEventListener('click', (e) => {
-                                    click$.next(e);
-                                });
-                                // boxplot don't support selection
-                                if (geomType !== 'boxplot') {
-                                    res.view.addSignalListener(SELECTION_NAME, (name: any, values: any) => {
-                                        selection$.next(values);
-                                    });
-                                }
+                                listenForClicks(res.view, id);
                             } catch (error) {
                                 console.warn(error);
                             }
