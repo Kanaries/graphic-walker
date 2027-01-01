@@ -5,7 +5,7 @@ import { compareCategory, compareValue, isBin, pathKey, typed, valueKey } from '
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
-import { memberLabel, periodEnd, periodSamples, positionValue, timeLabel, timeScale } from './time';
+import { memberLabel, periodEnd, periodSamples, positionValue, rankingValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
 import { legendFacetHeight, legendTitleHeight, levelOf, memberLevel, paneChannel, paneColor, type ChannelScale, type LegendBlock } from './channels';
 import { groupsMarks, resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
@@ -267,7 +267,7 @@ function scaleGrouping(layout: AxisLayout, plan: Plan) {
 // range uses the full facet intersection as its identity, including for zoom.
 // The ranges are read from the records once. What comes back places the ticks for the sizes the
 // slots have at that moment, and is called again whenever the slots are resized.
-function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], omissions: Map<string, AxisCounts>, zoom?: Zoom, sheetWarnings?: WorksheetWarning[], source?: AxisLayout): () => void {
+function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], omissions: Map<string, AxisCounts>, zoom?: Zoom, source?: AxisLayout, imageCell = false): () => void {
     const { local, keyOf } = scaleGrouping(layout, plan);
     const inherited = !local && source ? new Map(source.leaves.map(leaf => [leaf.scale?.key, leaf.scale])) : undefined;
     const slot = axis === 'x' ? 'xAxis' : 'yAxis';
@@ -385,9 +385,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     }
     const hasValue = [...omissions.values()].some(counts => counts.hasValue);
     for (const { field, label, time, missing, invalid, example } of omissions.values()) {
-        // An exported cell can be the empty sibling of a usable axis. Its invalid
-        // values were already reported on the full sheet. Keep a standalone chart's error.
-        if (!hasValue && invalid && !sheetWarnings?.some(w => w.axis === axis && w.field === field && w.reason === (time ? 'invalid-date' : 'invalid-number'))) {
+        // Validate the whole shelf once. An exported cell may contain only the
+        // empty measure of an otherwise usable sheet.
+        if (!imageCell && !hasValue && invalid) {
             throw new Error(time ? `Time field ${label} returned a value that is not a date: ${String(example)}`
                 : `Continuous field ${label} returned a value that is not a number: ${String(example)}`);
         }
@@ -479,7 +479,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
         const make = (gap: number, least = 2) => {
             // Keep usable panes and their scales, but do not label a fallback range as real data.
-            if (empty) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
+            if (empty && !(hasMin && hasMax)) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
             const scale = time ? timeScale(min, max, pixels, gap, format, leaf.branch.position!.timeUnit) : tickScale(min, max, pixels, gap, least);
             if (type === 'log') scale.ticks = logTicks(min, max, Math.max(2, Math.floor(pixels / gap))) ?? scale.ticks;
             if (!time) scale.labels = percentages.has(key) ? scale.ticks.map(format.share) : format.ticks(scale.ticks);
@@ -698,7 +698,7 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
 /** Ranges that replace what the data asks for, by the key of the axis scale. */
 export type Zoom = Readonly<Record<string, readonly [number, number]>>;
 
-export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel; sheetWarnings?: WorksheetWarning[] }, formats?: Formats, zoom?: Zoom): WorksheetModel {
+export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel; imageCell?: boolean }, formats?: Formats, zoom?: Zoom): WorksheetModel {
     const { spec } = plan;
     setFont(target?.font);
     const format = resolveFormats(formats);
@@ -748,13 +748,14 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         .map(([id, order]) => [id, new Map((order as Value[]).map((value, index) => [valueKey(value), index]))]));
     // Values that order members by a measure, per field and per parent path.
     const parentKey = (id: string, parent: { instanceId: string; value: Value }[]) => JSON.stringify([id, parent.map(p => [p.instanceId, typed(p.value)])]);
-    const measured = new Map<string, Map<string, number>>();
+    const measured = new Map<string, Map<string, number | bigint>>();
     for (const ranking of plan.rankings) for (const record of results.get(ranking.taskId) ?? []) {
         const key = parentKey(ranking.instanceId, ranking.parents.map(p => ({ instanceId: p.id, value: record[p.field] as Value })));
-        const raw = record[resultKey(ranking.by)];
+        const value = rankingValue(record[resultKey(ranking.by)], positionValue(ranking.by, record));
+        if (value === undefined) continue;
         let values = measured.get(key);
         if (!values) measured.set(key, values = new Map());
-        if (typeof raw === 'number' && Number.isFinite(raw)) values.set(valueKey(record[spec.instances[ranking.instanceId].field]), raw);
+        values.set(valueKey(record[spec.instances[ranking.instanceId].field]), value);
     }
     const byMeasure = new Map(plan.rankings.map(r => [r.instanceId, r.direction === 'descending' ? -1 : 1]));
     const compare: MemberCompare = (id, a, b, parent) => {
@@ -764,7 +765,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             const va = values?.get(valueKey(a)), vb = values?.get(valueKey(b));
             // A member without a value comes last whichever way the rest runs. Equal values fall back to value order.
             if (va === undefined || vb === undefined) return va !== undefined ? -1 : vb !== undefined ? 1 : compareValue(a, b);
-            return (va - vb) * sign || compareValue(a, b);
+            return va < vb ? -sign : va > vb ? sign : compareValue(a, b);
         }
         const order = spec.order?.[id];
         const rank = ranks.get(id);
@@ -902,8 +903,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         }
     }
     const warnings: WorksheetWarning[] = [];
-    const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom, target?.sheetWarnings, source?.columns);
-    const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom, target?.sheetWarnings, source?.rows);
+    const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom, source?.columns, target?.imageCell);
+    const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom, source?.rows, target?.imageCell);
     const scales = () => { scaleColumns(); scaleRows(); };
     scales();
     // A color range comes from the complete result, like an axis range.
