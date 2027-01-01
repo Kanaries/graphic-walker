@@ -134,6 +134,7 @@
         "send": "Send chart and open",
         "cancel": "Cancel",
         "error": "Chart action failed",
+        "timeout": "Vega Editor did not respond. Check your connection and try again.",
         "unavailable": "Could not open Vega Editor. Check that pop-ups are allowed and try again."
     },
     "chart_notice": {

@@ -133,6 +133,7 @@
         "send": "发送图表并打开",
         "cancel": "取消",
         "error": "图表操作失败",
+        "timeout": "Vega 编辑器未响应。请检查网络连接后重试。",
         "unavailable": "无法打开 Vega 编辑器。请确认浏览器允许弹出窗口后重试。"
     },
     "chart_notice": {

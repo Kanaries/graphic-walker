@@ -21,12 +21,13 @@ const labels = {
     send: 'Send chart and open',
     cancel: 'Cancel',
     error: 'Chart action failed',
+    timeout: 'Vega Editor did not respond. Check your connection and try again.',
     unavailable: 'Could not open Vega Editor. Check that pop-ups are allowed and try again.',
 };
 
 // Vega Editor acknowledges the spec once its listener is ready. Stop on acknowledgement,
 // timeout, a closed tab or an unmounted chart. Only the confirmation button starts a transfer.
-function openEditor(spec: string, renderer: Renderer, failed: () => void) {
+function openEditor(spec: string, renderer: Renderer, failed: (reason?: 'unavailable' | 'timeout') => void) {
     const url = new URL('https://vega.github.io/editor/');
     const editor = window.open(url.href, '_blank');
     if (!editor) {
@@ -45,7 +46,7 @@ function openEditor(spec: string, renderer: Renderer, failed: () => void) {
         if (editor.closed) return stop();
         if (attempts++ >= 40) {
             stop();
-            failed();
+            failed('timeout');
             return;
         }
         try {
@@ -90,7 +91,7 @@ export function WorksheetActions({ sheet, spec, renderer }: { sheet: RefObject<W
         if (panel?.kind !== 'editor') return;
         setPanel(undefined);
         cancel.current?.();
-        const failed = () => setPanel({ kind: 'error', message: label('unavailable') });
+        const failed = (reason: 'unavailable' | 'timeout' = 'unavailable') => setPanel({ kind: 'error', message: label(reason) });
         try {
             cancel.current = openEditor(panel.json, renderer, failed);
         } catch {
@@ -132,7 +133,7 @@ export function WorksheetActions({ sheet, spec, renderer }: { sheet: RefObject<W
                         ) : panel.kind === 'error' ? (
                             <DialogDescription role="alert">{panel.message}</DialogDescription>
                         ) : (
-                            <pre tabIndex={0} className="mt-4 max-h-[65vh] overflow-auto whitespace-pre-wrap break-all text-xs">{panel.json}</pre>
+                            <pre tabIndex={0} className="mt-4 max-h-[65vh] overflow-auto whitespace-pre text-xs">{panel.json}</pre>
                         )}
                     </DialogContent>
                 </Dialog>

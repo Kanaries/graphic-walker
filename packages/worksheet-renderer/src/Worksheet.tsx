@@ -337,6 +337,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             });
         };
         const up = () => { swallow = Boolean(drag?.moved); drag = undefined; };
+        const cancel = () => { swallow = false; drag = undefined; };
         // The click that ends a drag must not select the mark under it.
         const click = (event: MouseEvent) => { if (swallow) { event.stopPropagation(); swallow = false; } };
         const reset = (event: MouseEvent) => { const axes = at(event); if ((axes.x || axes.y) && Object.keys(live.current.zoom).length) setZoom({}); };
@@ -344,6 +345,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         element.addEventListener('pointerdown', down);
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', cancel);
         element.addEventListener('click', click, true);
         element.addEventListener('dblclick', reset);
         return () => {
@@ -352,6 +354,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             element.removeEventListener('pointerdown', down);
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', cancel);
             element.removeEventListener('click', click, true);
             element.removeEventListener('dblclick', reset);
         };
@@ -378,7 +381,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         {!loading && model && !model.panes.length ? <p>{model.format.words.empty}</p> : null}
         <div ref={scrollHost} data-testid="worksheet-scroll" aria-label="Scrollable worksheet" tabIndex={0} onKeyDown={event => { if (event.key === 'Escape' && selection.size) select(new Map()); }} style={{ position: 'relative', overflow: 'auto', height: hostHeight, background: theme.paper, ...(compact ? {} : { border: `1px solid ${theme.line}`, borderRadius: 8 }) }}>
             <div style={{ width: model?.width ?? 1, height: model?.height ?? 1, position: 'relative' }}>
-                <div ref={surface} style={{ position: 'sticky', top: 0, left: 0, width: viewport.width, height: viewport.height, visibility: error ? 'hidden' : 'visible', ...(loading ? { opacity: 0.5, pointerEvents: 'none' as const } : {}) }}>
+                <div ref={surface} style={{ userSelect: zoomable ? 'none' : undefined, WebkitUserSelect: zoomable ? 'none' : undefined, position: 'sticky', top: 0, left: 0, width: viewport.width, height: viewport.height, visibility: error ? 'hidden' : 'visible', ...(loading ? { opacity: 0.5, pointerEvents: 'none' as const } : {}) }}>
                     <VegaViewport scene={scene} renderer={renderer} onPainted={() => setPainted(fresh)} onClick={(item, additive, event) => {
                         const hit = item?.selection;
                         if (!hit) { if (!additive && selection.size && (!item || item.layer === 'body')) select(new Map()); return; }

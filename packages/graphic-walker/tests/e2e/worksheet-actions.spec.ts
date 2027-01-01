@@ -151,3 +151,65 @@ test('a blocked editor window explains the failure and leaves the worksheet usab
     await expect(sheet(page).locator('svg')).toBeVisible();
     await ready(page);
 });
+
+test('interactive SVG handles a cancelled drag without selecting labels or continuing to pan', async ({ page }) => {
+    await open(page, { useSvg: true, interactiveScale: true });
+    const svg = sheet(page).locator('svg.marks');
+    await expect(svg).toBeVisible();
+    expect(await svg.evaluate(node => {
+        const style = getComputedStyle(node.parentElement!);
+        return style.userSelect || style.getPropertyValue('-webkit-user-select');
+    })).toBe('none');
+    const bars = svg.locator('.mark-rect').nth(1).locator('path');
+    await expect(bars).toHaveCount(2);
+    const area = (await bars.first().boundingBox())!;
+    const point = { clientX: area.x + area.width / 2, clientY: area.y + area.height / 2 };
+    const paths = () => bars.evaluateAll(nodes => nodes.map(node => node.getAttribute('d')));
+    const original = await paths();
+    await svg.dispatchEvent('pointerdown', { ...point, button: 0 });
+    await svg.dispatchEvent('pointermove', { ...point, clientX: point.clientX + 10 });
+    await expect.poll(paths).not.toEqual(original);
+    await svg.dispatchEvent('pointercancel', point);
+    const stopped = await paths();
+    await svg.dispatchEvent('pointermove', { ...point, clientX: point.clientX + 70 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await paths()).toEqual(stopped);
+    await svg.dispatchEvent('dblclick', point);
+    await expect.poll(paths).toEqual(original);
+});
+
+test('an unresponsive editor times out and a chart switch cancels a pending transfer', async ({ page }) => {
+    await open(page, { showActions: true });
+    await page.route('https://vega.github.io/**', route => route.abort());
+    await page.clock.install();
+    await page.evaluate(() => {
+        window.open = () => {
+            const frame = document.createElement('iframe');
+            frame.hidden = true;
+            document.body.appendChild(frame);
+            const target = frame.contentWindow!;
+            target.postMessage = () => {
+                document.body.dataset.sent = String(Number(document.body.dataset.sent || 0) + 1);
+            };
+            return target;
+        };
+    });
+    const send = async () => {
+        await action(page, 'Open in Vega Editor');
+        await page.getByRole('button', { name: 'Send chart and open' }).click();
+    };
+    await send();
+    await page.clock.runFor(11000);
+    await expect(page.getByRole('alert')).toContainText('did not respond');
+    await expect(page.locator('body')).toHaveAttribute('data-sent', '40');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await send();
+    await page.clock.runFor(500);
+    await page.evaluate(() => window.gw.setDisplay('showActions', false));
+    await expect(trigger(page)).toHaveCount(0);
+    const sent = await page.locator('body').getAttribute('data-sent');
+    await page.clock.runFor(11000);
+    await expect(page.locator('body')).toHaveAttribute('data-sent', sent!);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+});
