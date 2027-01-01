@@ -193,7 +193,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const { domain, output, type } = leaf.scale!;
         const baseline = field.scale === 'time' || type === 'log' || field.zero === false ? intervalOrigin(leaf, project) : project(leaf, 0);
         const a = output ? paneOrigin(leaf, project) : project(leaf, domain[0]);
-        const b = output ? a + (project === px ? leaf.size : -leaf.size) : project(leaf, domain[1]);
+        // Project both edges exactly as the marks do. Subtracting the size
+        // from a rounded facet offset can otherwise admit the next period.
+        const b = output ? (project === px ? sx(leaf.offset + leaf.size) : sy(leaf.offset)) : project(leaf, domain[1]);
         const low = Math.min(a, b), high = Math.max(a, b);
         const unit = field.scale === 'time' && field.timeUnit;
         if (unit) return (point: number, value: number) => {

@@ -221,3 +221,12 @@ test('an explicit pixel range cannot move a neighbouring month into a one-month 
         assert.deepEqual(marks(m).map(p => p.selection!.values.date), [feb]);
     }
 });
+
+test('a vertical month at pixel zero is outside a fractional-height row facet', async () => {
+    const records = ['G', 'H', 'I'].flatMap(group => rows.map(row => ({ ...row, group })));
+    for (const height of [400 / 3, 437 / 3, 449 / 3]) {
+        const m = await model({ ...chart('y', 'month', { min: feb, max: mar, range: [undefined, 0] }),
+            rows: nest(field('group'), field('date')), pane: { width: 160, height }, scaleScope: 'pane' }, records);
+        assert.deepEqual(marks(m).map(p => p.selection!.values.date), [feb, feb, feb]);
+    }
+});
