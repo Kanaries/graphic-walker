@@ -1,6 +1,7 @@
 import { continuousColor, fillOf, labelInk, lightTheme, type Theme } from './color';
 import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
+import { binTextRoom, markFontSize, markText } from './text';
 import { position, warp } from './warp';
 import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
@@ -37,6 +38,8 @@ export interface Primitive {
     radius?: [number, number, number, number];
     /** Font family of a text. The system font when absent. */
     font?: string;
+    /** Vertical text offset in px, preserving the data anchor at a pane edge. */
+    dy?: number;
     /** Outline of a symbol. A circle when absent. */
     symbol?: string;
     align?: 'left' | 'center' | 'right'; angle?: number; size?: number; fontSize?: number; fontWeight?: number; opacity?: number;
@@ -347,6 +350,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const dateBar = spec.mark === 'bar' && (dateX || dateY);
         const unit = dateBar && dateX !== dateY && !binX && !binY ? (dateX ? xField : yField)?.timeUnit : undefined;
         const clip: Box | undefined = aggregateBar || dateBar || binX || binY || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
+        const labelValue = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
+        const textWidths = spec.mark === 'text' && binX ? binTextRoom(pane, labelValue,
+            value => px(pane.xAxis ?? columns.leaves[pane.column.start], value), box.x0, box.x1, true, r0, r1) : undefined;
+        const textHeights = spec.mark === 'text' && binY ? binTextRoom(pane, labelValue,
+            value => py(pane.yAxis ?? rows.leaves[pane.row.start], value), box.y0, box.y1, false, c0, c1) : undefined;
         // A pane that ranges over its own values on a channel reads its marks against that range.
         const paneFill = pane.members?.color || pane.domains?.color
             ? fillOf(colorField, pane.members?.color ?? model.colors, paneColor(model.colorScale, pane), pane.palette ? { ...ink, category: pane.palette } : ink, cells)
@@ -727,19 +735,34 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     }
                 }
             } else if (spec.mark === 'text') {
-                // In a cell the number is written in full; along a value axis it is abbreviated like a tick.
-                const f = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
-                const raw = f ? record[resultKey(f)] : undefined;
                 // Bins change position on a numeric scale but still identify a text table's cells.
                 const cell = (!xContinuous || binX) && (!yContinuous || binY);
-                const shown = !f ? '•' : raw == null ? '' : read(f, raw, n =>
-                    cell || (n !== 0 && Math.abs(n) < 1) ? format.number(n) : format.tick(n));
-                const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
-                const content = cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown;
-                const half = binX ? textWidth(content, fontSize) / 2 : 0;
-                const list = noAxes && (f?.display === 'discrete' || columnLeaf.size > bodyRight - left);
+                const shown = markText(labelValue, record, format, cell);
+                if (!shown) continue;
+                let fontSize = markFontSize(sizeLevel, sizeRange);
+                let width = cell ? columnLeaf.size - 6 : Infinity;
+                const fill = colorField ? color : ink.text;
+                if (binX || binY) {
+                    const height = Math.min(rowLeaf.size, textHeights?.get(mark.column)?.get(y) ?? Infinity);
+                    const before = x - box.x0, after = box.x1 - x;
+                    width = Math.min(width, textWidths?.get(mark.row)?.get(x) ?? Infinity, Math.max(before, after, 2 * Math.min(before, after)));
+                    fontSize = Math.min(fontSize, Math.floor(height / 1.2));
+                    if (fontSize < 6 || (width < textWidth('…', fontSize) && width < textWidth(shown, fontSize))) {
+                        // Even an ellipsis cannot fit. Keep a small target for the
+                        // original value and tooltip until the viewer zooms in.
+                        const w = Math.max(1, Math.min(4, width)), h = Math.max(1, Math.min(4, height));
+                        rect('body', x - w / 2, y - h / 2, w, h, fill, extra);
+                        continue;
+                    }
+                    // Large Size settings need more than the normal 7px inset.
+                    const aligned = Math.max(box.y0 + fontSize * .6, Math.min(box.y1 - fontSize * .6, y));
+                    if (aligned !== y) extra.dy = aligned - y;
+                }
+                const content = width === Infinity ? shown : fitText(shown, width, fontSize) || (binX || binY ? '…' : '');
+                const half = binX || binY ? textWidth(content, fontSize) / 2 : 0;
+                const list = noAxes && (labelValue?.display === 'discrete' || columnLeaf.size > bodyRight - left);
                 const align = list || x - half < box.x0 ? 'left' : x + half > box.x1 ? 'right' : 'center';
-                text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, content, { align, fill: colorField ? color : ink.text, fontSize, ...extra });
+                text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, content, { align, fill, fontSize, ...extra });
             } else if (noAxes && (spec.mark === 'rect' || spec.mark === 'bar' || spec.mark === 'area')) {
                 // Every record shares this centre. Paint the widest cells first
                 // so smaller records can still be selected and labelled.
