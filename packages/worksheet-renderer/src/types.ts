@@ -316,6 +316,16 @@ export interface AxisLayout {
     captions: string[];
     size: number;
 }
+/** The task that supplied a clicked pane, kept separate from the public selection. */
+export interface MarkQuery {
+    payload: QueryPayload;
+    box?: {
+        valueKey: string;
+        temporal: boolean;
+        dimensions: string[];
+        aggregates: { key: string; label: string; value: unknown }[];
+    };
+}
 export interface Selection {
     /** Identity of the mark: its branch pair and dimension values. Survives scrolling and re-sorting. */
     id: string;
