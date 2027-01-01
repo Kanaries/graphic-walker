@@ -12,6 +12,9 @@ export interface ChartRequest {
     renderer?: IChart['layout']['renderer'];
     rows?: string[];
     columns?: string[];
+    color?: string[];
+    aggregate?: boolean;
+    size?: IChart['layout']['size'];
     geom?: string;
     scale?: IChart['layout']['scale'];
     map?: boolean;
@@ -33,6 +36,7 @@ export interface RendererFixture {
         chartCount(): number;
         chartIndex(): number;
         openChart(index: number): void;
+        exportResult(mode: IChartExportResult['mode']): Promise<IChartExportResult>;
         exportChart(): Promise<{ title: string; chartType?: string; images: number; data: string }>;
         exportChartList(): Promise<{ index: number; title: string; chartType?: string; images: number }[]>;
     };
@@ -72,30 +76,17 @@ function chartOf(request: ChartRequest, index: number): IChart {
         name: request.name,
         encodings: {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
-            ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns), latitude: pick(['Lat']), longitude: pick(['Lon']),
+            ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns), color: pick(request.color), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
-        config: { ...emptyVisualConfig, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
+        config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...layout, ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
+        layout: { ...layout, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
 
 const params = new URLSearchParams(window.location.search);
 const pure = params.has('pure');
-// A local response lets the real chat and history run without an external request.
-const chat = params.get('chat');
-function chatResponse(): IChart | IVisSpec {
-    const response = chartOf({
-        name: 'Sales by region', rows: ['Region'], columns: ['Sales'], geom: 'bar',
-        renderer: chat === 'native' || chat === 'vega-lite' || chat === 'observable-plot' ? chat : undefined,
-    }, 0);
-    const encodings = { ...response.encodings, latitude: [], longitude: [] };
-    if (chat === 'legacy') {
-        return { visId: response.visId, name: response.name, encodings, config: { ...initVisualConfig(), ...response.config } };
-    }
-    return { ...response, encodings };
-}
-const local = getComputation(data);
+const local = getComputation(params.has('no-data') ? [] : data);
 const queries: IDataQueryPayload[] = [];
 let failing = false;
 let releaseQueries = () => {};
@@ -111,6 +102,20 @@ const computation = async (payload: IDataQueryPayload) => {
     if (failing) throw new Error('The data source is offline.');
     return local(payload);
 };
+
+// A local response lets the real chat and history run without an external request.
+const chat = params.get('chat');
+function chatResponse(): IChart | IVisSpec {
+    const response = chartOf({
+        name: 'Sales by region', rows: ['Region'], columns: ['Sales'], geom: 'bar',
+        renderer: chat === 'native' || chat === 'vega-lite' || chat === 'observable-plot' ? chat : undefined,
+    }, 0);
+    const encodings = { ...response.encodings, latitude: [], longitude: [] };
+    if (chat === 'legacy') {
+        return { visId: response.visId, name: response.name, encodings, config: { ...initVisualConfig(), ...response.config } };
+    }
+    return { ...response, encodings };
+}
 
 const storeRef = React.createRef<VizSpecStore>();
 const hostRef = React.createRef<IGWHandler>();
@@ -142,6 +147,7 @@ window.gw = {
         chartCount: () => host().chartCount,
         chartIndex: () => host().chartIndex,
         openChart: (index) => host().openChart(index),
+        exportResult: (mode) => host().exportChart(mode),
         exportChart: async () => told(await host().exportChart('svg')),
         exportChartList: async () => {
             const list: { index: number; title: string; chartType?: string; images: number }[] = [];
@@ -155,7 +161,9 @@ window.gw = {
 };
 
 const pureRef = React.createRef<IReactVegaHandler>();
-const pureChart = chartOf({ name: 'Default worksheet', rows: ['Region', 'Category', 'Subcategory'], columns: ['Sales'] }, 0);
+const pureChart = chartOf(params.has('repeat')
+    ? { name: 'Repeated bars', geom: 'bar', rows: ['Sales', 'Cost'], columns: ['Region'] }
+    : { name: 'Default worksheet', rows: ['Region', 'Category', 'Subcategory'], columns: ['Sales'] }, 0);
 window.pureExport = () => pureRef.current!.getSVGData();
 
 const Component = params.has('viewer') ? GraphicRenderer : GraphicWalker;
