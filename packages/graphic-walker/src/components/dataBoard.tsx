@@ -3,6 +3,7 @@ import { observer } from 'mobx-react-lite';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCompututaion, useVizStore } from '../store';
+import { markSources } from '../store/storeStateLib';
 import { datasetComputation, planDatasets } from '../utils/datasets';
 import { detailFields, detailPlan, type DetailGroup, type DetailPlan } from './dataBoardQuery';
 import DataTable from './dataTable';
@@ -17,7 +18,10 @@ const DataBoard = observer(function DataBoardModal({ hideProfiling }: { hideProf
     const plan = useMemo(() => planDatasets(currentVis), [currentVis]);
     const computation = useMemo(() => datasetComputation(plan, base), [plan, base]);
     const metas = useMemo(() => detailFields(plan.chart), [plan]);
-    const details = useMemo(() => detailPlan(plan.chart, toJS(selectedMarkObject), computation), [plan, selectedMarkObject, computation]);
+    const details = useMemo(
+        () => detailPlan(plan.chart, toJS(selectedMarkObject), computation, markSources.get(selectedMarkObject)),
+        [plan, selectedMarkObject, computation]
+    );
     const [loaded, setLoaded] = useState<{ plan: DetailPlan; groups: DetailGroup[] | null; index: number }>();
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
@@ -55,7 +59,7 @@ const DataBoard = observer(function DataBoardModal({ hideProfiling }: { hideProf
                     <p>{t('data_table.group_hint')}</p>
                     <label className="flex items-center gap-2">
                         {t('data_table.matching_group')}
-                        <select className="min-w-0 rounded border bg-background px-2 py-1" value={index}
+                        <select className="min-w-0 rounded border bg-background px-2 py-1" value={index} title={groups[index].label}
                             onChange={event => setLoaded({ ...loaded, index: Number(event.target.value) })}>
                             {groups.map((group, i) => <option key={i} value={i}>{group.label}</option>)}
                         </select>
