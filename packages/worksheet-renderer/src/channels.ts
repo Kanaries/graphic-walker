@@ -38,7 +38,7 @@ export interface LegendBlock {
     /** 'ramp' is a continuous color band from the first entry to the last; 'list' has one row per entry. */
     kind: 'list' | 'ramp';
     /** `level` is where the entry sits on its channel, from 0 to 1. */
-    entries: { label: string; level: number }[];
+    entries: { label: string; level: number; structured?: boolean }[];
     /** Height of one row of a list. */
     step: number;
     height: number;

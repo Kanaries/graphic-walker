@@ -20,6 +20,7 @@ import SpecRenderer from './specRenderer';
 import { runInAction } from 'mobx';
 import { useVizStore } from '../store';
 import { IReactVegaHandler } from '../vis/react-vega';
+import { indexPathRows, isPath, scopeMark, selectedMark, type SelectedPath } from '../vis/spec/selection';
 import { unstable_batchedUpdates } from 'react-dom';
 import { useRenderer } from './hooks';
 import { download } from '../utils/save';
@@ -86,7 +87,7 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
         [viewDimensions, viewMeasures, draggableFieldState, visualConfig]
     );
 
-    const { viewData: data, loading: waiting } = useRenderer({
+    const { viewData: data, loading: waiting, parsed } = useRenderer({
         allFields,
         viewDimensions: queriedDimensions,
         viewMeasures,
@@ -147,16 +148,17 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
         }
     }, [waiting, data, vizStore]);
 
+    const pathRows = useMemo(() => layout.renderer === 'vega-lite' ? indexPathRows(viewData, encodings, viewConfig) : undefined,
+        [layout.renderer, viewData, encodings, viewConfig]);
+
     const handleGeomClick = useCallback(
-        (values: any, e: MouseEvent & { item: Item }) => {
+        (values: any, e: MouseEvent & { item: Item }, path?: SelectedPath) => {
             e.stopPropagation();
             if (GLOBAL_CONFIG.EMBEDED_MENU_LIST.length > 0) {
-                runInAction(() => {
-                    vizStore.showEmbededMenu([e.clientX, e.clientY]);
-                    vizStore.setFilters(values);
-                });
-                const { vlPoint, ...datums } = values;
-                const selectedMarkObject = Object.fromEntries(Object.entries(datums).map(([k, vs]) => [k, vs instanceof Array ? vs[0] : undefined]));
+                const markType = e.item.mark.marktype;
+                const pathClick = layout.renderer === 'vega-lite' && isPath(markType);
+                if (pathClick && (waiting || viewData !== data || viewConfig !== visualConfig || encodings !== draggableFieldState)) return;
+                const selectedMarkObject = scopeMark(selectedMark(values), markType, encodings, viewConfig.defaultAggregated, path?.member);
                 // check selected fields include temporal, and return temporal timestamp to original data
                 const allFields = viewEncodingKeys(visualConfig.geoms[0]).flatMap((k) => encodings[k] as IViewField[]);
                 const selectedTemporalFields = Object.keys(selectedMarkObject)
@@ -169,6 +171,11 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                         if (!isNotEmpty(selectedMarkObject[f.fid])) return;
                         const offset = f.offset ?? new Date().getTimezoneOffset();
                         const set = new Set(viewData.map((x) => x[f.fid] as string | number));
+                        // Vega can leave a grouping field as its original date string,
+                        // for example Text on a bar. A numeric selection may already
+                        // include a display offset, even if it matches a different row.
+                        const selected = selectedMarkObject[f.fid];
+                        if (typeof selected === 'string' && set.has(selected)) return;
                         selectedMarkObject[f.fid] = Array.from(set).find((x) => {
                             if (!isNotEmpty(x)) return false;
                             const format = getTimeFormat(x);
@@ -181,20 +188,25 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                                 }
                             }
                             const time = new Date(x).getTime() + offsetTime;
-                            return time === selectedMarkObject[f.fid];
+                            return time === selected;
                         });
                     });
                 }
-                if (e.item.mark.marktype === 'line') {
-                    // use the filter in mark group
-                    const keys = new Set(Object.keys(e.item.mark.group.datum ?? {}));
-                    vizStore.updateSelectedMarkObject(Object.fromEntries(Object.entries<string | number>(selectedMarkObject).filter(([k]) => keys.has(k))));
-                } else {
+                runInAction(() => {
+                    vizStore.showEmbededMenu([e.clientX, e.clientY]);
+                    vizStore.setFilters(values);
                     vizStore.updateSelectedMarkObject(selectedMarkObject);
-                }
+                    if (pathClick || (layout.renderer === 'vega-lite' && viewConfig.geoms[0] === 'auto')) {
+                        markSources.set(vizStore.selectedMarkObject, {
+                            request: { ...parsed, limit: limit > 0 ? limit : undefined },
+                            markType,
+                            path: pathClick ? pathRows?.members(path?.items ?? []) : undefined,
+                        });
+                    }
+                });
             }
         },
-        [vizStore, viewData, encodings, visualConfig]
+        [vizStore, viewData, encodings, visualConfig, viewConfig, layout.renderer, pathRows, parsed, limit, waiting, data, draggableFieldState]
     );
 
     const handleChartResize = useCallback(
@@ -235,7 +247,7 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
             <div className="overflow-auto w-full h-full">
                 <SpecRenderer
                     name={chart?.name}
-                    data={viewData}
+                    data={pathRows?.data ?? viewData}
                     ref={ref}
                     vizThemeConfig={vizThemeConfig}
                     locale={i18n.language}

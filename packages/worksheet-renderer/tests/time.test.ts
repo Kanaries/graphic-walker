@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { angleDomain } from '../src/angle';
 import { compileWorksheet } from '../src/compiler';
-import { timeScale, timeValue } from '../src/time';
+import { fieldTime, timeScale, timeValue } from '../src/time';
 import { field, nest, type Row, type WorksheetSpec } from '../src/types';
 import { fields, fullScene, model, near } from './helpers';
 
@@ -45,6 +45,51 @@ test('dates given as ISO strings, Date objects or milliseconds land on the same 
     assert.ok(Number.isNaN(timeValue('not a date')) && Number.isNaN(timeValue(null)));
     await assert.rejects(model(spec, [{ date: 'soon', value: 1 }]), /not a date: soon/);
 });
+test('integer epochs share the numeric offset while calendar strings keep their own offsets', () => {
+    const field = { ...instances.date, timeOffset: { epoch: -8 * 3600000, date: 120000, dateTime: 3600000 } };
+    for (const ms of [utc('2024-01-01'), utc('1901-01-01'), 123456789, -123456789, 0]) {
+        const text = (ms < 0 ? '-' : '+') + String(Math.abs(ms)).padStart(9, '0');
+        for (const raw of [BigInt(ms), text, ' ' + text + ' ']) {
+            assert.equal(timeValue(raw), ms);
+            assert.equal(fieldTime(field, raw), fieldTime(field, ms));
+            assert.equal(fieldTime({ ...field, timeOffset: 'local' }, raw), fieldTime({ ...field, timeOffset: 'local' }, ms));
+        }
+    }
+    for (const date of ['2024', '2024-02', '2024-02-29']) assert.equal(fieldTime(field, date), Date.parse(date) + 120000);
+    for (const date of ['2024-02-29T16:30:00', '2024-02-29T23:30:00+08:00']) assert.equal(fieldTime(field, date), Date.parse(date) + 3600000);
+    for (const date of ['+010000', '-000001-01-01', '20240131', '2024/01/31']) assert.equal(timeValue(date), Date.parse(date));
+});
+
+test('dates outside the calendar range stay invalid before and after a timezone shift', () => {
+    const last = BigInt('8640000000000000');
+    for (const sign of [1, -1]) {
+        const end = BigInt(sign) * last;
+        for (const instant of [end, end - BigInt(sign)]) {
+            assert.equal(timeValue(instant), Number(instant));
+            assert.equal(timeValue(String(instant)), Number(instant));
+        }
+        const beyond = end + BigInt(sign);
+        for (const invalid of [beyond, String(beyond), BigInt('9007199254740993'), '1'.repeat(400)]) assert.ok(Number.isNaN(timeValue(invalid)));
+        assert.ok(Number.isNaN(fieldTime({ ...instances.date, timeOffset: sign }, String(end))));
+    }
+    for (const bad of ['', '  ', null, '2024-02-30', '2024-04-31T23:00:00Z', '1704067200000ms', '1e12', '1704067200000.5']) {
+        assert.ok(Number.isNaN(timeValue(bad)), String(bad));
+    }
+});
+
+test('equal instants on a continuous axis keep distinct typed group and selection keys', async () => {
+    const start = utc('2024-01-01');
+    const values = [start, BigInt(start), String(start), BigInt(start + day)];
+    const m = await model({ ...base, columns: field('date'), rows: field('sum'), mark: 'point' }, values.map((date, i) => ({ date, value: i + 1 })));
+    assert.deepEqual(m.columns.leaves[0].scale!.domain, [start, start + day]);
+    const marks = fullScene(m).items.filter(p => p.selection);
+    assert.equal(marks.length, values.length);
+    assert.equal(new Set(marks.map(p => p.selection!.id)).size, values.length);
+    assert.equal(new Set(marks.slice(0, 3).map(p => p.x)).size, 1);
+    assert.deepEqual(marks.map(p => p.selection!.predicates.find(q => q.field === 'date')!.value), values);
+    assert.ok(!m.warnings);
+});
+
 test('a time axis is labelled with dates on the table edge and in tooltips', async () => {
     const rows: Row[] = [];
     for (const region of ['E', 'W']) for (let month = 0; month < 12; month++) rows.push({ region, date: new Date(Date.UTC(2024, month, 1)).toISOString(), value: month });
