@@ -151,15 +151,21 @@ if (params.has('dateOnly')) {
     data.forEach((row, index) => { row[date.fid] = index < 2 ? '2024-01-05' : '2024-01-06'; });
 }
 const boardDates = params.get('board-dates');
-const isoDates = params.has('iso-offsets') ? [
+const dstGap = params.get('iso-offsets') === 'dst-gap-filter';
+const isoDates = params.has('iso-offsets') ? (dstGap ? [
+    // The source is UTC-5, not the browser's daylight-saving zone.
+    '2024-03-10T02:30:00', '2024-03-10T02:30:00-05:00', '2024-03-10T07:30:00Z',
+    ' 2024-03-10 02:30:00 ', '2024-03-10T03:30:00', '2024-03-10T07:30:00.001Z',
+] : [
     // Four explicit offsets, UTC and the field's own UTC-2 wall time name the same instant.
     '2024-03-01T00:15:00+02:00', '2024-02-29T18:45:00-0330', '2024-02-29T18:45:00-03:30',
     '2024-03-01T04:00:00+0545', '2024-02-29T22:15:00Z', '2024-02-29T20:15:00',
     '2024-03-01T00:15:00.001+02:00', '2024-02-29T18:44:59.999-0330', '2024-02-29',
-] : undefined;
-const isoInstant = Date.UTC(2024, 1, 29, 22, 15);
+]) : undefined;
+const isoInstant = dstGap ? Date.UTC(2024, 2, 10, 7, 30) : Date.UTC(2024, 1, 29, 22, 15);
+const isoSourceOffset = dstGap ? 300 : 120;
 if (boardDates) {
-    const recorded = dimension('Recorded', { semanticType: 'temporal', offset: isoDates ? 120 : 0 });
+    const recorded = dimension('Recorded', { semanticType: 'temporal', offset: isoDates ? isoSourceOffset : 0 });
     dimensions.unshift(recorded);
     byId.set(recorded.fid, recorded);
     // The two most frequent values appear both in the profile and in raw rows.
@@ -212,8 +218,8 @@ function chartOf(request: ChartRequest, index: number): IChart {
             ...emptyEncodings, dimensions, measures,
             rows: pick(request.rows).map(field => request.temporalRows ? { ...field, semanticType: 'temporal' as const } : field),
             columns: pick(request.columns),
-            filters: params.get('iso-offsets') === 'filter'
-                ? [{ ...byId.get('Recorded')!, rule: { type: 'temporal range', offset: 120, value: [isoInstant, isoInstant] } }]
+            filters: params.get('iso-offsets') === 'filter' || dstGap
+                ? [{ ...byId.get('Recorded')!, rule: { type: 'temporal range', offset: isoSourceOffset, value: [isoInstant, isoInstant] } }]
                 : request.categoryFilter ? [{ ...dimension('Category'), rule: { type: 'one of', value: [request.categoryFilter] } }]
                 : params.has('nested-members') || params.has('cache-members') ? [{ ...dimensions[0], rule: null }] : [],
             color: pick(request.color), details: pick(request.details), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
