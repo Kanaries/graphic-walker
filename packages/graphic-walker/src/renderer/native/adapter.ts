@@ -35,7 +35,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
  *   member when nominal or ordinal, a linear axis when quantitative, a time axis when temporal.
  *
  * Two mark types read the shelves differently. A pie has no axes: every dimension on rows and
- * columns is a header, one pie is drawn per cell, and the measure comes from the angle shelf.
+ * columns is a header. The angle measure sizes slices and a radius alone sizes concentric rings.
  * A box plot has one axis, its measure, so its dimensions are all headers too.
  */
 export function chartToWorksheet(chart: IChart): AdaptedChart {
@@ -64,7 +64,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     });
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.' });
     const headersOnly = geom === 'arc' || geom === 'boxplot';
-    const all = [...encodings.rows, ...encodings.columns, ...encodings.color, ...encodings.details, ...encodings.text, ...(geom === 'arc' ? encodings.theta : [])];
+    // Rows and columns can still define pie facets, and positioned automatic marks
+    // can use Text. Otherwise only a displayed channel can make a chart nonempty.
+    const autoText = geom === 'auto' && (encodings.rows.length || encodings.columns.length);
+    const all = shelves.flatMap(shelf => shown.has(shelf) || shelf === 'rows' || shelf === 'columns' || (shelf === 'text' && autoText) ? encodings[shelf] : []);
     if (all.some((f) => f.fid === MEA_KEY_ID || f.fid === MEA_VAL_ID)) {
         return result({ error: 'Measure names and Measure values are not supported yet. Put the measures on the shelf one by one.' });
     }
@@ -144,6 +147,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const columns = shelf('column', encodings.columns);
     if (typeof columns === 'string') return result({ error: columns });
 
+    const noAxes = rows.expr.kind === 'empty' && columns.expr.kind === 'empty';
     let color: string | undefined;
     if (geom === 'boxplot' && encodings.color[0] && isMeasure(encodings.color[0])) {
         notes.push(`${encodings.color[0].name} on Color is ignored: a box plot takes a dimension there.`);
@@ -163,7 +167,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (geom === 'auto') {
         // The editor's automatic choice: two value axes make a scatter; one makes a line along a date,
         // otherwise bars, or ticks when every record is drawn; none makes a table of text or colored cells.
-        if (rows.measures && columns.measures) mark = 'point';
+        if (noAxes) mark = encodings.shape.length ? 'point' : aggregated ? 'bar' : 'tick';
+        else if (rows.measures && columns.measures) mark = 'point';
         else if (rows.measures || columns.measures) mark = (rows.measures ? columns : rows).terminal?.scale === 'time' ? 'line' : aggregated ? 'bar' : 'tick';
         else mark = encodings.text[0] ? 'text' : color && instances[color].display === 'continuous' ? 'rect' : 'point';
     }
@@ -181,7 +186,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         }
     }
     const channels: { size?: string; opacity?: string; shape?: string } = {};
-    const unsized = mark === 'area' || mark === 'arc' || mark === 'boxplot';
+    const unsized = (mark === 'area' && !noAxes) || mark === 'arc' || mark === 'boxplot';
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
@@ -204,11 +209,22 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         angle = made.id;
     }
 
-    // A chart with nothing on its shelves is not at fault. The editor leaves the chart area blank for it.
-    const empty = rows.expr.kind === 'empty' && columns.expr.kind === 'empty';
-    if (empty && !(mark === 'arc' && (angle || color))) return result({ error: 'There is nothing on rows or columns to draw yet.', empty: true });
+    let radius: string | undefined;
+    if (mark === 'arc' && encodings.radius[0]) {
+        if (angle || !isMeasure(encodings.radius[0])) notes.push('Not drawn yet: radius.');
+        else {
+            const made = instance('radius', encodings.radius[0], 'encoding');
+            if (typeof made === 'string') return result({ error: made });
+            radius = made.id;
+        }
+    }
 
-    if (shown.has('radius') && encodings.radius.length) notes.push('Not drawn yet: radius.');
+    // An empty pair of axes still gives the other encodings a cell to draw in.
+    // Unsupported pills on a visible shelf should show their reason, even when they stand alone.
+    if (!used.length) {
+        if (all.length) return result({ error: notes.join(' ') });
+        return result({ error: 'There is nothing on rows or columns to draw yet.', empty: true });
+    }
     // The editor's sort orders a dimension by the measure across from it, the first one where there are
     // several, as Tableau's toolbar sort takes the leftmost. Each parent header is ordered on its own.
     // A measure that is drawn per record still orders the members by one number per member: its sum,
@@ -261,8 +277,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const spec: WorksheetSpec = {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
-        mark, color, detail, text, angle, ...channels,
-        // 'zero' is the editor's older name for a plain stack. Only bars and areas pile up.
+        mark, color, detail, text, angle, radius, ...channels,
+        // 'zero' is the editor's older name for a plain stack.
         stack: layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
         order,
         ...(Object.keys(scales).length ? { scales } : {}),

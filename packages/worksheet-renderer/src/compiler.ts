@@ -94,12 +94,19 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (f.display !== 'continuous' || f.scale === 'time') throw new Error('Angle takes a measure.');
         encodings.push(f);
     }
+    if (spec.radius && spec.mark === 'arc') {
+        const f = instance(spec.radius, 'Radius');
+        if (spec.angle) throw new Error('Concentric rings take radius alone.');
+        if (f.display !== 'continuous' || f.scale === 'time') throw new Error('Radius takes a measure.');
+        encodings.push(f);
+    }
     const tasks = new Map<string, QueryTask>();
     const bindings: Binding[] = [];
     for (const row of rows) for (const column of columns) {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
         const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
-        if (!rawBar && (spec.mark === 'bar' || spec.mark === 'area') && (!continuous.length || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
+        const cell = !row.position && !column.position && encodings.length > 0;
+        if (!cell && !rawBar && (spec.mark === 'bar' || spec.mark === 'area') && (!continuous.length || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
             throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }
         if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
@@ -108,8 +115,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         }
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
-        // Each source row contributes its own bar segment or observation to a box.
-        const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
+        // Keep repeated source observations in raw bars, boxes and unpositioned measures.
+        const raw = ((rawBar || (cell && used.some(isRawNumber))) && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
         let task = tasks.get(id);
         if (!task) {

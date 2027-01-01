@@ -82,8 +82,10 @@ export interface WorksheetSpec {
      * grain of the records a box summarises; boxes are split by color alone.
      */
     detail?: string[];
-    /** The measure that sizes the slices of arc marks. Without it every slice gets the same share. */
+    /** The measure that sizes slices. Without angle or radius, each slice has the same share. */
     angle?: string;
+    /** A measure on radius alone stacks records as concentric rings, or discs when stack is false. */
+    radius?: string;
     /**
      * The value written by text marks; without it a text mark shows the measure it is positioned
      * by. On any other mark it is a label written next to the mark, or inside it where it fits.
@@ -282,7 +284,8 @@ export interface PaneMark {
     column: number;
     /**
      * Value interval on the continuous axis. NaN when the record has no value.
-     * For an arc, the slice as shares of a full turn. For a box, the whisker ends.
+     * For an arc, shares of a full turn, or of the radial span when only radius is set.
+     * For a box, the whisker ends.
      */
     start: number;
     end: number;
