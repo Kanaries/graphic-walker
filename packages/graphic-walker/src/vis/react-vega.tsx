@@ -537,7 +537,7 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
             className={layoutMode === 'auto' ? 'w-fit h-fit relative' : 'w-full h-full relative'}
             style={{ overflow: layoutMode === 'auto' ? 'visible' : 'hidden' }}
         >
-            <div ref={areaRef} className="inset-0 absolute" />
+            <div ref={areaRef} className="inset-0 absolute pointer-events-none" />
             <CanvaContainer
                 style={{
                     ...(layoutMode === 'auto' ? {} : { width: '100%', height: '100%' }),
