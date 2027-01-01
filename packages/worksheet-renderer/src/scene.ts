@@ -39,6 +39,8 @@ export interface Primitive {
     symbol?: string;
     align?: 'left' | 'center' | 'right'; angle?: number; size?: number; fontSize?: number; fontWeight?: number; opacity?: number;
     selection?: Selection; tooltip?: string;
+    /** Geometry for a sector and visibility of transparent series hit targets in live SVG. */
+    sector?: Sector; aria?: boolean;
 }
 export interface Scene {
     width: number; height: number; items: Primitive[]; visiblePanes: number;
@@ -299,7 +301,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const stack = stackMode(model.plan, xField, yField);
         const stackedArea = isArea && stack && lengthAxis && xContinuous && yContinuous;
         const levels = ((isLine && endpoint) || stackedArea) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
-        const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
+        type Vertex = { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number; hit?: Primitive };
+        const lines = new Map<string, { selected: boolean; transparent: boolean; points: Vertex[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
@@ -466,6 +469,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const keys = mark.box ? groups : mark.outlier ? outlierKeys : dimensions;
             const id = missing ? '' : JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
             const selected = selecting && state.selected!.has(id);
+            let vertex: Vertex | undefined;
             if (joined) {
                 const order = alongY ? (yContinuous ? (isArea ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
                 if (Number.isFinite(order)) {
@@ -473,8 +477,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         levels.set(order, isArea ? { x: bx, y: by } : endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
                     }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
-                    const line = lines.get(key) ?? { selected: false, points: [] };
-                    line.points.push({ order, x, y, bx, by, missing, color, size: sizeLevel, alpha });
+                    const line = lines.get(key) ?? { selected: false, points: [], transparent: false };
+                    vertex = { order, x, y, bx, by, missing, color, size: sizeLevel, alpha };
+                    line.transparent ||= alpha === 0;
+                    line.points.push(vertex);
                     line.selected ||= selected;
                     lines.set(key, line);
                 }
@@ -505,7 +511,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // fill of a thin ring or sliver, especially in a raw chart.
                 const outline = outer - inner >= 2 && (end - start) * 2 * Math.PI * outer >= 2
                     ? { stroke: ink.paper, strokeWidth: 1 } : {};
-                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, ...outline, ...extra });
+                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), sector: mark.sector, fill: color, ...outline, ...extra });
                 if (labelField && outer > inner && end > start && fade > 0) {
                     const key = `${mark.row}|${mark.column}`;
                     const sectors = sectorLabels.get(key) ?? [];
@@ -687,16 +693,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             } else if (joined) {
                 // A path width is a length, but a symbol size is an area. Keep a
                 // visible margin around the path and outline the symbol against it.
+                let hit: Primitive;
                 if (symbol && !isArea) {
                     const width = isTrail ? trailWidth(sizeLevel, paneSize) : sized ? lineWidth(sizeLevel) : ink.lineWidth ?? 1.8;
                     const diameter = 8 + Math.min(8, width);
-                    items.push({ kind: 'symbol', layer: 'body', x, y, symbol, size: diameter ** 2, fill: color,
-                        stroke: ink.paper, strokeWidth: 1.25, ...extra });
-                } else if (isLine) items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
+                    hit = { kind: 'symbol', layer: 'body', x, y, symbol, size: diameter ** 2, fill: color,
+                        stroke: ink.paper, strokeWidth: 1.25, ...extra };
+                } else if (isLine) hit = { kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra };
                 else {
                     const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
-                    items.push({ kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined });
+                    hit = { kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined };
                 }
+                if (alpha === 0 && vertex) {
+                    hit.aria = false;
+                    vertex.hit = hit;
+                }
+                items.push(hit);
                 if (label) write(label, labelWidth, isLine
                     ? [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]
                     : [{ x, y: y - 6, align: 'center' }]);
@@ -800,7 +812,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
         const areaOpacity = stack ? 0.85 : 0.5;
         let neighbors: ReturnType<typeof areaNeighbors> | undefined;
-        for (const { points, selected } of lines.values()) {
+        for (const { points, selected, transparent } of lines.values()) {
             type Point = typeof points[number];
             let vertices = points;
             // Each populated area run tapers to zero at its immediate neighbours.
@@ -828,7 +840,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     }
                     for (const order of adjacent ?? levels.keys()) if (!present.has(order)) {
                         const pos = levels.get(order)!;
-                        vertices.push({ ...points[0], ...pos, bx: pos.x, by: pos.y, order, missing: false, size: NaN, alpha: NaN });
+                        vertices.push({ ...points[0], ...pos, hit: undefined, bx: pos.x, by: pos.y, order, missing: false, size: NaN, alpha: NaN });
                     }
                 }
             }
@@ -874,6 +886,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const sizeLevel = mean(drawn.map(p => p.size));
             const alpha = mean(drawn.map(p => p.alpha));
             const faded = (selecting && !selected ? dimmed : 1) * (Number.isFinite(alpha) ? alpha : 1);
+            // A nonzero series average paints the entire area or line. An
+            // isolated line vertex has no stroke to reveal a transparent point.
+            if (transparent && faded > 0) for (const segment of segments) {
+                if (isArea || segment.length > 1) for (const p of segment) if (p.hit) p.hit.aria = true;
+            }
             const at = (x: number, y: number) => `${x.toFixed(1)},${y.toFixed(1)}`;
             if (isArea) for (const segment of segments) {
                 const [only] = segment;
