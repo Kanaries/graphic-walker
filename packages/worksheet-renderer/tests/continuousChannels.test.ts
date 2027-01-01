@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pointArea, opacityAt } from '../src/channels';
 import { compileWorksheet, executePlan } from '../src/compiler';
+import { lightTheme } from '../src/color';
+import { worksheetImageScene } from '../src/imageExport';
 import { buildModel } from '../src/model';
 import { field, type FieldInstance, type WorksheetSpec } from '../src/types';
 import { sceneToSVG } from '../src/vegaBackend';
@@ -37,7 +39,7 @@ test('dates are formatted once in the legend, tooltips and exported gradient', a
     const plan = compileWorksheet(chart({ ...date, timeOffset: offset }));
     const time = (ms: number) => new Date(ms).toISOString();
     const m = buildModel(plan, await executePlan(plan, reference(data(days))), undefined, { time });
-    const scene = fullScene(m), svg = await sceneToSVG(scene);
+    const scene = worksheetImageScene(m, lightTheme), svg = await sceneToSVG(scene);
     const first = time(Date.parse(days[0]) + offset), last = time(Date.parse(days[2]) + offset);
     const midpoint = time(Date.parse('2024-01-03') + offset);
     assert.deepEqual(m.legends.map(b => b.entries.map(e => e.label)), [[first, last], [first, midpoint, last], [first, midpoint, last]]);

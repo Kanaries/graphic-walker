@@ -197,7 +197,13 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const stretch = fit ? undefined : compiled.plan?.spec.stretch;
     // A stretched sheet decides for itself where scroll bars come, so it is told the window without them.
     const targetWidth = stretch ? viewport.outer : fit === 'width' || fit === 'both' ? viewport.width : 0;
-    const [legendBar, setLegendBar] = useState(0);
+    // Reserving the link bar changes tick density and the width of the y
+    // labels. Keep the reservation for this host size and query so that a
+    // narrower set of ticks cannot immediately switch the bar off again.
+    const legendSpace = useMemo(() => ({ height: Math.min(24, Math.floor(height / 4)) }),
+        [height, viewport.outer, viewport.bar, compact, result, compiled.plan, theme.font]);
+    const [reserved, reserve] = useState<typeof legendSpace>();
+    const legendBar = reserved === legendSpace ? legendSpace.height : 0;
     const targetHeight = stretch ? height - legendBar - (compact ? 0 : 2) : fit === 'height' || fit === 'both' ? height - legendBar - 2 : 0;
     const scrollbar = stretch ? viewport.bar : 0;
     // Row headers get at most 40% of the window. Rounded so that dragging a window edge does not rebuild the layout on every pixel.
@@ -229,8 +235,8 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const links = useMemo(() => model?.legends.filter((block, i, all) => !i || all[i - 1].channel !== block.channel), [model]);
     const narrow = model && !legendPinned(model, viewport.width);
     const clipped = model && model.legendHeight > height - (compact ? 0 : 2) - (model.width > viewport.width ? viewport.bar : 0);
-    const linkHeight = links?.length && (narrow || clipped) ? Math.min(24, Math.floor(height / 4)) : 0;
-    useEffect(() => setLegendBar(linkHeight), [linkHeight]);
+    const linkHeight = links?.length && (narrow || clipped || legendBar) ? legendSpace.height : 0;
+    useEffect(() => { if (linkHeight) reserve(legendSpace); }, [linkHeight, legendSpace]);
     const hostHeight = model ? Math.min(height - linkHeight, model.height + 18) : height;
     useEffect(() => {
         const host = scrollHost.current!;

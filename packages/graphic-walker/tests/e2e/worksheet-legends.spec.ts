@@ -112,3 +112,21 @@ test('legend shortcuts distinguish the same field on four channels', async ({ pa
         previous = await host.evaluate(el => el.scrollTop);
     }
 });
+
+test('a long host domain entry keeps the plot wide and survives the exported SVG', async ({ page }) => {
+    await open(page, 800, { useSvg: true });
+    const label = 'A customer survey answer '.repeat(5).trim();
+    await page.evaluate(member => window.gw.setColorScale({
+        range: ['red', 'blue'], domain: [member, ...Array.from({ length: 18 }, (_, i) => 'group-' + i)],
+    }), label);
+    const host = page.getByTestId('worksheet-scroll');
+    const clipped = host.locator('svg text').filter({ hasText: 'A customer' });
+    await expect(clipped).toHaveCount(1);
+    await expect(clipped).toHaveText(/…$/);
+    const labelX = await clipped.evaluate(el => el.getBoundingClientRect().left - el.closest('svg')!.getBoundingClientRect().left);
+    expect(labelX).toBeGreaterThan(550);
+    expect(labelX).toBeLessThan(800);
+    await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+    const svg = await page.evaluate(async () => (await window.gw.host.exportChart()).data);
+    expect(svg).toContain('>' + label + '</text>');
+});

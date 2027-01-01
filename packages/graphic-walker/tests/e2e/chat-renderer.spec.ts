@@ -155,3 +155,18 @@ test('a pending map cannot mount the previous Vega chart as a native preview or 
     await expect(page.locator('.leaflet-container')).toBeVisible();
     await expect(sheet(page)).toHaveCount(0);
 });
+
+test('a chat preview and its editor use the same host color scale', async ({ page }) => {
+    await ask(page, 'native&palette');
+    const bars = sheet(page).locator('svg .mark-rect').nth(1).locator('path');
+    await expect(bars).toHaveCount(2);
+    const count = await queries(page);
+    await page.evaluate(() => window.gw.setColorScale({ domain: ['East', 'West'], range: ['#114466', '#bb6622'] }));
+    await expect(bars.first()).toHaveCSS('fill', 'rgb(17, 68, 102)');
+    await expect(bars.last()).toHaveCSS('fill', 'rgb(187, 102, 34)');
+    expect(await queries(page)).toBe(count);
+    await editor(page).click();
+    await expect.poll(() => status(page)).toBe('idle');
+    await expect(bars.first()).toHaveCSS('fill', 'rgb(17, 68, 102)');
+    await expect(bars.last()).toHaveCSS('fill', 'rgb(187, 102, 34)');
+});
