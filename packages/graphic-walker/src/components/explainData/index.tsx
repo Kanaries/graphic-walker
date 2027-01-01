@@ -11,12 +11,12 @@ import {
     DEFAULT_CANDIDATE_LIMIT,
     defaultExplainers,
     explainMark,
-    formatMeasureValue,
     type IExplainContext,
     type IExplainerResult,
     type IExplanation,
     type IExplanationType,
 } from '../../lib/explain';
+import { formatCell } from '../../lib/explain/format';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { themeContext } from '@/store/theme';
@@ -53,15 +53,6 @@ type ExplanationSection = {
     type: IExplanationType;
     items: ExplanationListItem[];
 };
-
-function formatCell(value: unknown): string {
-    if (value === null || value === undefined) return '';
-    if (Array.isArray(value)) return value.map(formatCell).join(' - ');
-    if (typeof value === 'number') return formatMeasureValue(value);
-    if (value instanceof Date) return value.toJSON() ?? '';
-    if (typeof value === 'object') return JSON.stringify(value);
-    return String(value);
-}
 
 function fieldName(field: IExplanation['field'] | IExplanation['measure']): string {
     return field?.name ?? field?.fid ?? '';

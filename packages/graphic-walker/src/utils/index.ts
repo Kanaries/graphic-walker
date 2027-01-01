@@ -204,11 +204,21 @@ export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs));
 }
 
+/** Shared by grouping and inclusion filters. Escape the tag in string values at every
+ * depth, so objects and arrays containing BigInts cannot match JSON lookalikes. */
+export function stringifyMember(value: object): string {
+    return JSON.stringify(value, (_, item) => {
+        if (typeof item === 'bigint') return `BigInt(${item})`;
+        if (typeof item === 'string' && (item.startsWith('BigInt(') || item.startsWith('String('))) return `String(${item})`;
+        return item;
+    });
+}
+
 export function _unstable_encodeRuleValue(value: any) {
     // Bins and other structured members compare by value. Reserve one prefix
     // for their JSON so a literal label such as "[1,2]" cannot select a bin.
     // Escape that prefix on ordinary strings and keep null as a primitive.
-    if (value !== null && typeof value === 'object') return '@' + JSON.stringify(value);
+    if (value !== null && typeof value === 'object') return '@' + stringifyMember(value);
     if (typeof value === 'string' && value.startsWith('@')) return '@' + value;
     return value;
 }
