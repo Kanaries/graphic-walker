@@ -137,7 +137,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
         // Keep repeated source observations in raw bars, boxes and unpositioned measures.
-        const raw = ((rawBar || (cell && used.some(isRawNumber))) && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
+        const rawCell = cell && used.some(f => isRawNumber(f) && !f.dimension);
+        const raw = ((rawBar || rawCell) && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
         let task = tasks.get(id);
         if (!task) {

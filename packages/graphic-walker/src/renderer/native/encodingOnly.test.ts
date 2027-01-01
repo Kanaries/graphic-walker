@@ -82,3 +82,30 @@ test('only inactive shelves leave the canvas blank, while active unsupported inp
     expect(invalid.empty).toBeUndefined();
     expect(invalid.error).toMatch(/Shape/);
 });
+
+const costDimension = { ...dim('Cost'), semanticType: 'quantitative' as const };
+const sortedRegion = { ...dim('Region'), sort: 'descending' as const };
+
+test.each([true, false])('an unpositioned quantitative dimension retains its grouping, aggregated = %s', async defaultAggregated => {
+    const c = chart({ theta: [costDimension], color: [dim('Region')] }, { geoms: ['arc'], defaultAggregated });
+    const { plan, sent, csv } = await drawn(c, data);
+    expect(sent).toHaveLength(1);
+    expect(plan.tasks[0].measures).toEqual([]);
+    expect(csv).toEqual([defaultAggregated ? 'Region,Cost\nEast,1\nWest,2' : 'Region,Cost\nEast,1\nWest,2\nEast,1']);
+});
+
+test.each([true, false])('a sorted facet never requests the sum of a quantitative angle dimension, aggregated = %s', async defaultAggregated => {
+    const c = chart({ rows: [sortedRegion], theta: [costDimension] }, { geoms: ['arc'], defaultAggregated });
+    const { plan, sent, marks } = await drawn(c, data);
+    expect(plan.rankings).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(plan.tasks[0].measures).toEqual([]);
+    expect(marks).toHaveLength(defaultAggregated ? 2 : 3);
+});
+
+test('a sorted facet uses the actual measure when the angle is a quantitative dimension', async () => {
+    const c = chart({ rows: [sortedRegion], theta: [costDimension], color: [mea('Sales')] }, { geoms: ['arc'] });
+    const { plan, model } = await drawn(c, data);
+    expect(plan.rankings.map(r => [r.by.field, r.by.aggregate])).toEqual([['Sales', 'sum']]);
+    expect(model.rows.leaves.map(leaf => leaf.path[0].value)).toEqual(['East', 'West']);
+});

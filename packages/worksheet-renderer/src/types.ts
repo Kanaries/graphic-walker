@@ -12,6 +12,8 @@ export interface FieldInstance {
     field: string;
     label: string;
     display: 'discrete' | 'continuous';
+    /** A continuous dimension still groups the query even when its magnitude sizes a mark. */
+    dimension?: boolean;
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
      * calendar axis; a discrete one labels its members as dates instead of raw values.

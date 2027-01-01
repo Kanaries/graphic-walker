@@ -124,7 +124,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // but the magnitude of that value determines the angular span.
         if (id === 'angle') {
             if ((defined.get(f.fid) ?? f).expression?.op === 'bin') return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', scale: 'bin' });
-            if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous' });
+            if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true });
         }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
@@ -311,7 +311,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
     for (const [own, other] of [[rows, columns], [columns, rows]] as const) {
         if (!own.sorted.length) continue;
-        const candidates = [other.values[0], own.values[0], angle && instances[angle].display === 'continuous' ? instances[angle] : undefined, text ? instances[text] : undefined, color && instances[color].display === 'continuous' ? instances[color] : undefined];
+        const angleMeasure = angle && instances[angle].display === 'continuous' && !instances[angle].dimension ? instances[angle] : undefined;
+        const candidates = [other.values[0], own.values[0], angleMeasure, text ? instances[text] : undefined, color && instances[color].display === 'continuous' ? instances[color] : undefined];
         let by = candidates.find((f): f is FieldInstance => Boolean(f)) ?? (ranked?.by ? instances[ranked.by] : undefined);
         if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };
