@@ -156,9 +156,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true, zero });
         }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
-        // Repeated Auto views share the same bin axis. Bars span both edges,
-        // points and ticks use the midpoint. Headers still identify discrete members.
-        if (position === 'terminal' && (geom === 'bar' || geom === 'auto') && (defined.get(f.fid) ?? f).expression?.op === 'bin') {
+        // Use the numeric interval at a position. On a header or a pie facet the
+        // same bin is still a discrete member identified by both bounds.
+        if (position === 'terminal' && !headersOnly && binned) {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'bin', zero: false });
         }
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {

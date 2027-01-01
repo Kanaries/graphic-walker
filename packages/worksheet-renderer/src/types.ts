@@ -18,7 +18,8 @@ export interface FieldInstance {
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
      * calendar axis; a discrete one labels its members as dates instead of raw values.
-     * 'bin' positions a mark between the two numeric bounds of a [lower, upper] pair.
+     * 'bin' uses a numeric [lower, upper] pair. Bars and rectangles span the interval.
+     * Text uses its lower bound and other marks use its midpoint.
      */
     scale?: 'linear' | 'time' | 'bin';
     /** Calendar unit used for grouping, tick boundaries, member labels and date sectors. */

@@ -143,7 +143,8 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         const members = new Map<string, Map<string, CellItem[]>>();
         for (const item of sorted) {
             // Continuous positions occupy one leaf. Their actual values separate the boxes.
-            const member = JSON.stringify([item.row, item.column, along && positionValue(along, item.record)]);
+            const at = along?.scale === 'bin' ? valueKey(item.record[along.field]) : along && positionValue(along, item.record);
+            const member = JSON.stringify([item.row, item.column, at]);
             const key = boxKey(series, item.record);
             let groups = members.get(member);
             if (!groups) members.set(member, groups = new Map());
@@ -286,10 +287,10 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const leaf = layout.leaves[group.start];
         const time = f.scale === 'time';
         const counts = countsFor(omissions, f);
-        const bin = f.scale === 'bin';
         // A value axis starts from zero. A date axis has no zero worth showing, and a log axis has no zero at all.
         const x = pane.column.branch.position, y = pane.row.branch.position;
         const spec = viewSpec(plan.spec, pane.row.branch, pane.column.branch);
+        const bin = f.scale === 'bin' && spec.mark !== 'text';
         const bars = spec.mark === 'bar';
         // Bars, areas and boxes contribute their intervals, other marks their values.
         const spans = bars || spec.mark === 'area' || boxes;
@@ -327,16 +328,16 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const areaPosition = spec.mark === 'area' && !carriesValue;
         const extent: [number, number] = extents.get(key) ?? [Infinity, -Infinity];
         // A shared scale must include zero if any view needs it, regardless of shelf order.
-        if (!(time || bin || log || narrow || areaPosition || f.zero === false)) {
+        if (!(time || f.scale === 'bin' || log || narrow || areaPosition || f.zero === false)) {
             extent[0] = Math.min(extent[0], 0);
             extent[1] = Math.max(extent[1], 0);
         }
         const distinct = (boxes || (bars && !bin && !period && !narrow && !dateSpan)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
-            if (bin && !isBin(raw)) continue;
+            if (f.scale === 'bin' && !isBin(raw)) continue;
             // Summary timestamps have already been shifted to the display time zone.
-            const value = mark.box && carriesValue ? mark.box.median : positionValue(f, mark.record);
+            const value = mark.box && carriesValue ? mark.box.median : positionValue(f, mark.record, spec.mark);
             if (!Number.isFinite(value)) {
                 omit(counts, raw);
                 continue;
@@ -350,7 +351,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
                 if (Number.isFinite(end)) extent[1] = Math.max(extent[1], end);
             }
             // Count real values only. The zero where a bar starts is not an omitted record.
-            if (log && !crossesZero) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
+            if (log && (!crossesZero || (!bars && spec.mark !== 'rect'))) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             // Zero cannot be a log endpoint. Reserve a decade on each side the
             // interval reaches. A crossing bin can be shown on either signed axis.
             const edges = crossesZero ? [raw[0], raw[0] / 10, raw[1] / 10, raw[1]]
