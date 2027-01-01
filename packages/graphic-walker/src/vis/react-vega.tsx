@@ -11,6 +11,7 @@ import canvasSize from 'canvas-size';
 import { Errors, useReporter } from '../utils/reportError';
 import { isPath, pathSelection, restoreSelection, type SelectedPath } from './spec/selection';
 import { toVegaSpec } from '../lib/vega';
+import { formatVegaTooltip } from './spec/tooltipValue';
 import { addMissingTooltipFormat, formatNumberOrNull, formatTimeOrNull } from './spec/tooltip';
 import { useResizeDetector } from 'react-resize-detector';
 import { startTask } from '../utils';
@@ -330,9 +331,7 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
                     actions: showActions,
                     timeFormatLocale: getVegaTimeFormatRules(locale),
                     config: vegaConfig,
-                    tooltip: {
-                        theme: mediaTheme,
-                    },
+                    tooltip: { theme: mediaTheme, formatTooltip: formatVegaTooltip },
                 }).then((res) => {
                     const container = res.view.container();
                     const canvas = container?.querySelector('canvas') ?? container?.querySelector('svg') ?? null;
@@ -416,9 +415,7 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
                             actions: showActions,
                             timeFormatLocale: getVegaTimeFormatRules(locale),
                             config: vegaConfig,
-                            tooltip: {
-                                theme: mediaTheme,
-                            },
+                            tooltip: { theme: mediaTheme, formatTooltip: formatVegaTooltip },
                         }).then((res) => {
                             const container = res.view.container();
                             const canvas = container?.querySelector('canvas') ?? container?.querySelector('svg') ?? null;

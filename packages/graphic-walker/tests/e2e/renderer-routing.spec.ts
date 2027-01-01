@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ChartRequest } from './native-renderer.fixture';
+import { exportChartList } from './native-renderer.helpers';
 
 // How a chart finds its renderer, in the mounted editor: an ordinary chart is drawn by the renderer it
 // names or not at all, maps and tables keep their own components, and the host is told the truth.
@@ -263,7 +264,7 @@ test('H1: the host switches and exports charts across renderers, and a chart tha
     // Exporting them all, started from a worksheet chart and from the chart that is not drawn alike.
     for (const start of [3, 2, 1]) {
         await page.evaluate((index) => window.gw.host.openChart(index), start);
-        const list = await page.evaluate(() => window.gw.host.exportChartList());
+        const list = await exportChartList(page);
         expect(list).toEqual([
             { index: 0, title: 'Bars', chartType: 'worksheet', images: 1 },
             { index: 1, title: 'Vega bars', chartType: 'vega', images: 1 },
