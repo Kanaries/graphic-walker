@@ -126,7 +126,13 @@ export function memberLabel(field: FieldInstance | undefined, value: Value, form
 
 /** Calendar ticks for a time range. The domain stays the data range, like tickScale. */
 export function timeScale(min: number, max: number, pixels: number, gap: number, format: Format = resolveFormats(), unit?: TimeUnit): AxisScale {
+    if (min > max) {
+        const scale = timeScale(max, min, pixels, gap, format, unit);
+        return { domain: [min, max], ticks: scale.ticks.reverse(), labels: scale.labels?.reverse() };
+    }
     const formats = format.date;
+    const domain: [number, number] = min === max
+        ? [Math.max(-8.64e15, min - day / 2), Math.min(8.64e15, max + day / 2)] : [min, max];
     const wanted = Math.max(2, Math.floor(pixels / gap));
     if (unit) {
         let first = periodIndex(min, unit);
@@ -137,9 +143,9 @@ export function timeScale(min: number, max: number, pixels: number, gap: number,
         for (let i = first; i <= last; i += step) ticks.push(periodStart(i, unit));
         if (!ticks.length) ticks.push(min);
         const labels = ticks.map(t => format.timeTicks ? timeLabel(t, unit, format) : formatPeriod(t, unit));
-        return { domain: min === max ? [min - day / 2, max + day / 2] : [min, max], ticks, labels };
+        return { domain, ticks, labels };
     }
-    if (min === max) { min -= day / 2; max += day / 2; }
+    [min, max] = domain;
     // The spacing whose tick count is closest to the wanted one, compared as a ratio like the linear ticks.
     const distance = (size: number) => Math.abs(Math.log((max - min) / size / wanted));
     const spacing = spacings.reduce((best, next) => distance(next.size) < distance(best.size) ? next : best);
@@ -148,8 +154,14 @@ export function timeScale(min: number, max: number, pixels: number, gap: number,
         const months = spacing.unit === 'year' ? spacing.count * 12 : spacing.count;
         const start = new Date(min);
         let index = Math.ceil((start.getUTCFullYear() * 12 + start.getUTCMonth()) / months) * months;
-        if (Date.UTC(Math.floor(index / 12), index % 12, 1) < min) index += months;
-        for (let t = Date.UTC(Math.floor(index / 12), index % 12, 1); t <= max; index += months, t = Date.UTC(Math.floor(index / 12), index % 12, 1)) ticks.push(t);
+        // Date.UTC maps years 0 to 99 into the 1900s. Months before the epoch
+        // also need a non-negative month within the floor-divided year.
+        const monthStart = (month: number) => {
+            const year = Math.floor(month / 12);
+            return new Date(0).setUTCFullYear(year, month - year * 12, 1);
+        };
+        if (monthStart(index) < min) index += months;
+        for (let t = monthStart(index); t <= max; index += months, t = monthStart(index)) ticks.push(t);
     } else {
         // Weeks start on Monday; the epoch was a Thursday.
         const shift = spacing.unit === 'week' ? 4 * day : 0;

@@ -5,7 +5,7 @@ import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAx
 import { acceptsRange, logTicks, position, warp } from './warp';
 import { fieldTime, memberLabel, positionValue, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
-import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
+import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
@@ -231,7 +231,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     const bars = plan.spec.mark === 'bar';
     const shares = stackMode(plan) === 'normalize';
     const shared = new Set<string>();
-    // The axis settings of this shelf. They do not apply to time axes.
+    // A time axis uses display timestamps as bounds and always has linear spacing.
     const options = plan.spec.scales?.[axis === 'x' ? 'columns' : 'rows'];
     for (const pane of panes) {
         const group = axis === 'x' ? pane.column : pane.row;
@@ -314,9 +314,18 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (Number.isFinite(start) && Number.isFinite(end)) [min, max] = [start, end];
         }
         // Ends of the range set by hand win over the data.
-        const fixed = !time && (options?.min !== undefined || options?.max !== undefined);
-        if (!time && options?.min !== undefined) min = options.min;
-        if (!time && options?.max !== undefined) max = options.max;
+        const valid = (v: number) => !time || Number.isFinite(new Date(v).getTime());
+        const hasMin = options?.min !== undefined && valid(options.min);
+        const hasMax = options?.max !== undefined && valid(options.max);
+        const fixed = hasMin || hasMax;
+        if (hasMin) min = options!.min!;
+        if (hasMax) max = options!.max!;
+        // Preserve a pair of descending bounds. When a single bound excludes all
+        // points, keep a one-day window on its open side where representable.
+        if (time && fixed) {
+            if (!hasMin && min >= max) min = Math.max(-8.64e15, max - 86_400_000);
+            if (!hasMax && min >= max) max = Math.min(8.64e15, min + 86_400_000);
+        }
         if (type === 'log') {
             // Apply the same padding to both signs, working in increasing magnitudes.
             if (negative) [min, max] = [-max, -min];
@@ -343,7 +352,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const id = shared.has(key) ? `${axis}|share|${key}` : `${axis}|${key}`;
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
-        if (zoomed && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
+        if (zoomed && zoomed.every(valid) && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
         let scale = make(gap);
         // Labels along a horizontal axis must not run into each other. A format that writes long labels gets fewer ticks.
         for (let round = 0; axis === 'x' && round < 3 && scale.ticks.length > 1; round++) {
@@ -371,9 +380,14 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
 }
 
 // The range of a continuous channel: the extent of the data, with the ends set by hand in their place.
-function continuousRange(extent: [number, number], options?: ScaleOptions): { domain?: [number, number]; type?: ScaleOptions['type']; fixed?: boolean } {
+function continuousRange(extent: [number, number], options?: ScaleOptions, size = false): { domain?: [number, number]; type?: ScaleOptions['type']; fixed?: boolean } {
     const fixed = options?.min !== undefined || options?.max !== undefined;
     let [low, high] = extent[0] <= extent[1] ? extent : [NaN, NaN];
+    // Specifying only the upper size bound leaves the natural zero baseline in place.
+    if (size && fixed && options?.type !== 'log') {
+        low = Math.min(0, low);
+        high = Math.max(0, high);
+    }
     if (options?.min !== undefined) low = options.min;
     if (options?.max !== undefined) high = options.max;
     const type = options?.type && options.type !== 'linear' ? options.type : undefined;
@@ -397,7 +411,7 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
         const scale = channels[channel];
         if (!scale) continue;
         if (scale.members) {
-            list(channel, scale.field.label, scale.members.map((value, i) => ({ label: memberLabel(scale.field, value, format), level: channel === 'shape' ? i : (i + 1) / scale.members!.length })), channel === 'size' ? 22 : 18);
+            list(channel, scale.field.label, scale.members.map((value, i) => ({ label: memberLabel(scale.field, value, format), level: channel === 'shape' ? i : memberLevel(scale, i) })), channel === 'size' ? 22 : 18);
         } else if (scale.domain) {
             // The ends of the range and the middle are enough to read a size or an opacity against.
             const [low, high] = scale.domain;
@@ -565,7 +579,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
-            : { field: span.field, ...continuousRange(span.domain, options) };
+            : { field: span.field, ...continuousRange(span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
@@ -600,7 +614,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
                 const raw = record[resultKey(field)];
                 if (typeof raw === 'number' && Number.isFinite(raw)) { own[0] = Math.min(own[0], raw); own[1] = Math.max(own[1], raw); }
             }
-            const range = continuousRange(own, spec.scales[channel]).domain;
+            const range = continuousRange(own, spec.scales[channel], channel === 'size' && field.scale !== 'time').domain;
             if (range) (pane.domains ??= {})[channel] = range;
         }
     }

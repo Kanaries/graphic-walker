@@ -22,7 +22,7 @@ export const warp = (type: ScaleType = 'linear', start = 0): Warp => type === 'l
 
 /** A saved zoom must still fit the axis type after the viewer changes its settings. */
 export function acceptsRange(range: readonly [number, number], domain: readonly [number, number], type?: ScaleType): boolean {
-    return range[0] < range[1] && range.every(Number.isFinite)
+    return (domain[0] > domain[1] ? range[0] > range[1] : range[0] < range[1]) && range.every(Number.isFinite)
         && (type !== 'log' || (domain[0] < 0 ? range[1] < 0 : range[0] > 0));
 }
 
