@@ -1,7 +1,8 @@
 import { IAnalyticType, IColumnarDataset, IDataSource, IMutField, IRow, ISemanticType, IStoInfo, IStoInfoV2, IStoInfoV2SchemaUrl } from '../interfaces';
-import { forwardVisualConfigs, visSpecDecoder } from '../utils/save';
+import { MEA_KEY_ID, MEA_VAL_ID } from '../constants';
+import { forwardVisualConfigs, visSpecDecoder, withoutRenderer } from '../utils/save';
 import { uniqueId } from '../models/utils';
-import { convertChart, exportFullRaw, fromFields, fromSnapshot } from '../models/visSpecHistory';
+import { convertChart, exportFullRaw, fromFields, fromSnapshot, type VisSpecWithHistory } from '../models/visSpecHistory';
 
 /** A dataset that is not held as rows. It cannot be part of `exportData()`. */
 export interface IStoredColumnarDataset {
@@ -20,6 +21,23 @@ export class DataStore {
     metaMap: Record<string, string> = {};
     visDict: Record<string, string[]> = {};
     dataSources: IStoredDataset[] = [];
+
+    // Standalone migrations retain the canonical notebook format. A provider lets
+    // the editor decide the renderer, even if the chart is exported before opening.
+    constructor(private readonly options: { deferRenderer?: boolean } = {}) {}
+
+    private initialSpec(history: VisSpecWithHistory) {
+        return exportFullRaw(this.options.deferRenderer ? { ...history, base: withoutRenderer(history.base) } : history);
+    }
+
+    // The editor reads the first chart as soon as a dataset is selected.
+    ensureSpecs(metaId: string) {
+        const fields = this.metaDict[metaId];
+        if (fields && !this.visDict[metaId]?.length) {
+            this.visDict[metaId] = [this.initialSpec(fromFields(fields, 'Chart 1'))];
+        }
+        return this.visDict[metaId];
+    }
 
     updateDatasetMetas(id: string, fid: string, diffMeta: Partial<IMutField>) {
         const field = this.metaDict[id].find((f) => f.fid === fid);
@@ -52,7 +70,7 @@ export class DataStore {
             });
             this.metaDict = data.metaDict;
             this.metaMap = metaMap;
-            this.visDict = data.specDict;
+            this.visDict = { ...data.specDict };
         } else {
             const metaDict: Record<string, IMutField[]> = {};
             const dsDict = Object.fromEntries(data.dataSources.map((x) => [x.id, x]));
@@ -79,13 +97,16 @@ export class DataStore {
             const [defaultId] = Object.keys(metaDict);
             if (defaultId) {
                 data.specList.forEach((x) => {
-                    const key = encodeMeta(x.encodings.dimensions.concat(x.encodings.measures).filter((x) => !x.computed));
-                    const store = visDict[key] || visDict[defaultId];
-                    store.push(exportFullRaw(fromSnapshot(convertChart(visSpecDecoder(forwardVisualConfigs(x))))));
+                    const fields = x.encodings.dimensions.concat(x.encodings.measures);
+                    const key = encodeMeta(fields.filter((f) => !f.computed && f.fid !== MEA_KEY_ID && f.fid !== MEA_VAL_ID));
+                    const store = visDict[metaMap[key] ?? defaultId];
+                    store.push(this.initialSpec(fromSnapshot(convertChart(visSpecDecoder(forwardVisualConfigs(x))))));
                 });
             }
             this.metaDict = metaDict;
+            this.metaMap = metaMap;
             this.visDict = visDict;
+            for (const id of Object.keys(metaDict)) this.ensureSpecs(id);
             this.dataSources = dataSources;
         }
         return replaced.filter(isColumnar).map((x) => x.dataset);
@@ -121,22 +142,20 @@ export class DataStore {
         }
         const metaId = this.metaMap[metaKey];
         this.metaDict[metaId] = fields;
-        if (!this.visDict[metaId]) {
-            this.visDict[metaId] = [exportFullRaw(fromFields(fields, 'Chart 1'))];
-        }
+        this.ensureSpecs(metaId);
         return metaId;
     }
 }
 
 function encodeMeta(
     m: {
+        fid: string;
         name?: string;
         analyticType: IAnalyticType;
         semanticType: ISemanticType;
     }[]
 ) {
-    return m
-        .map((x) => `${x.name}-${x.analyticType[0]}-${x.semanticType[0]}`)
-        .sort()
-        .join(',');
+    // Datasets can share a chart only when the same field ids refer to the
+    // same columns. CSV imports assign ids by position, even after reordering.
+    return JSON.stringify(m.map(x => JSON.stringify([x.fid, x.name ?? x.fid, x.analyticType, x.semanticType])).sort());
 }

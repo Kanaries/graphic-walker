@@ -1,14 +1,21 @@
 import type { RefObject } from 'react';
-import type { IChartExportResult, IGWHandlerInsider } from '../interfaces';
+import type { IChartExportOptions, IChartExportResult, IGWHandlerInsider } from '../interfaces';
 import type { NativeRendererHandle } from './nativeTypes';
 
 const empty = (mode: IChartExportResult['mode']): IChartExportResult => ({ mode, title: '', nCols: 0, nRows: 0, charts: [], chartType: 'worksheet', container: () => null });
 
+async function exportImages(handle: NativeRendererHandle, mode: IChartExportResult['mode'], options?: IChartExportOptions) {
+    if (options?.worksheet !== 'combined' && handle.exportGrid) return handle.exportGrid(mode);
+    // A custom renderer may only implement the original whole-image methods.
+    const { width, height } = handle.size();
+    const data = mode === 'svg' ? await handle.exportSVG() : await handle.exportPNG();
+    return { combinedData: data, nCols: 1, nRows: 1, charts: [{ rowIndex: 0, colIndex: 0, width, height, data }] };
+}
+
 /**
  * Gives the host's `exportChart` and `exportChartList` to the native renderer while it draws.
  * The Vega renderer installs its own on mount and removes them on unmount; this does the same,
- * so whichever renderer is on screen answers. A native chart is one image, reported as a
- * single cell. Returns the function that takes them out again.
+ * so whichever renderer is on screen answers. Returns the function that takes them out again.
  */
 export function installNativeExport(
     ctx: IGWHandlerInsider,
@@ -31,20 +38,28 @@ export function installNativeExport(
                 else resolve();
             }
         });
-    const exportChart = async (mode: IChartExportResult['mode'] = 'svg'): Promise<IChartExportResult> => {
+    const exportChart = async (mode: IChartExportResult['mode'] = 'svg', options?: IChartExportOptions): Promise<IChartExportResult> => {
         try {
             await settled();
             const handle = source.handle.current;
             if (!handle) throw new Error('The chart is not drawn yet.');
-            const { width, height } = handle.size();
-            const data = mode === 'svg' ? await handle.exportSVG() : await handle.exportPNG();
+            const { combinedData, nRows, nCols, charts } = await exportImages(handle, mode, options);
+            const single = charts.length === 1;
+            const canvas = () => {
+                // Repeated cells render offscreen. The mounted surface belongs to the whole sheet.
+                if (!single) return null;
+                const root = source.container.current;
+                const sheet = root?.querySelector('[data-testid="worksheet-scroll"]');
+                return sheet ? sheet.querySelector<HTMLCanvasElement | SVGSVGElement>('canvas.marks, svg.marks')
+                    : root?.querySelector('canvas') ?? root?.querySelector('svg') ?? null;
+            };
             return {
                 mode,
                 title: source.title || 'untitled',
-                combinedData: data,
-                nCols: 1,
-                nRows: 1,
-                charts: [{ rowIndex: 0, colIndex: 0, width, height, canvasWidth: width, canvasHeight: height, data, canvas: () => source.container.current?.querySelector('canvas') ?? null }],
+                combinedData,
+                nCols,
+                nRows,
+                charts: charts.map((chart) => ({ ...chart, canvasWidth: chart.width, canvasHeight: chart.height, canvas })),
                 container: () => source.container.current,
                 chartType: 'worksheet',
             };

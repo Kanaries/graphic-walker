@@ -32,17 +32,22 @@ export const legendTitleHeight = 28;
 
 /**
  * Where a record sits on a channel, from 0 to 1. NaN when it has no value there.
- * A member's level is its rank, so the first member is already above zero. A continuous
+ * A member's default level is its rank, so the first member is already above zero. A continuous
  * value is placed in its range; `fromZero` measures it from zero instead when the whole
  * range is on one side of zero, which is what makes a size read as a quantity.
  */
 export function level(scale: ChannelScale, record: Row, fromZero = false): number {
     if (scale.members) {
         const index = memberIndex(scale, record[scale.field.field]);
-        return index < 0 ? NaN : (index + 1) / scale.members.length;
+        return index < 0 ? NaN : memberLevel(scale, index);
     }
     const raw = record[resultKey(scale.field)];
     return raw == null ? NaN : levelOf(scale, Number(raw), fromZero);
+}
+/** An explicit output range includes both endpoints, or its midpoint for a single category. */
+export function memberLevel(scale: ChannelScale, index: number) {
+    const count = scale.members!.length;
+    return scale.range ? count === 1 ? 0.5 : index / (count - 1) : (index + 1) / count;
 }
 export function levelOf(scale: ChannelScale, value: number, fromZero = false): number {
     if (!Number.isFinite(value) || !scale.domain) return NaN;

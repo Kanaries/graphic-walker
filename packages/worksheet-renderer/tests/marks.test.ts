@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compileWorksheet } from '../src/compiler';
+import { compileWorksheet, executePlan } from '../src/compiler';
+import { buildModel } from '../src/model';
 import { metrics } from '../src/layout';
 import { field, nest, type Row, type WorksheetSpec } from '../src/types';
-import { fields, fullScene, model, near } from './helpers';
+import { fields, fullScene, model, near, reference } from './helpers';
 
 const instances = {
     ...fields(['region', 'category', 'segment', 'name'], { sum: ['value', 'sum'] }),
@@ -107,6 +108,119 @@ test('boxes of different colors stand side by side in the same order in every pa
     const same = fullScene(await model({ ...boxes, color: 'category' }, records)).items.filter(p => p.kind === 'rect' && p.selection && p.height! > 4 && p.width! > 4);
     assert.ok(same.every(p => near(p.width!, metrics.bandWidth * metrics.barFill, .01)));
 });
+test('box size changes thickness on either axis and a grouped outlier stays with its box', async () => {
+    const data = [1, 2, 3, 4, 5, 100, 50, 52, 55, 57, 59].map((value, i) => ({ category: 'x', segment: i < 6 ? 'a' : 'b', value }));
+    for (const flat of [false, true]) {
+        const m = await model({
+            ...boxes, rows: field(flat ? 'category' : 'value'), columns: field(flat ? 'value' : 'category'),
+            size: 'segment', opacity: 'segment',
+        }, data);
+        const [first, point, second] = m.panes[0].marks;
+        assert.deepEqual(first.box, { low: 1, q1: 2.25, median: 3.5, q3: 4.75, high: 5, count: 6 });
+        assert.deepEqual(second.box, { low: 50, q1: 52, median: 55, q3: 57, high: 59, count: 5 });
+        assert.deepEqual([point.outlier, point.start, point.slot], [true, 100, first.slot]);
+        const items = fullScene(m).items.filter(p => p.selection);
+        const across = flat ? 'height' : 'width', offset = flat ? 'y' : 'x';
+        const body = (segment: string) => items.filter(p => p.kind === 'rect' && p.selection!.values.segment === segment).sort((a, b) => b[across]! - a[across]!)[0];
+        const a = body('a'), b = body('b'), outlier = items.find(p => p.kind === 'symbol')!;
+        assert.ok(a[across]! < b[across]! && a[offset] + a[across]! < b[offset], 'the smaller box has a narrower, separate slot');
+        assert.ok(near(outlier[offset], a[offset] + a[across]! / 2, .01));
+        assert.equal(outlier.opacity, a.opacity);
+        assert.notEqual(outlier.selection!.id, a.selection!.id);
+        assert.deepEqual(a.selection!.predicates, [{ field: 'category', value: 'x' }, { field: 'segment', value: 'a' }]);
+        assert.equal(outlier.selection!.values.value, 100);
+        assert.equal(outlier.selection!.values.segment, 'a');
+    }
+});
+const byWeight: WorksheetSpec = {
+    ...boxes, columns: field('category'),
+    instances: { ...instances, weight: { id: 'weight', field: 'weight', label: 'Weight', display: 'continuous' } },
+};
+test('size is comparable across members with different group counts, including a singleton', async () => {
+    const data = Array.from({ length: 10 }, (_, i) => ({ category: 'x', weight: i + 1, value: i + 1 }));
+    data.push({ category: 'y', weight: 1, value: 9 });
+    const m = await model({ ...byWeight, size: 'weight' }, data);
+    const bodies = fullScene(m).items.filter(p => p.selection && p.height === 2);
+    const width = (category: string, weight: number) => bodies.find(p => p.selection!.values.category === category && p.selection!.values.weight === weight)!.width!;
+    assert.ok(width('x', 10) > width('y', 1));
+    assert.ok(near(width('x', 1), width('y', 1), .01));
+    const single = bodies.find(p => p.selection!.values.category === 'y')!;
+    assert.ok(near(single.x + single.width! / 2, m.frame.left + m.columns.leaves[1].offset + m.columns.leaves[1].size / 2, .01));
+});
+test('a channel repeating the axis leaves the other channel aligned in sparse members', async () => {
+    const data = [
+        { category: 'x', region: 'East', value: 1 }, { category: 'x', region: 'West', value: 2 },
+        { category: 'y', region: 'East', value: 3 },
+    ];
+    const m = await model({ ...boxes, columns: field('category'), color: 'category', opacity: 'region' }, data);
+    const east = m.panes.flatMap(p => p.marks).filter(k => k.record.region === 'East');
+    assert.deepEqual(east.map(k => k.slot), [[0, 2], [0, 2]]);
+    assert.deepEqual(m.panes[0].marks.find(k => k.record.region === 'West')!.slot, [1, 2]);
+});
+test('groups without a finite observation leave no gap in categorical or continuous box positions', async () => {
+    const data = [
+        { category: 'x', region: 'East', weight: 1, value: null },
+        { category: 'x', region: 'East', weight: 1, value: NaN },
+        { category: 'x', region: 'West', weight: 2, value: 3 },
+        { category: 'x', region: 'West', weight: 2, value: 7 },
+    ];
+    for (const color of ['weight', 'region']) {
+        const m = await model({ ...byWeight, color }, data);
+        const marks = m.panes[0].marks;
+        assert.equal(marks.length, 1);
+        assert.equal(marks[0].box!.count, 2);
+        const body = fullScene(m).items.find(p => p.selection && p.height! > 4 && p.width! > 4)!;
+        assert.ok(near(body.width!, metrics.bandWidth * metrics.barFill, .01));
+        assert.ok(near(body.x + body.width! / 2, m.frame.left + metrics.bandWidth / 2, .01));
+    }
+});
+test('crowded boxes stay wider than their whiskers and do not overlap', async () => {
+    const data = Array.from({ length: 30 }, (_, i) => [1, 3, 5].map(value => ({ category: 'x', segment: String(i), weight: i + 1, value }))).flat();
+    for (const channel of [{ color: 'segment' }, { size: 'weight' }]) {
+        const m = await model({ ...byWeight, ...channel }, data);
+        const items = fullScene(m).items.filter(p => p.selection && p.height! > 4);
+        const bodies = items.filter(p => p.width! > 1).sort((a, b) => a.x - b.x);
+        assert.equal(bodies.length, 30);
+        assert.ok(bodies.slice(1).every((p, i) => p.x > bodies[i].x + bodies[i].width!));
+    }
+});
+test('box keys combine typed categories and continuous values without splitting by detail', async () => {
+    const data = [
+        { category: 'x', segment: 1, name: 'A', weight: 2, value: 1 },
+        { category: 'x', segment: 1, name: 'B', weight: 2, value: 3 },
+        { category: 'x', segment: '1', name: 'C', weight: 2, value: 5 },
+        { category: 'x', segment: 1, name: 'D', weight: 4, value: 9 },
+    ];
+    const weight = { id: 'weight', field: 'weight', label: 'Weight', display: 'continuous' as const };
+    const m = await model({ ...boxes, instances: { ...instances, weight }, columns: field('category'), color: 'weight', opacity: 'segment', detail: ['name'] }, data);
+    const marks = m.panes[0].marks;
+    assert.deepEqual(marks.map(k => [k.record.segment, k.record.weight, k.box!.count, k.box!.median]), [[1, 2, 2, 2], ['1', 2, 1, 5], [1, 4, 1, 9]]);
+    const items = fullScene(m).items.filter(p => p.selection);
+    assert.equal(new Set(items.map(p => p.selection!.id)).size, 3);
+    // Every group has whisker caps, including singleton groups without a whisker stem.
+    assert.equal(new Set(items.filter(p => p.height === 1).map(p => p.fill)).size, 2);
+    const selected = items.find(p => p.selection!.values.median === 2)!;
+    assert.deepEqual(selected.selection!.predicates, [{ field: 'category', value: 'x' }, { field: 'weight', value: 2 }, { field: 'segment', value: 1 }]);
+    assert.match(selected.tooltip!, /Weight: 2/);
+});
+test('the aggregate result of a channel can separate boxes at the same member', async () => {
+    const data = [
+        { category: 'x', name: 'A', weight: 1, value: 2 },
+        { category: 'x', name: 'B', weight: 1, value: 4 },
+        { category: 'x', name: 'C', weight: 3, value: 7 },
+    ];
+    const m = await model({
+        ...boxes, instances: { ...instances, ...fields([], { weight: ['weight', 'sum'] }) },
+        rows: field('sum'), columns: field('category'), color: 'weight', detail: ['name'],
+    }, data);
+    assert.deepEqual(m.panes[0].marks.map(k => [k.record.__ws_weight, k.box!.count, k.box!.median]), [[1, 2, 3], [3, 1, 7]]);
+    const items = fullScene(m).items.filter(p => p.selection);
+    assert.equal(new Set(items.map(p => p.selection!.id)).size, 2);
+    for (const item of items) {
+        assert.deepEqual(item.selection!.predicates, [{ field: 'category', value: 'x' }]);
+        assert.match(item.tooltip!, /WEIGHT: [13]/);
+    }
+});
 test('detail sets the grain of an aggregated box plot without splitting the boxes', async () => {
     const m = await model({ ...base, rows: field('sum'), columns: field('category'), mark: 'boxplot', detail: ['name'] }, records.filter(r => r.region === 'East'));
     const marks = m.panes.flatMap(p => p.marks).filter(k => k.box);
@@ -115,10 +229,13 @@ test('detail sets the grain of an aggregated box plot without splitting the boxe
     assert.equal(marks[0].box!.count, 10);
     assert.equal(marks[0].box!.median, 111);
 });
-test('a box plot needs exactly one measure axis and a dimension on color', () => {
-    assert.throws(() => compileWorksheet({ ...base, rows: field('value'), columns: field('sum'), mark: 'boxplot' }), /exactly one measure axis/);
-    assert.throws(() => compileWorksheet({ ...base, rows: field('category'), columns: field('region'), mark: 'boxplot' }), /exactly one measure axis/);
-    assert.throws(() => compileWorksheet({ ...base, rows: field('value'), columns: field('category'), mark: 'boxplot', color: 'sum' }), /dimension on color/);
+test('a box plot needs a continuous axis and cannot mix raw observations with aggregate channels', () => {
+    assert.doesNotThrow(() => compileWorksheet({ ...base, rows: field('value'), columns: field('sum'), mark: 'boxplot' }));
+    assert.throws(() => compileWorksheet({ ...base, rows: field('category'), columns: field('region'), mark: 'boxplot' }), /at least one continuous axis/);
+    assert.doesNotThrow(() => compileWorksheet({ ...boxes, detail: ['sum'], text: 'sum' }));
+    for (const channel of ['color', 'size', 'opacity']) {
+        assert.throws(() => compileWorksheet({ ...boxes, [channel]: 'sum' }), /unaggregated/);
+    }
 });
 
 // ---- drawing backend
@@ -266,5 +383,64 @@ test('a log bin straddling zero uses its visible half even with an opposite or z
         assert.ok((flat ? first.height : first.width)! > 10);
         assert.ok(Number.isFinite(first.x) && Number.isFinite(first.y));
         assert.deepEqual(first.selection!.predicates, [{ field: 'bin', value: bin }]);
+    }
+});
+
+test('translucent boxes have two separate whiskers and a visible median on both axes', async () => {
+    for (const flat of [false, true]) {
+        const m = await model({ ...boxes, rows: field(flat ? 'category' : 'value'), columns: field(flat ? 'value' : 'category'),
+            opacity: 'segment', scales: { opacity: { range: [0.25, 0.25] } } },
+            [1, 2, 3, 4, 5].map(value => ({ value, category: 'x', segment: 'a' })));
+        const items = fullScene(m).items.filter(p => p.kind === 'rect' && p.selection);
+        const across = flat ? 'height' : 'width', along = flat ? 'width' : 'height', start = flat ? 'x' : 'y';
+        const body = items.find(p => p[across]! > 5 && p[along]! > 5)!;
+        const lines = items.filter(p => p[across] === 1).sort((a, b) => a[start] - b[start]);
+        assert.equal(lines.length, 2);
+        assert.ok(near(lines[0][start] + lines[0][along]!, body[start], .001));
+        assert.ok(near(body[start] + body[along]!, lines[1][start], .001));
+        assert.equal(body.opacity, 0.25);
+        assert.equal(items.find(p => p[along] === 2 && p[across] === body[across])!.opacity, 1);
+    }
+});
+
+test('large group counts bound automatic expansion and cull slots outside the viewport', async () => {
+    const { buildScene } = await import('../src/scene');
+    const data = Array.from({ length: 1500 }, (_, i) => ({ category: 'a', weight: i, value: 1 }));
+    for (let i = 1; i <= 16; ++i) data.push({ category: 'b' + i, weight: 0, value: i });
+    const m = await model({ ...byWeight, color: 'weight' }, data);
+    assert.ok(m.columns.size <= 16_000);
+    assert.equal(m.panes.flatMap(p => p.marks).length, 1516);
+    const scene = buildScene(m, { x: 200, y: 0, width: 300, height: 500 });
+    const ids = new Set(scene.items.filter(p => p.selection).map(p => p.selection!.id));
+    assert.ok(ids.size > 0 && ids.size < 1000);
+    assert.ok(scene.items.filter(p => p.selection && p.height === 2).every(p => p.width! >= 1));
+});
+
+test('fitting dense boxes to a narrow sheet leaves each body at least one pixel wide', async () => {
+    const plan = compileWorksheet({ ...byWeight, color: 'weight', fit: 'both' });
+    const data = Array.from({ length: 100 }, (_, weight) =>
+        [1, 2, 3, 4, 5].map(value => ({ category: 'a', weight, value }))).flat();
+    const m = buildModel(plan, await executePlan(plan, reference(data)), { width: 200, height: 300 });
+    const rects = fullScene(m).items.filter(p => p.selection && p.kind === 'rect' && p.height! > 2);
+    const bodies = rects.filter(p => p.width! >= 1);
+    assert.equal(bodies.length, 100);
+    assert.equal(rects.filter(p => p.width! < 1).length, 200);
+});
+
+test('a categorical member with no finite observation has no summary, header or selectable box', async () => {
+    const m = await model(byWeight, [{ category: 'a', value: 3 }, { category: 'c', value: null }]);
+    assert.equal(m.columns.leaves.length, 1);
+    assert.deepEqual(m.panes.flatMap(p => p.marks.map(k => k.record.category)), ['a']);
+});
+
+test('a size range wider than the slot still distinguishes box widths in either direction', async () => {
+    const data = ['A', 'B'].flatMap(segment => [1, 2, 3].map(value => ({ category: 'x', segment, value })));
+    for (const range of [[10, 40], [40, 10]] as [number, number][]) {
+        const m = await model({ ...boxes, columns: field('category'), band: { width: 40 }, size: 'segment', scales: { size: { range } } }, data);
+        const medians = fullScene(m).items.filter(p => p.selection && p.height === 2).sort((a, b) => a.x - b.x);
+        assert.equal(medians.length, 2);
+        const [a, b] = medians;
+        assert.equal(Math.sign(a.width! - b.width!), Math.sign(range[0] - range[1]));
+        assert.ok(a.x + a.width! <= b.x);
     }
 });

@@ -3,11 +3,13 @@
  * gives every power of ten the same room on either side of zero, never across it.
  * 'sqrt' and 'symlog' compress large values and keep zero and negative ones.
  */
-export type ScaleType = 'linear' | 'log' | 'sqrt' | 'symlog';
+export type ScaleType = 'linear' | 'pow' | 'log' | 'sqrt' | 'symlog';
 
 interface Warp { to: (value: number) => number; from: (warped: number) => number }
 const warps: Record<ScaleType, Warp> = {
     linear: { to: v => v, from: w => w },
+    // The host's power scale has exponent one, but forbids a stacking transform.
+    pow: { to: v => v, from: w => w },
     log: { to: v => v > 0 ? Math.log10(v) : NaN, from: w => 10 ** w },
     sqrt: { to: v => Math.sign(v) * Math.sqrt(Math.abs(v)), from: w => Math.sign(w) * w * w },
     symlog: { to: v => Math.sign(v) * Math.log1p(Math.abs(v)), from: w => Math.sign(w) * Math.expm1(Math.abs(w)) },
@@ -20,7 +22,7 @@ export const warp = (type: ScaleType = 'linear', start = 0): Warp => type === 'l
 
 /** A saved zoom must still fit the axis type after the viewer changes its settings. */
 export function acceptsRange(range: readonly [number, number], domain: readonly [number, number], type?: ScaleType): boolean {
-    return range[0] < range[1] && range.every(Number.isFinite)
+    return (domain[0] > domain[1] ? range[0] > range[1] : range[0] < range[1]) && range.every(Number.isFinite)
         && (type !== 'log' || (domain[0] < 0 ? range[1] < 0 : range[0] > 0));
 }
 
