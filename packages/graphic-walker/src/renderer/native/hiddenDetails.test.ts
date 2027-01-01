@@ -39,3 +39,14 @@ test('stale details do not enter raw rows or trigger irrelevant expression or fo
     expect(text.marks).toHaveLength(data.length);
     expect(text.csv[0].split('\n')[0]).toEqual('Cat,Sales');
 });
+
+test('a text mark ignores a stale measure and aggregate dimension on Details', async () => {
+    const latest = { ...calc('latest', 'Latest', 'max(Region)', 'aggregate'), analyticType: 'dimension' as const };
+    const stored = chart({
+        columns: [dim('Cat')], text: [mea('Sales')], details: [mea('Cost'), latest],
+    }, { geoms: ['text'] });
+    const text = await drawn(stored, data);
+    expect(text.csv).toEqual(['Cat,sum(Sales)\nA,36\nB,23\nC,16']);
+    expect(JSON.stringify(text.sent)).not.toMatch(/latest|Cost/);
+    expect(stored.encodings.details).toHaveLength(2);
+});

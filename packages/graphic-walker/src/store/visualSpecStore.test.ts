@@ -1,6 +1,8 @@
 import { ISegmentKey, type IDefaultUIConfig, type IMutField } from '../interfaces';
-import { newChart } from '../models/visSpecHistory';
+import { Methods, newChart } from '../models/visSpecHistory';
+import { initVisualConfig } from '../utils/save';
 import { VizSpecStore } from './visualSpecStore';
+import { DataStore } from './dataStore';
 
 const META: IMutField[] = [
     { fid: 'category', name: 'Category', semanticType: 'nominal', analyticType: 'dimension' },
@@ -205,6 +207,105 @@ describe('VizSpecStore', () => {
         store.setMeta(META);
 
         expect(store.currentVis.layout.renderer).toBe('observable-plot');
+    });
+
+    describe('renderer defaults on import', () => {
+        const withoutRenderer = () => {
+            const chart = newChart(META, 'Imported');
+            const { renderer, ...layout } = chart.layout;
+            return { ...chart, layout };
+        };
+
+        test('uses the host renderer only for unspecified charts, without changing inputs or importing other defaults', () => {
+            const store = new VizSpecStore(META, {
+                defaultConfig: { config: { limit: 1 }, layout: { renderer: 'vega-lite', showActions: true } },
+            });
+            expect(store.layout.renderer).toBe('vega-lite');
+            const implicit = withoutRenderer();
+            const native = newChart(META, 'Worksheet');
+            const plot = newChart(META, 'Plot', undefined, { layout: { renderer: 'observable-plot' } });
+            store.importCode([implicit, native, plot]);
+            expect(store.exportCode().map((chart) => chart.layout.renderer)).toEqual(['vega-lite', 'native', 'observable-plot']);
+            expect(store.layout.showActions).toBe(false);
+            expect(store.config.limit).toBe(-1);
+            expect(store.canUndo).toBe(false);
+            expect(implicit.layout).not.toHaveProperty('renderer');
+
+            store.setDefaultConfig({ layout: { renderer: 'native' } });
+            expect(store.layout.renderer).toBe('vega-lite');
+            store.setVisualLayout('renderer', 'observable-plot');
+            store.undo();
+            expect(store.layout.renderer).toBe('vega-lite');
+            store.redo();
+            expect(store.layout.renderer).toBe('observable-plot');
+            store.appendFromCode(implicit);
+            expect(store.layout.renderer).toBe('native');
+            store.addVisualization();
+            expect(store.layout.renderer).toBe('native');
+        });
+
+        test('migrates pre-layout specs and appended snapshots with the current host default', () => {
+            const store = new VizSpecStore(META);
+            const chart = withoutRenderer();
+            store.importCode([chart]);
+            expect(store.layout.renderer).toBe('native');
+            const old = { visId: 'legacy', name: 'Pre-layout', encodings: chart.encodings, config: initVisualConfig() };
+            store.setDefaultConfig({ layout: { renderer: 'vega-lite' } });
+            store.importCode([old]);
+            expect(store.layout.renderer).toBe('vega-lite');
+            store.appendFromCode(old);
+            expect(store.layout.renderer).toBe('vega-lite');
+            store.appendFromCode(chart);
+            expect(store.layout.renderer).toBe('vega-lite');
+            store.replaceNow(newChart(META, 'Explicit native'));
+            expect(store.layout.renderer).toBe('native');
+            store.replaceNow(chart);
+            expect(store.layout.renderer).toBe('vega-lite');
+        });
+
+        test('keeps the renderer unspecified until a dataset placeholder or migrated notebook reaches the host', () => {
+            const data = new DataStore({ deferRenderer: true });
+            const store = new VizSpecStore(META, { defaultConfig: { layout: { renderer: 'vega-lite' } } });
+            data.addDataSource({ data: [], fields: META, name: 'New' });
+            store.importRaw(data.visDict[data.dataSources[0].metaId]);
+            expect(store.layout.renderer).toBe('vega-lite');
+
+            data.importData({
+                $schema: undefined,
+                datasets: [{ id: 'meta', name: 'Old', rawFields: META, dsId: 'rows' }],
+                dataSources: [{ id: 'rows', data: [] }],
+                specList: [{ visId: 'legacy', encodings: withoutRenderer().encodings, config: initVisualConfig() }],
+            });
+            store.importRaw(data.visDict.meta);
+            expect(store.currentVis.visId).toBe('legacy');
+            expect(store.layout.renderer).toBe('vega-lite');
+
+            store.setVisualLayout('renderer', 'native');
+            data.visDict.meta = store.exportAllCharts();
+            data.importData(data.exportData());
+            store.importRaw(data.visDict.meta);
+            expect(store.layout.renderer).toBe('native');
+        });
+
+        test('fills missing history bases before replay and keeps explicit choices through reload and undo', () => {
+            const store = new VizSpecStore(META, { defaultConfig: { layout: { renderer: 'vega-lite' } } });
+            const base = withoutRenderer();
+            const raw = JSON.stringify({ base, timeline: [[Methods.setLayout, [['renderer', 'native']]]] });
+            store.importRaw([raw]);
+            expect(store.layout.renderer).toBe('native');
+            store.undo();
+            expect(store.layout.renderer).toBe('vega-lite');
+            store.redo();
+            expect(store.layout.renderer).toBe('native');
+            const reloaded = new VizSpecStore(META);
+            reloaded.importRaw(store.exportAllCharts());
+            reloaded.undo();
+            expect(reloaded.layout.renderer).toBe('vega-lite');
+            store.appendRaw(JSON.stringify({ base, timeline: [] }));
+            expect(store.layout.renderer).toBe('vega-lite');
+            store.appendRaw(JSON.stringify({ base: newChart(META, 'Explicit'), timeline: [] }));
+            expect(store.layout.renderer).toBe('native');
+        });
     });
 
     describe('default UI configuration', () => {

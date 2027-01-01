@@ -75,19 +75,22 @@ describe('chartToWorksheet', () => {
         expect(viewMeasures.map((f) => f.fid)).toEqual(['Profit']);
         expect(notes).toEqual(['Measures on the row shelf are not part of a pie. The angle shelf sizes the slices.', 'Not drawn yet: radius.']);
         expect(chartToWorksheet(chart({ color: [dim('Segment')] }, { geoms: ['arc'] })).spec!.angle).toBeUndefined();
-        expect(chartToWorksheet(chart({ theta: [dim('Segment')] }, { geoms: ['arc'] })).error).toMatch(/Angle is a dimension/);
+        const category = chartToWorksheet(chart({ theta: [dim('Segment')] }, { geoms: ['arc'] }));
+        expect(category.spec!.instances[category.spec!.angle!]).toMatchObject({ field: 'Segment', display: 'discrete' });
+        expect(category.viewDimensions.map(f => f.fid)).toEqual(['Segment']);
+        expect(category.viewMeasures).toEqual([]);
     });
-    test('a box plot keeps every dimension as a header and does not start its axis from zero', () => {
+    test('a box plot keeps preceding dimensions as headers and uses its terminal numeric dimension as an axis', () => {
         const { spec, notes } = chartToWorksheet(chart({
             columns: [dim('Region'), dim('Category'), dim('Age', 'quantitative')], rows: [mea('Sales')], color: [mea('Profit')], details: [dim('Customer')],
         }, { geoms: ['boxplot'], defaultAggregated: false }));
         expect(spec!.mark).toBe('boxplot');
-        expect(ids(spec!.columns).map((id) => spec!.instances[id].display)).toEqual(['discrete', 'discrete', 'discrete']);
+        expect(ids(spec!.columns).map((id) => spec!.instances[id].display)).toEqual(['discrete', 'discrete', 'continuous']);
         expect(spec!.instances[ids(spec!.rows)[0]]).toMatchObject({ field: 'Sales', display: 'continuous', zero: false });
         expect(spec!.instances[ids(spec!.rows)[0]].aggregate).toBeUndefined();
-        expect(spec!.color).toBeUndefined();
+        expect(spec!.instances[spec!.color!]).toMatchObject({ field: 'Profit', display: 'continuous' });
         expect(spec!.detail!.map((id) => spec!.instances[id].field)).toEqual(['Customer']);
-        expect(notes).toEqual(['Profit on Color is ignored: a box plot takes a dimension there.']);
+        expect(notes).toEqual([]);
     });
     test('color takes a dimension as categories and a measure as a continuous scale', () => {
         const byDimension = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')], color: [dim('Segment')], details: [dim('Ship Mode')] })).spec!;
@@ -105,7 +108,7 @@ describe('chartToWorksheet', () => {
         const header = chartToWorksheet(chart({ rows: [year, mea('Sales')], columns: [dim('Region')] }, { timezoneDisplayOffset: 480 })).spec!;
         expect(header.instances[ids(header.rows)[0]]).toMatchObject({ display: 'discrete', scale: 'time', timeUnit: 'year', timeOffset: -480 * 60000 });
         const axis = chartToWorksheet(chart({ rows: [mea('Sales')], columns: [year] }, { timezoneDisplayOffset: 0 })).spec!;
-        expect(axis.instances[ids(axis.columns)[0]]).toMatchObject({ display: 'continuous', scale: 'time', timeOffset: -0 });
+        expect(axis.instances[ids(axis.columns)[0]]).toMatchObject({ display: 'continuous', scale: 'time', timeUnit: 'year', timeOffset: -0 });
         expect(axis.mark).toBe('line');
     });
     test('a sorted dimension is ordered by the measure across from it, and the limit follows that order', () => {
@@ -113,9 +116,9 @@ describe('chartToWorksheet', () => {
         const { spec, notes } = chartToWorksheet(chart({ rows: [dim('Category'), sorted()], columns: [dim('Year', 'ordinal'), mea('Sales'), mea('Profit', 'mean')] }, { limit: 10 }));
         const sub = ids(spec!.rows)[1], sales = ids(spec!.columns)[1];
         expect(spec!.instances[sales]).toMatchObject({ field: 'Sales', aggregate: 'sum' });
-        // The first of several measures decides, as the leftmost does in Tableau.
+        // The first measure orders members. The limit breaks ties with the others.
         expect(spec!.order).toEqual({ [sub]: { by: sales, direction: 'descending' } });
-        expect(spec!.limit).toEqual({ rows: 10, by: sales, direction: 'descending' });
+        expect(spec!.limit).toEqual({ rows: 10, by: sales, thenBy: [ids(spec!.columns)[2]], direction: 'descending' });
         expect(notes).toEqual([]);
         // Measure on the same shelf as the dimension: the dimension across from it is the one that carries the sort.
         const across = chartToWorksheet(chart({ rows: [dim('Region'), mea('Sales')], columns: [dim('Year', 'ordinal', { sort: 'ascending' })] })).spec!;
@@ -154,8 +157,8 @@ describe('chartToWorksheet', () => {
         expect(bar.spec!.size).toBeDefined();
         expect(bar.notes).toEqual([]);
         const box = chartToWorksheet(chart({ ...shelves, size: [dim('Segment')], text: [dim('Segment')] }, { geoms: ['boxplot'], defaultAggregated: false }));
-        expect([box.spec!.size, box.spec!.opacity, box.spec!.text]).toEqual([undefined, undefined, undefined]);
-        expect(box.notes).toEqual(['Labels are not drawn on box plots.', 'Size is not drawn on box plot marks.', 'Opacity is not drawn on box plots.']);
+        expect([box.spec!.size, box.spec!.opacity, box.spec!.text].map((id) => box.spec!.instances[id!].field)).toEqual(['Segment', 'Segment', 'Segment']);
+        expect(box.notes).toEqual([]);
         expect(chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] })).notes).toEqual(['Profit on Shape is ignored: only a dimension picks symbols.']);
         expect(chartToWorksheet(chart({ color: [dim('Segment')], theta: [mea('Sales')], radius: [mea('Profit')] }, { geoms: ['arc'] })).notes).toEqual(['Not drawn yet: radius.']);
     });
@@ -182,6 +185,7 @@ describe('chartToWorksheet', () => {
         }));
         expect(spec!.scales).toEqual({
             columns: { type: 'log', min: 1 },
+            rows: { type: 'pow' },
             color: { type: 'symlog', min: -5, max: 5, independent: true },
             size: { range: [4, 80], independent: true },
             // Opacity is on a dimension: its range applies, a scale type and independence do not.
@@ -193,6 +197,13 @@ describe('chartToWorksheet', () => {
             'The theta scale is not applied.',
         ]);
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).spec!.scales).toBeUndefined();
+    });
+    test('a trail preserves its mark and never accumulates stacked endpoints', () => {
+        const { spec } = chartToWorksheet(chart({ columns: [dim('Cat')], rows: [mea('Sales')] }, { geoms: ['trail'] }, { stack: 'normalize' }));
+        expect(spec!.mark).toBe('trail');
+        const raw = chartToWorksheet(chart({ columns: [dim('Cat')], rows: [mea('Sales')], size: [mea('Weight')] }, { geoms: ['trail'], defaultAggregated: false }));
+        expect(raw.spec!.shareRawRows).toEqual(['Cat', 'Sales', 'Weight']);
+        expect(spec!.stack).toBe(false);
     });
     test('layout options carry over', () => {
         const base = { rows: [dim('Region')], columns: [mea('Sales')] };
@@ -222,12 +233,11 @@ describe('chartToWorksheet', () => {
         expect(chartToWorksheet(chart({ color: [dim('Segment')] })).error).toMatch(/nothing on rows or columns/);
         const { spec, notes } = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')], size: [mea('Profit')], details: [mea('Quantity')] }, { geoms: ['area'] }));
         expect(spec).toBeDefined();
-        expect(notes).toEqual(['Quantity on Details is ignored: only dimensions split marks.', 'Size is not drawn on area marks.']);
+        expect(spec!.instances[spec!.detail![0]]).toMatchObject({ field: 'Quantity', display: 'continuous', aggregate: 'sum' });
+        expect(notes).toEqual(['Size is not drawn on area marks.']);
         const settings = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { limit: 10, geoms: ['trail'] },
             { format: { numberFormat: '.2f' }, scale: { opacity: { rangeMax: 1 } }, interactiveScale: true, size: { mode: 'fixed', width: 300, height: 200 }, useSvg: true, resolve: { color: true } }));
-        expect(settings.notes).toEqual([
-            'Trail is drawn as a line of one width.', 'The sheet is always drawn on a canvas.',
-        ]);
+        expect(settings.notes).toEqual([]);
         // A chart with default settings drops nothing.
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).notes).toEqual([]);
     });

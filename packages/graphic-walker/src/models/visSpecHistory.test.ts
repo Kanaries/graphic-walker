@@ -2,7 +2,7 @@ jest.mock('nanoid', () => ({ nanoid: () => 'mock-id' }));
 
 import type { IMutField, IViewField } from '../interfaces';
 import { toWorkflow } from '../utils/workflow';
-import { exportFullRaw, fromFields, importFull, Methods, newChart, performers, redo, resolveChart, undo } from './visSpecHistory';
+import { exportFullRaw, fillChart, fromFields, fromSnapshot, importFull, importNow, Methods, newChart, performers, redo, resolveChart, undo } from './visSpecHistory';
 
 const FIELDS: IMutField[] = [
     { fid: 'city', semanticType: 'nominal', analyticType: 'dimension' },
@@ -16,6 +16,14 @@ const FIELDS: IMutField[] = [
 const indexOf = (fid: string) => FIELDS.findIndex((f) => f.fid === fid);
 const start = () => fromFields(FIELDS, 'Chart');
 const moveToMeasures = (fid: string) => performers.moveField(start(), 'dimensions', indexOf(fid), 'measures', 0, Infinity);
+
+test('public import helpers still work as Array.map callbacks', () => {
+    const raw = exportFullRaw(start());
+    const charts = [raw, raw].map(importFull).map((history) => history.now);
+    for (const imported of [charts.map(importNow), charts.map(fillChart).map(fromSnapshot)]) {
+        expect(imported.map((history) => history.now.layout.renderer)).toEqual(['native', 'native']);
+    }
+});
 
 describe('newChart', () => {
     test('copies the geo role, and adds no key to fields without one', () => {

@@ -5,6 +5,8 @@ import { fakeDataset, testMeta, testRows } from '../../tests/fakeDataset';
 import { InProcessWorker } from '../../tests/inProcessWorker';
 import { LARGE_FILE_SIZE } from '../dataSource/largeFile';
 import { CommonStore } from '../store/commonStore';
+import { exportFullRaw, fromFields, importFull, newChart } from '../models/visSpecHistory';
+import { initVisualConfig } from '../utils/save';
 import { createListenerRegistry } from './listeners';
 import { createLocalStorageProvider } from './localStorage';
 import { createMemoryProvider } from './memory';
@@ -33,6 +35,95 @@ describe('memory data source provider listeners', () => {
     });
 });
 
+describe('memory provider renderer choices', () => {
+    test('an unopened chart still inherits from its host after a notebook or file export', async () => {
+        const provider = createMemoryProvider();
+        const fresh = await provider.addDataSource([], testMeta, 'Fresh');
+        const edited = await provider.addDataSource([], otherMeta, 'Edited');
+        const saved = JSON.stringify([exportFullRaw(fromFields(otherMeta, 'Explicit native'))]);
+        await provider.saveSpecs(edited, saved);
+        for (const exported of [provider.exportData(), await (await provider.onExportFile!()).text()]) {
+            const restored = createMemoryProvider(exported);
+            const [raw] = JSON.parse(await restored.getSpecs(fresh));
+            expect(importFull(raw, { renderer: 'vega-lite' }).now.layout.renderer).toBe('vega-lite');
+            expect(importFull(raw).now.layout.renderer).toBe('native');
+            expect(await restored.getSpecs(edited)).toEqual(saved);
+        }
+    });
+
+    test('a legacy dataset with no charts opens with its own placeholder, including after sharing its fields', async () => {
+        const provider = createMemoryProvider();
+        await provider.onImportFile!(jsonFile({
+            datasets: [
+                { id: 'a', name: 'First', rawFields: testMeta, dsId: 'first' },
+                { id: 'b', name: 'Second', rawFields: otherMeta, dsId: 'second' },
+            ],
+            dataSources: [{ id: 'first', data: [] }, { id: 'second', data: [] }],
+            specList: [{ visId: 'legacy', encodings: newChart(otherMeta, 'Old').encodings, config: initVisualConfig() }],
+        }));
+        const first = JSON.parse(await provider.getSpecs('first'));
+        const second = JSON.parse(await provider.getSpecs('second'));
+        expect(first).toHaveLength(1);
+        expect(second).toHaveLength(1);
+        const placeholder = importFull(first[0], { renderer: 'vega-lite' }).now;
+        expect(placeholder.name).toBe('Chart 1');
+        expect(placeholder.layout.renderer).toBe('vega-lite');
+        expect(placeholder.encodings.dimensions[0].name).toBe(testMeta[0].name);
+        expect(importFull(second[0]).now.visId).toBe('legacy');
+        const shared = await provider.addDataSource([], testMeta, 'Third');
+        expect(JSON.parse(await provider.getSpecs(shared))).toEqual(first);
+    });
+
+    test('a reordered CSV cannot overwrite positional ids or reuse a legacy chart from another column', async () => {
+        const fields = (names: string[]) => names.map((name, i) => ({
+            name, fid: 'gwc_' + i, semanticType: 'nominal' as const, analyticType: 'dimension' as const,
+        }));
+        const cityFirst = fields(['City', 'Region']), regionFirst = fields(['Region', 'City']);
+        const provider = createMemoryProvider(JSON.stringify({
+            datasets: [{ id: 'a', name: 'Cities', rawFields: cityFirst, dsId: 'old' }],
+            dataSources: [{ id: 'old', data: [] }],
+            specList: [{ visId: 'legacy', encodings: newChart(cityFirst, 'Old').encodings, config: initVisualConfig() }],
+        }));
+        const added = await provider.addDataSource([], regionFirst, 'Regions');
+        expect(await provider.getMeta('old')).toEqual(cityFirst);
+        expect(await provider.getMeta(added)).toEqual(regionFirst);
+        expect(importFull(JSON.parse(await provider.getSpecs('old'))[0]).now.visId).toBe('legacy');
+        expect(importFull(JSON.parse(await provider.getSpecs(added))[0]).now.visId).not.toBe('legacy');
+        const same = await provider.addDataSource([], [...cityFirst].reverse(), 'Same ids');
+        expect(await provider.getSpecs(same)).toEqual(await provider.getSpecs('old'));
+    });
+
+    test('v2 empty chart lists are initialized when opened or shared with a new dataset', async () => {
+        const original = createMemoryProvider();
+        const id = await original.addDataSource([], testMeta, 'First');
+        await original.saveSpecs(id, '[]');
+        const saved = original.exportData();
+        const opened = createMemoryProvider(saved);
+        expect(JSON.parse(await opened.getSpecs(id))).toHaveLength(1);
+        const shared = createMemoryProvider(saved);
+        const other = await shared.addDataSource([], testMeta, 'Second');
+        const specs = JSON.parse(await shared.getSpecs(other));
+        expect(specs).toHaveLength(1);
+        expect(JSON.parse(specs[0]).base.layout).not.toHaveProperty('renderer');
+        expect(JSON.parse(await shared.getSpecs(id))).toEqual(specs);
+    });
+
+    test('legacy notebooks preserve the chart and implicit choice for every dataset', async () => {
+        const metas = [testMeta, otherMeta];
+        const provider = createMemoryProvider(JSON.stringify({
+            datasets: metas.map((rawFields, i) => ({ id: 'meta' + i, name: 'Table ' + i, rawFields, dsId: 'rows' + i })),
+            dataSources: metas.map((_, i) => ({ id: 'rows' + i, data: [] })),
+            specList: metas.map((fields, i) => ({ visId: 'old' + i, encodings: newChart(fields, 'Old').encodings, config: initVisualConfig() })),
+        }));
+        const restored = createMemoryProvider(provider.exportData());
+        for (const i of [0, 1]) {
+            const specs = JSON.parse(await restored.getSpecs('rows' + i));
+            expect(specs).toHaveLength(1);
+            expect(importFull(specs[0], { renderer: 'vega-lite' }).now).toMatchObject({ visId: 'old' + i, layout: { renderer: 'vega-lite' } });
+        }
+    });
+});
+
 describe('memory provider with datasets in columns', () => {
     let warn: jest.SpyInstance;
     beforeEach(() => {
@@ -50,7 +141,9 @@ describe('memory provider with datasets in columns', () => {
         expect(listener).toHaveBeenCalledWith(IDataSourceEventType.updateList, '');
         expect(await provider.getDataSourceList()).toEqual([{ id, name: 'sales' }]);
         expect(await provider.getMeta(id)).toEqual(testMeta);
-        expect(JSON.parse(await provider.getSpecs(id))).toHaveLength(1);
+        const specs = JSON.parse(await provider.getSpecs(id));
+        expect(specs).toHaveLength(1);
+        expect(JSON.parse(specs[0]).base.layout).not.toHaveProperty('renderer');
         expect(await provider.queryData(query, [id])).toEqual(testRows(3));
         expect(dataset.computation).toHaveBeenCalledWith(query);
         expect(dataset.readRows).not.toHaveBeenCalled();
