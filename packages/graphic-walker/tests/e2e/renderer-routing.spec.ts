@@ -182,10 +182,33 @@ test('a cached query that fails under a new axis type keeps its retry notice', a
     await expect.poll(() => status(page)).toBe('error');
     expect(await page.evaluate(() => window.gw.queries().length)).toBe(initial);
     expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ images: 0 });
+    await page.getByTestId('chart-notice-retry').click();
+    await expect.poll(() => page.evaluate(() => window.gw.queries().length)).toBeGreaterThan(initial);
+    await expect(notice(page)).toHaveAttribute('data-state', 'failed');
     await page.evaluate(chart => window.gw.load([chart]), raw);
     await expect(sheet(page)).toBeVisible();
     await expect.poll(() => status(page)).toBe('idle');
     await expect(notice(page)).toHaveCount(0);
+});
+
+test('an axis and filter change never interprets rows from the previous query as dates', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?mixed-times');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(chart => {
+        const raw = { ...chart, geom: 'point', aggregate: false };
+        window.gw.load([
+            { ...raw, categoryFilter: 'A' },
+            { ...raw, name: 'Valid dates', categoryFilter: 'B', temporalRows: true },
+        ]);
+    }, bars);
+    await expect(sheet(page)).toBeVisible();
+    await expect.poll(() => status(page)).toBe('idle');
+    const before = await page.evaluate(() => window.gw.queries().length);
+    await page.evaluate(() => window.gw.host.openChart(1));
+    await expect.poll(() => page.evaluate(() => window.gw.queries().length)).toBeGreaterThan(before);
+    await expect.poll(() => status(page)).toBe('idle');
+    await expect(notice(page)).toHaveCount(0);
+    expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Valid dates', images: 1 });
 });
 
 test('R4: only the user changes the renderer, and a renderer that cannot show every level draws none of them', async ({ page }) => {

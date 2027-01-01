@@ -13,6 +13,7 @@ export interface ChartRequest {
     renderer?: IChart['layout']['renderer'];
     rows?: string[];
     temporalRows?: boolean;
+    categoryFilter?: string;
     columns?: string[];
     color?: string[];
     sizeFields?: string[];
@@ -88,6 +89,9 @@ const data: IRow[] = [
     { Region: 'West', Category: 'A', Subcategory: 'a2', Sales: 15, Cost: 5, Lat: 34.1, Lon: -118.2 },
     { Region: 'West', Category: 'B', Subcategory: 'b1', Sales: 7, Cost: 2, Lat: 47.6, Lon: -122.3 },
 ];
+if (params.has('mixed-times')) {
+    data.forEach((row, i) => { row.Region = row.Category === 'A' ? 'n/a' : Date.UTC(2024, i, 1); });
+}
 if (params.has('typed-members')) {
     const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
     data.forEach((row, index) => { row.Region = members[index]; });
@@ -123,6 +127,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
             ...emptyEncodings, dimensions, measures,
             rows: pick(request.rows).map(field => request.temporalRows ? { ...field, semanticType: 'temporal' as const } : field),
             columns: pick(request.columns),
+            filters: request.categoryFilter ? [{ ...dimension('Category'), rule: { type: 'one of', value: [request.categoryFilter] } }] : [],
             color: pick(request.color), details: pick(request.details), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },

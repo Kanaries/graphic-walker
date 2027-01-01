@@ -189,7 +189,10 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const queryKey = compiled.plan ? JSON.stringify(compiled.plan.tasks.map(t => [t.payload, t.fold])) : '';
     const latestPlan = useRef(compiled.plan);
     latestPlan.current = compiled.plan;
-    const [result, setResult] = useState<{ key: string; data?: Map<string, Row[]>; error?: string }>();
+    const [cached, setResult] = useState<{ key: string; computation: Computation; data?: Map<string, Row[]>; error?: string }>();
+    // Host filters, joins and data sources can change without changing the worksheet payload.
+    // Never build the next chart from rows returned by the previous computation.
+    const result = cached?.computation === computation ? cached : undefined;
     const [loading, setLoading] = useState(false);
     const [selection, setSelection] = useState<ReadonlyMap<string, Selection>>(new Map());
     const notify = useRef(onSelectionChange);
@@ -219,9 +222,9 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         // Marks of the previous result may not exist in the next one.
         if (current.current.size) select(new Map());
         void executePlan(plan, computation, controller.signal).then(data => {
-            if (!controller.signal.aborted) { setResult({ key: queryKey, data }); setLoading(false); }
+            if (!controller.signal.aborted) { setResult({ key: queryKey, computation, data }); setLoading(false); }
         }, error => {
-            if (!controller.signal.aborted) { setResult({ key: queryKey, error: message(error) }); setLoading(false); }
+            if (!controller.signal.aborted) { setResult({ key: queryKey, computation, error: message(error) }); setLoading(false); }
         });
         return () => controller.abort();
     }, [queryKey, computation]);
