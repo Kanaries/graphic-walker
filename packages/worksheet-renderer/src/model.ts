@@ -1,7 +1,7 @@
 import { colorValue } from './color';
 import { polarOrder } from './angle';
 import { placeArcs } from './polar';
-import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
+import { compareValue, isBin, isStructured, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
@@ -662,7 +662,20 @@ export type Zoom = Readonly<Record<string, readonly [number, number]>>;
 export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel; imageCell?: boolean }, formats?: Formats, zoom?: Zoom): WorksheetModel {
     const { spec } = plan;
     setFont(target?.font);
-    const format = resolveFormats(formats);
+    // Inspect only fields that contain a bracketed string, once per sheet. Keep the shared format untouched.
+    const structured = new Map<string, boolean>();
+    let tasks: string[] | undefined;
+    const format: Format = {
+        ...resolveFormats(formats),
+        hasStructuredMembers(key) {
+            if (!structured.has(key)) {
+                const domain = spec.color && resultKey(spec.instances[spec.color]) === key ? plan.colorMapping?.domain : undefined;
+                tasks ??= [...new Set(plan.bindings.map(binding => binding.taskId))];
+                structured.set(key, domain?.some(isStructured) || tasks.some(id => results.get(id)?.some(row => isStructured(row[key]))));
+            }
+            return structured.get(key)!;
+        },
+    };
     const rowDrafts = new Map<string, LeafDraft>();
     const columnDrafts = new Map<string, LeafDraft>();
     const cells = new Map<string, { row: string; column: string; items: CellItem[] }>();

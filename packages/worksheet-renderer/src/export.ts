@@ -1,5 +1,5 @@
 import { branchFields } from './compiler';
-import { isRange, isStructured, looksStructured, structuredText } from './keys';
+import { displayValue, isRange, isStructured, looksStructured } from './keys';
 import { resultKey, type Plan, type Row } from './types';
 
 /** The records behind the marks of a sheet, as a table a host can save. */
@@ -41,7 +41,7 @@ export function resultTables(plan: Plan, results: Map<string, Row[]>): ResultTab
 
 const cell = (value: unknown): string => {
     const text = value == null ? '' : value instanceof Date ? (Number.isFinite(value.getTime()) ? value.toISOString() : String(value))
-        : isRange(value) ? value.join(' – ') : typeof value === 'object' ? structuredText(value) : String(value);
+        : isRange(value) ? value.join(' – ') : displayValue(value);
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 /** Comma-separated text with a header line. Values are written as stored; a bin is written as its two bounds. */

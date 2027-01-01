@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileWorksheet, executePlan } from '../src/compiler';
 import { resultTables, tableToCSV } from '../src/export';
-import { displayValue, isBin, planQueryKey, typed, valueKey } from '../src/keys';
+import { isBin, planQueryKey, typed, valueKey } from '../src/keys';
+import { memberLabel } from '../src/time';
 import { buildModel } from '../src/model';
 import { field, nest, type Value, type WorksheetSpec } from '../src/types';
 import { exportVegaSpec, sceneToSVG } from '../src/vegaBackend';
@@ -26,7 +27,6 @@ test('discrete members keep their types, including copies, bins and object-like 
     assert.equal(isBin([1n, 2n]), false);
     assert.equal(isBin([]), false);
     assert.equal(new Set(members.map(valueKey)).size, members.length);
-    assert.equal(new Set(members.map(displayValue)).size, members.length);
     assert.deepEqual(structuredClone(members).map(valueKey), members.map(valueKey));
     assert.notEqual(valueKey({ x: [null] }), valueKey({ x: [undefined] }));
     assert.notEqual(valueKey({ x: new Date(1) }), valueKey({ x: new Date(1).toISOString() }));
@@ -49,13 +49,15 @@ test('axes, marks and selection predicates refer to the original members', async
     const rows = members.map((id, i) => ({ id, value: i + 1 }));
     const sheet = await model(base, rows.concat(structuredClone(rows)));
     assert.equal(sheet.rows.leaves.length, members.length);
+    const label = (id: Value) => memberLabel(base.instances.id, id, sheet.format);
+    assert.equal(new Set(members.map(label)).size, members.length);
     const marks = fullScene(sheet).items.filter(item => item.selection);
     assert.equal(new Set(marks.map(m => m.selection!.id)).size, members.length);
     for (const [i, id] of members.entries()) {
         const mark = marks.find(m => m.selection!.values.__ws_sales === 2 * (i + 1))!;
         assert.deepEqual(mark.selection!.predicates, [{ field: 'id', value: id }]);
         assert.deepEqual(mark.selection!.values.id, id);
-        if (id !== null) assert.ok(mark.tooltip!.includes(displayValue(id)), mark.tooltip);
+        if (id !== null) assert.ok(mark.tooltip!.includes(label(id)), mark.tooltip);
     }
 });
 
@@ -98,6 +100,39 @@ test('a literal JSON-like string keeps its own CSV value without hiding an array
     const rows = ['[]', [], '{"id":1}', { id: 1 }].map(id => ({ id }));
     assert.equal(new Set(tableToCSV({ columns, rows }).split('\n')).size, 5);
     assert.equal(tableToCSV({ columns, rows: [{ id: '[]' }] }), 'id\n[]');
+});
+
+test('a bracketed scalar stays unquoted on axes, marks and legends unless its field has structured members', async () => {
+    const labels = ['[Unassigned]', '["red","blue"]', '{"id":1}'];
+    const records = labels.map((id, i) => ({ group: { id: i }, id, value: 1 }));
+    const sheet = await model({ ...base, rows: nest(field('group'), field('id')), color: 'id' }, records);
+    const scene = fullScene(sheet);
+    for (const label of labels) {
+        assert.ok(sheet.legends[0].entries.some(entry => entry.label === label));
+        assert.ok(scene.items.some(p => p.layer === 'rowHeader' && p.text === label));
+        assert.ok(scene.items.some(p => p.selection && p.tooltip?.includes('id: ' + label)));
+    }
+    const mixed = await model({ ...base, color: 'id' }, [{ id: [], value: 1 }, { id: '[]', value: 2 }]);
+    assert.deepEqual(new Set(mixed.legends[0].entries.map(e => e.label)), new Set(['[]', '"[]"']));
+});
+
+test('a custom aggregate can still supply its own text for tooltips and CSV', () => {
+    class Decimal { toString() { return '1.0200'; } }
+    const plan = compileWorksheet({
+        ...base, instances: fields(['id'], { sales: ['value', 'sum'], cost: ['price', 'sum'] }), detail: ['cost'],
+    });
+    const result = new Map([[plan.tasks[0].id, [{ id: 'East', __ws_sales: 4, __ws_cost: new Decimal() }]]]);
+    assert.ok(fullScene(buildModel(plan, result)).items.some(p => p.selection && p.tooltip?.includes('COST: 1.0200')));
+    assert.match(tableToCSV(resultTables(plan, result)[0]), /East,4,1\.0200$/);
+});
+
+test('long legend labels retain the distinct ends of nested identifiers', async () => {
+    const rows = [high, high - 1n].map(id => ({ group: { group: { members: [id] } }, id: 'East', value: 2 }));
+    const sheet = await model({ ...base, color: 'group' }, rows);
+    const entries = fullScene(sheet).items.filter(p => p.layer === 'legend' && p.tooltip?.startsWith('{'));
+    assert.equal(entries.length, 2);
+    assert.equal(new Set(entries.map(p => p.text)).size, 2);
+    assert.ok(entries.every(p => p.tooltip!.includes('900719925474099')));
 });
 
 test('unsupported classes and cycles cannot silently group as empty records', () => {

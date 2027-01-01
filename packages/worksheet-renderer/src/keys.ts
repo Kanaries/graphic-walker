@@ -1,7 +1,11 @@
 import type { PathPart, Plan, Value } from './types';
 
+function isRecord(value: object): boolean {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+}
 export function isStructured(value: unknown): boolean {
-    return value !== null && typeof value === 'object' && !(value instanceof Date) && !isRange(value);
+    return value !== null && typeof value === 'object' && (Array.isArray(value) ? !isRange(value) : isRecord(value));
 }
 
 export function looksStructured(value: unknown): value is string {
@@ -10,12 +14,12 @@ export function looksStructured(value: unknown): value is string {
 
 /** Match the host's object property order. Quote strings, including keys, so that
  * a BigInt, date or nested member can never be confused with its spelling. */
-export function structuredText(value: unknown, parents = new Set<object>()): string {
+function structuredText(value: unknown, parents = new Set<object>()): string {
     if (typeof value === 'string') return JSON.stringify(value);
     if (typeof value === 'bigint') return `${value}n`;
     if (value == null || typeof value === 'number' || typeof value === 'boolean') return String(value);
     if (value instanceof Date) return `Date(${value.getTime()})`;
-    if (typeof value !== 'object' || (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
+    if (typeof value !== 'object' || (!Array.isArray(value) && !isRecord(value))) {
         throw new Error('Worksheet dimension values must be scalars, arrays or plain objects.');
     }
     if (parents.has(value)) throw new Error('Worksheet dimension values cannot be cyclic.');
@@ -58,14 +62,13 @@ export function isRange(value: unknown): value is readonly number[] {
 export function isBin(value: unknown): value is readonly [number, number] {
     return Array.isArray(value) && value.length === 2 && Number.isFinite(value[0]) && Number.isFinite(value[1]) && value[0] <= value[1];
 }
-export function displayValue(value: Value): string {
+export function displayValue(value: unknown): string {
     if (value == null) return '(null)';
     if (isRange(value)) return value.map(v => rangeNumber.format(v)).join(' – ');
     if (value instanceof Date) return Number.isNaN(value.getTime()) ? '(invalid date)' : value.toISOString().replace(/T00:00:00\.000Z$/, '');
-    if (typeof value === 'object') return structuredText(value);
-    // A literal label like "[]" must be distinguishable from an empty array.
-    if (looksStructured(value)) return JSON.stringify(value);
-    return String(value);
+    // A custom computation can supply its own text (e.g. Decimal). Only grouping keys require a supported structure.
+    if (!isStructured(value)) return String(value);
+    try { return structuredText(value); } catch { return String(value); }
 }
 export function compareValue(a: Value, b: Value): number {
     if (typeof a === 'number' && typeof b === 'number') return a - b;

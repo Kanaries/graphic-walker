@@ -44,6 +44,8 @@ export interface Formats {
 }
 /** Formats with nothing left out. */
 export interface Format {
+    /** Only fields with real arrays or objects need to distinguish the corresponding literal strings. */
+    hasStructuredMembers?: (key: string) => boolean;
     locale: string;
     number: (value: number) => string;
     tooltipNumber: (value: number) => string;

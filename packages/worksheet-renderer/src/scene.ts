@@ -1053,6 +1053,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const rows = Math.max(1, Math.floor(room / block.step));
             const shown = block.entries.length > rows ? rows - 1 : block.entries.length;
             const gutter = block.channel === 'size' ? 24 : 16;
+            const members = block.channel === 'color' ? model.colors : model.channels[block.channel]?.members;
             block.entries.slice(0, shown).forEach((entry, i) => {
                 const middle = y + legendTitleHeight + i * block.step + block.step / 2 - 4;
                 if (block.channel === 'color') rect('legend', x + 12, middle - 5, 10, 10, ink.category[entry.level % ink.category.length]);
@@ -1069,7 +1070,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 } else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
                 else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
                 const fontSize = textWidth(entry.label) > inner - gutter ? 10 : metrics.fontSize;
-                text('legend', x + 12 + gutter, middle + 4, fitText(entry.label, inner - gutter, fontSize), { tooltip: entry.label, fontSize });
+                text('legend', x + 12 + gutter, middle + 4, fitMemberText(entry.label, inner - gutter, members?.[i], fontSize), { tooltip: entry.label, fontSize });
             });
             if (shown < block.entries.length) text('legend', x + 12, y + legendTitleHeight + shown * block.step + block.step / 2, words.more(block.entries.length - shown), { fill: ink.muted });
             y += legendTitleHeight + Math.min(block.entries.length, shown + (shown < block.entries.length ? 1 : 0)) * block.step + 6;

@@ -17,6 +17,14 @@ test('object members with an integer and its spelling stay separate in the works
         return new DOMParser().parseFromString(data, 'image/svg+xml').documentElement.textContent;
     });
     for (const label of labels) expect(image).toContain(label);
+    const png = await page.evaluate(async () => {
+        const { charts: [chart] } = await window.gw.host.exportResult('data-url');
+        const image = new Image();
+        image.src = chart.data;
+        await image.decode();
+        return [image.naturalWidth / chart.width, image.naturalHeight / chart.height];
+    });
+    expect(png).toEqual([2, 2]);
     const downloaded = page.waitForEvent('download');
     await page.locator('button').filter({ has: page.locator('svg path[d="M4 9.5h16M4 14.5h8M10 4.5v15"]') }).click();
     const csv = await readFile(await (await downloaded).path(), 'utf8');
