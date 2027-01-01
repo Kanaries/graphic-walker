@@ -1,3 +1,4 @@
+import { scaleInsets } from '../../../../worksheet-renderer/src/layout';
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
 import type { IViewField } from '../../interfaces';
 import { createCountField } from '../../utils';
@@ -106,4 +107,32 @@ test('a missing-only histogram retains its query result without inventing a zero
     expect(pane.records).toHaveLength(1);
     expect(bars).toHaveLength(0);
     expect(csv).toBe('Bin,sum(Count)\n,2');
+});
+
+describe.each([false, true])('bar intervals without a quantity, transposed = %s', horizontal => {
+    test.each(['lone', 'category', 'time', 'both'])('uses both edges on %s axes', async mode => {
+        const other = mode === 'lone' ? [] : mode === 'category' ? [dim('Cat')] : mode === 'both' ? [bin]
+            : [{ ...dim('Date'), semanticType: 'temporal' as const }];
+        const spec = chart({
+            rows: horizontal ? [bin] : other, columns: horizontal ? other : [bin],
+            dimensions: mode === 'both' ? [bin] : [bin, ...other], measures: [mea('Sales')],
+        }, { geoms: ['bar'] });
+        const { model } = await drawn(spec, [0, 22, 60].map((Sales, i) => ({ Sales, Cat: 'A', Date: Date.UTC(2026, 0, i + 1) })));
+        const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+        const bars = items.filter(p => p.kind === 'rect' && p.selection);
+        expect(bars).toHaveLength(3);
+        const intervalWidth = (layout: typeof model.columns) => {
+            const { start, end } = scaleInsets(layout.leaves[0]);
+            return (layout.size - start - end) / 6 - 1;
+        };
+        for (const p of bars) {
+            if (!horizontal || mode === 'both') expect(p.width).toBeCloseTo(intervalWidth(model.columns));
+            if (horizontal || mode === 'both') expect(p.height).toBeCloseTo(intervalWidth(model.rows));
+        }
+        if (mode === 'time') {
+            const lengths = bars.map(b => horizontal ? b.width! : b.height!).sort((a, b) => a - b);
+            expect(lengths[0]).toBeCloseTo(1);
+            expect(lengths[1] * 2).toBeCloseTo(lengths[2]);
+        }
+    });
 });
