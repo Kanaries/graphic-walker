@@ -46,7 +46,7 @@ export async function drawn(c: IChart, data: IRow[], host: (payload: IDataQueryP
     if (!adapted.spec) throw new Error(adapted.error);
     const plan = compileWorksheet(adapted.spec);
     const fields = [...c.encodings.dimensions, ...c.encodings.measures];
-    const around = splitWorkflow(toWorkflow(c.encodings.filters, fields, adapted.viewDimensions, adapted.viewMeasures, c.config.defaultAggregated, 'none', c.config.folds));
+    const around = splitWorkflow(toWorkflow(c.encodings.filters, fields, adapted.viewDimensions, adapted.viewMeasures, c.config.defaultAggregated, 'none', c.config.folds, undefined, c.config.timezoneDisplayOffset));
     const sent: IDataQueryPayload[] = [];
     const run: Computation = async (payload) => {
         const query = { workflow: composeWorkflow(around, c.config.defaultAggregated, payload), limit: payload.limit };
