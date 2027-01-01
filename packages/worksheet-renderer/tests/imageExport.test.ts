@@ -140,10 +140,10 @@ test('a repeated box with one missing distribution keeps its color and the other
 });
 
 test('an empty repeated measure keeps its title in the sheet and exports an empty cell next to the valid image', async () => {
-    for (const transpose of [false, true]) {
+    for (const scaleScope of ['shared', 'pane'] as const) for (const transpose of [false, true]) {
         const values = concat(field('sales'), field('cost')), categories = field('category');
         const plan = compileWorksheet({
-            ...matrix, mark: 'boxplot', color: 'region',
+            ...matrix, mark: 'boxplot', color: 'region', scaleScope,
             rows: transpose ? categories : values, columns: transpose ? values : categories,
             instances: {
                 ...fields(['region', 'category'], {}),
