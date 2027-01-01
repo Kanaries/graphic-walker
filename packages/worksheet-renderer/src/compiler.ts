@@ -55,6 +55,9 @@ export function isAggregateNumericBar(mark: WorksheetSpec['mark'], x?: FieldInst
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
     if (isRawNumericBar(mark, x, y) || isAggregateNumericBar(mark, x, y)) return 'y';
     const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
+    // Without a quantitative axis, a timestamp is the position of a short
+    // bar. It cannot supply a length or be added to another timestamp.
+    if (mark === 'bar' && !(xContinuous && x!.scale !== 'time') && !(yContinuous && y!.scale !== 'time')) return;
     if (xContinuous && yContinuous) return y!.aggregate && !x!.aggregate ? 'y' : 'x';
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
 }
@@ -104,7 +107,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
         const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
         const aggregateBar = isAggregateNumericBar(spec.mark, column.position, row.position);
-        if (!rawBar && !aggregateBar && (spec.mark === 'bar' || spec.mark === 'area') && (!continuous.length || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
+        if (!rawBar && !aggregateBar && (spec.mark === 'bar' || spec.mark === 'area') && ((spec.mark === 'area' && !continuous.length) || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
             throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }
         if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');

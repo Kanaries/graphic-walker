@@ -1,6 +1,7 @@
 /** The words the sheet writes itself. A host replaces them to match its language. */
 export interface Words {
     share: string;
+    magnitudeShare?: string;
     stackedBy: (value: string, position: string) => string;
     recordValue: (field: string) => string;
     stackTotal: string;
@@ -55,7 +56,7 @@ export interface Format {
 }
 export const englishWords: Words = {
     stackedBy: (value, position) => `Stacked ${value} by ${position}`, recordValue: field => `${field} (record)`, stackTotal: 'Sum of records at this position',
-    share: 'Share', upperWhisker: 'Upper whisker', upperQuartile: 'Upper quartile', median: 'Median', lowerQuartile: 'Lower quartile', lowerWhisker: 'Lower whisker',
+    share: 'Share', magnitudeShare: 'Share of absolute total', upperWhisker: 'Upper whisker', upperQuartile: 'Upper quartile', median: 'Median', lowerQuartile: 'Lower quartile', lowerWhisker: 'Lower whisker',
     records: 'Records', low: 'Low', high: 'High', missing: '(null)', more: count => `+${count} more`, empty: 'No data matches these filters.',
 };
 const day = 86_400_000;

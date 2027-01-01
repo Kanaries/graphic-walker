@@ -54,6 +54,8 @@ const dimmed = 0.25;
 function slice(radius: number, start: number, end: number): string {
     const point = (share: number) => `${(Math.sin(share * 2 * Math.PI) * radius).toFixed(2)},${(-Math.cos(share * 2 * Math.PI) * radius).toFixed(2)}`;
     const arc = (to: number, large: boolean) => `A${radius},${radius} 0 ${large ? 1 : 0} 1 ${point(to)}`;
+    // Keep zero-angle categories in the scene without painting a radial stroke.
+    if (start === end) return 'M0,0Z';
     // A whole disc cannot be one arc, because its start and end coincide.
     if (end - start > 1 - 1e-9) return `M${point(0)}${arc(.5, false)}${arc(1, false)}Z`;
     return `M0,0L${point(start)}${arc(end, end - start > .5)}Z`;
@@ -255,6 +257,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const at = positionValue(xField!, mark.record);
             counts.set(at, (counts.get(at) ?? 0) + 1);
         }
+        const cellsToPaint: { x: number; y: number; width: number; height: number; color: string;
+            label: string; labelWidth: number; extra: Partial<Primitive> }[] = [];
         for (const mark of pane.marks) {
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
@@ -312,7 +316,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (spec.mark === 'arc') {
                 if (!Number.isFinite(mark.start)) continue;
                 const radius = Math.max(4, Math.min(columnLeaf.size, rowLeaf.size) / 2 - 10);
-                const share = `${words.share}: ${format.share(mark.end - mark.start)}`;
+                const shareLabel = mark.magnitudeTotal === undefined ? words.share
+                    : `${words.magnitudeShare ?? words.share} (${format.number(mark.magnitudeTotal)})`;
+                const share = `${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.end - mark.start)}`;
                 items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra, tooltip: `${extra.tooltip}\n${share}` });
                 // Inside the slice, where it is wide enough to hold the text.
                 const middle = (mark.start + mark.end) * Math.PI;
@@ -356,6 +362,26 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (xContinuous) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
                 else { const w = length(columnLeaf.size, false); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
                 if (label) write(label, labelWidth, xContinuous ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
+            } else if (spec.mark === 'bar' && !lengthAxis) {
+                // Fill an omitted axis and locate time observations at their actual
+                // date. Size controls the width of a categorical column, or the
+                // height of a row if it is the only category axis.
+                const extent = (step: number, member: boolean, time: boolean, resize: boolean) => {
+                    if (time) return 5;
+                    if (!member) return step;
+                    if (!resize || !sized) return step * .9;
+                    if (!sizeRange) return step * .9 * thicknessShare(sizeLevel);
+                    // Fit the range into the band without collapsing distinct large
+                    // values onto the same maximum width.
+                    const low = Math.min(...sizeRange), high = Math.max(...sizeRange);
+                    const px = inRange(sizeRange, sizeLevel);
+                    if (high <= step) return Math.max(1, px);
+                    const min = low < step ? low : low * step / high;
+                    return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
+                };
+                const width = extent(columnLeaf.size, !!xField, xContinuous, true);
+                const height = extent(rowLeaf.size, !!yField, yContinuous, !xField || xContinuous);
+                cellsToPaint.push({ x, y, width, height, color, label, labelWidth, extra });
             } else if (spec.mark === 'bar') {
                 if (!Number.isFinite(mark.start) || !Number.isFinite(mark.end)) continue;
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
@@ -417,6 +443,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 items.push(spec.mark === 'point' && !ink.pointFilled ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: ink.pointStrokeWidth ?? 1.5, ...extra }
                     : { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: color, ...extra });
                 if (label) write(label, labelWidth, [{ x: x + reach, y: y + 4, align: 'left' }, { x, y: y - reach - 1, align: 'center' }, { x: x - reach, y: y + 4, align: 'right' }]);
+            }
+        }
+        if (cellsToPaint.length) {
+            // The smallest bar is on top. Only that bar may label its centre,
+            // even if its own text is absent or too wide to fit.
+            if (paneSize) cellsToPaint.sort((a, b) => b.width * b.height - a.width * a.height);
+            const top = new Map<string, typeof cellsToPaint[number]>();
+            for (const cell of cellsToPaint) {
+                const { x, y, width, height, color, extra } = cell;
+                bar(x - width / 2, y - height / 2, width, height, color, extra);
+                if (labelField) top.set(`${x}|${y}`, cell);
+            }
+            for (const { x, y, width, height, color, label, labelWidth } of top.values()) {
+                if (label && width >= labelWidth + 4 && height >= 12) {
+                    write(label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                }
             }
         }
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
