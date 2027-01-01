@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { format } from 'd3-format';
 import type { IAnalyticType, IComputationFunction, IFilterRule, ISemanticType } from '../../interfaces';
 import { profileNonmialField, profileQuantitativeField, wrapComputationWithTag, type IQuantitativeProfileBin } from '../../computation';
-import { _unstable_encodeRuleValue, cn, formatDate, isNotEmpty } from '../../utils';
-import { parsedOffsetDate } from '../../lib/op/offset';
+import { _unstable_encodeRuleValue, cn, isNotEmpty } from '../../utils';
+import { formatTableDate } from './temporal';
 
 export interface FieldProfilingProps {
     field: string;
@@ -388,7 +388,7 @@ function FieldProfilingElement(
         case 'ordinal':
             return <NominalProfiling {...fieldProps} />;
         case 'temporal': {
-            const formatter = (date: string | number) => formatDate(parsedOffsetDate(displayOffset, offset)(date));
+            const formatter = (date: string | number) => formatTableDate(date, displayOffset, offset);
             // temporal filters are edited as ranges, so picking single dates from the profile is not offered
             return <NominalProfiling {...fieldProps} onToggleValue={undefined} valueRenderer={formatter} />;
         }
