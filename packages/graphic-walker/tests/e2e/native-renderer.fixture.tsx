@@ -84,6 +84,31 @@ const data: IRow[] = [
     { Region: 'West', Category: 'A', Subcategory: 'a2', Sales: 15, Cost: 5, Lat: 34.1, Lon: -118.2 },
     { Region: 'West', Category: 'B', Subcategory: 'b1', Sales: 7, Cost: 2, Lat: 47.6, Lon: -122.3 },
 ];
+if (params.has('series')) {
+    for (const f of [
+        dimension('Recorded', { semanticType: 'temporal', offset: 0 }),
+        dimension('Year', {
+            semanticType: 'temporal', computed: true, timeUnit: 'year', offset: 0,
+            expression: { op: 'dateTimeDrill', as: 'Year', params: [{ type: 'field', value: 'Recorded' }, { type: 'value', value: 'year' }, { type: 'offset', value: 0 }] },
+        }),
+        dimension('Band', {
+            semanticType: 'ordinal', computed: true,
+            expression: { op: 'bin', as: 'Band', num: 2, params: [{ type: 'field', value: 'Lon' }] },
+        }),
+    ]) {
+        dimensions.push(f);
+        byId.set(f.fid, f);
+    }
+    data.forEach((row, i) => { row.Recorded = Date.UTC(i < 4 ? 2022 : 2023, i + 2, 15); });
+}
+if (params.has('punctuation')) {
+    for (const id of ['No.', 'a..b']) {
+        const f = dimension(id);
+        dimensions.push(f);
+        byId.set(id, f);
+        data.forEach(row => { row[id] = row[id === 'No.' ? 'Region' : 'Category']; });
+    }
+}
 if (params.has('typed-members')) {
     const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
     data.forEach((row, index) => { row.Region = members[index]; });
