@@ -76,6 +76,40 @@ test('stacked areas fill from where the pile has reached to where the series end
     const top = spots.find(p => p.selection!.values.segment === 'b' && String(p.selection!.values.month) === months[2])!;
     assert.ok(near(top.y, b[2][1], .1), 'the spot of a stacked series sits on its upper edge, not at its own value');
 });
+test('a sparse area ends at the adjacent stack boundary in either orientation without crossing the gap', async () => {
+    const data = Array.from({ length: 12 }, (_, i) => ['a', 'm', 'z']
+        .filter(s => s !== 'm' || i === 1 || i === 9)
+        .map(segment => ({ month: Date.UTC(2024, 0, i + 1), segment, value: (segment === 'm' ? 6 : 1) + i % 4 }))).flat();
+    for (const horizontal of [false, true]) for (const stack of [true, 'normalize', 'center'] as const) {
+        const spec: WorksheetSpec = horizontal ? { ...area, rows: area.columns, columns: area.rows, stack } : { ...area, stack };
+        const scene = fullScene(await model(spec, data));
+        const shapes = scene.items.filter(p => p.kind === 'shape').map(p => corners(p.path!));
+        assert.equal(shapes.length, 4);
+        const [bottom, first, last, top] = shapes;
+        for (const [part, start] of [[first, 0], [last, 8]] as const) {
+            assert.equal(part.length, 6);
+            assert.deepEqual(part.slice(3).reverse(), bottom.slice(start, start + 3));
+            assert.deepEqual(part.slice(0, 3), top.slice(12).reverse().slice(start, start + 3));
+            assert.deepEqual(part[0], part[5]);
+            assert.deepEqual(part[2], part[3]);
+            assert.notDeepEqual(part[1], part[4]);
+        }
+        const strokes = scene.items.filter(p => p.kind === 'path' && !p.under);
+        assert.equal(strokes[1].path!.match(/M/g)!.length, 2, 'the outline must not bridge missing positions');
+        assert.equal(scene.items.filter(p => p.selection).length, data.length);
+    }
+});
+
+test('unique detail series need at most their own value and two adjacent zeros', async () => {
+    const data = Array.from({ length: 500 }, (_, i) => ({ month: Date.UTC(2024, 0, i % 100 + 1), value: i + 1, segment: String(i) }));
+    const m = await model({ ...area, color: undefined, detail: ['segment'] }, data);
+    const { items } = fullScene(m);
+    const shapes = items.filter(p => p.kind === 'shape');
+    assert.equal(shapes.length, data.length);
+    assert.ok(shapes.every(p => corners(p.path!).length <= 6));
+    assert.equal(items.filter(p => p.selection).length, data.length);
+});
+
 test('unstacked areas all start from zero and let each other show through', async () => {
     const stackedOpacity = fullScene(await model(area, series)).items.find(p => p.kind === 'shape')!.opacity!;
     const scene = fullScene(await model({ ...area, stack: false }, series));
