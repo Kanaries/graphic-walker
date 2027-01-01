@@ -278,6 +278,8 @@ export interface AxisLeaf {
 }
 /** The extent of a pane along one axis: a contiguous run of leaves below one facet path. */
 export interface AxisGroup {
+    /** Size allocated to one member by the layout, before any pixel range is applied. */
+    layoutStep?: number;
     id: string;
     index: number;
     branch: AxisBranch;

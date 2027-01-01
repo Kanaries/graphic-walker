@@ -178,11 +178,14 @@ export async function worksheetImageGrid(
     const nRows = plan.rows.length, nCols = plan.columns.length;
     const whole = await worksheetImage(model, theme, mode);
     const charts: WorksheetImageGrid['charts'] = [];
+    // Keep each facet's fitted or stretched step. Averaging the full sheet
+    // includes axis gaps and loses the widths of mixed or unequal branches.
+    const imageSteps = new Map<string, number>();
+    if (model.panes.length && plan.bindings.length > 1) for (const axis of [model.columns, model.rows]) {
+        for (const group of axis.groups) imageSteps.set(group.id, group.layoutStep ?? axis.leaves[group.start].size);
+    }
     const target = {
-        width: Math.ceil(frame.left + model.columns.size / nCols + frame.right),
-        height: Math.ceil(frame.top + model.rows.size / nRows + frame.bottom),
-        // This target reserves the same space for headers as the on-screen sheet.
-        // Uncapped labels would otherwise take that space out of the fitted plot.
+        width: model.width, height: model.height, imageSteps,
         headerWidth: frame.left - frame.yAxisWidth,
         imageCell: true,
         boxSource: plan.spec.mark === 'boxplot' ? model : undefined,
