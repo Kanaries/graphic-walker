@@ -13,6 +13,7 @@ export type { Layer, Primitive, Scene, SceneState, Viewport } from './scene';
 export { sceneToPNG, sceneToSVG } from './vegaBackend';
 export { resultTables, tableToCSV } from './export';
 export type { ResultTable } from './export';
+export { WorksheetExportError } from './imageExport';
 export type { WorksheetImageGrid } from './imageExport';
 export { Worksheet } from './Worksheet';
 export type { WorksheetHandle, WorksheetProps, WorksheetStatus } from './Worksheet';

@@ -87,11 +87,12 @@ export interface WorksheetSpec {
     shareRawRows?: boolean | string[];
     /**
      * point is a hollow circle, circle a filled one, tick a short line across the value axis.
+     * trail joins positions with a width set separately at each vertex.
      * area fills from the start of each mark's interval to its end, joined along the other axis.
      * arc draws one pie per cell of the table; rows and columns then take dimensions only.
      * boxplot summarises one continuous axis at each position of the other axis.
      */
-    mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
+    mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'trail' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
     color?: string;
     /**

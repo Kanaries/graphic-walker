@@ -123,6 +123,24 @@
             "more": "Analyze more fields"
         }
     },
+    "chart_actions": {
+        "trigger": "Click to view actions",
+        "svg": "Save as SVG",
+        "png": "Save as PNG",
+        "source": "View Source",
+        "compiled": "View Compiled Vega",
+        "editor": "Open in Vega Editor",
+        "confirm": "Opening Vega Editor sends this chart, including its plotted values and labels, to vega.github.io.",
+        "send": "Send chart and open",
+        "cancel": "Cancel",
+        "error": "Chart action failed",
+        "timeout": "Vega Editor did not respond. Check your connection and try again.",
+        "pending": "Wait for the worksheet query to finish.",
+        "pngSize": "The worksheet is too large for an image. Filter it first, or export SVG.",
+        "vectorSize": "Full export is too large. Filter the worksheet first.",
+        "closed": "The connection to Vega Editor closed before the chart was received.",
+        "unavailable": "Could not open Vega Editor. Check that pop-ups are allowed and try again."
+    },
     "chart_notice": {
         "unsupported_title": "This chart configuration is not supported yet",
         "unsupported_desc": "Adjust the fields or chart type to continue.",

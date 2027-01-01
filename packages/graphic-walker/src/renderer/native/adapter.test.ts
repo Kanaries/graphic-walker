@@ -198,8 +198,11 @@ describe('chartToWorksheet', () => {
         ]);
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).spec!.scales).toBeUndefined();
     });
-    test('a trail never acquires a cumulative stack from the temporary line fallback', () => {
+    test('a trail preserves its mark and never accumulates stacked endpoints', () => {
         const { spec } = chartToWorksheet(chart({ columns: [dim('Cat')], rows: [mea('Sales')] }, { geoms: ['trail'] }, { stack: 'normalize' }));
+        expect(spec!.mark).toBe('trail');
+        const raw = chartToWorksheet(chart({ columns: [dim('Cat')], rows: [mea('Sales')], size: [mea('Weight')] }, { geoms: ['trail'], defaultAggregated: false }));
+        expect(raw.spec!.shareRawRows).toEqual(['Cat', 'Sales', 'Weight']);
         expect(spec!.stack).toBe(false);
     });
     test('layout options carry over', () => {
@@ -234,9 +237,7 @@ describe('chartToWorksheet', () => {
         expect(notes).toEqual(['Size is not drawn on area marks.']);
         const settings = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { limit: 10, geoms: ['trail'] },
             { format: { numberFormat: '.2f' }, scale: { opacity: { rangeMax: 1 } }, interactiveScale: true, size: { mode: 'fixed', width: 300, height: 200 }, useSvg: true, resolve: { color: true } }));
-        expect(settings.notes).toEqual([
-            'Trail is drawn as a line of one width.', 'The sheet is always drawn on a canvas.',
-        ]);
+        expect(settings.notes).toEqual([]);
         // A chart with default settings drops nothing.
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).notes).toEqual([]);
     });
