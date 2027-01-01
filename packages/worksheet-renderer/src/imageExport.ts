@@ -1,5 +1,6 @@
 import type { LegendBlock } from './channels';
 import type { Theme } from './color';
+import { viewSpec } from './compiler';
 import type { Formats } from './formats';
 import { metrics, setFont, textWidth } from './layout';
 import { buildModel, legendWidth, type Zoom } from './model';
@@ -200,7 +201,7 @@ export async function worksheetImageGrid(
     for (const binding of plan.bindings) {
         const { row, column } = binding;
         const image = !model.panes.length || plan.bindings.length === 1 ? whole : await worksheetImage(
-            buildModel({ ...plan, rows: [row], columns: [column], bindings: [binding] }, results, target, formats, zoom),
+            buildModel({ ...plan, spec: viewSpec(plan.spec, row, column), rows: [row], columns: [column], bindings: [binding] }, results, target, formats, zoom),
             theme, mode, 2, 'cell',
         );
         charts.push({ rowIndex: row.order, colIndex: column.order, ...image });

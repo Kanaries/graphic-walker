@@ -2,6 +2,7 @@ import type { Aggregate, AxisExpr, FieldInstance, PolarScaleOptions, ScaleOption
 import type { NativeUnsupported } from '../nativeTypes';
 import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
+import { autoMark } from '../../vis/spec/mark';
 import { getMeaAggName } from '../../utils';
 import { viewEncodingKeys } from '../../models/visSpec';
 import { getSort } from '../../utils';
@@ -78,9 +79,13 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const geom = config.geoms[0] ?? 'auto';
     const visible = viewEncodingKeys(geom);
     const shown = new Set<string>(visible);
-    // Switching marks keeps Details in history. Exclude hidden fields before validation
-    // as well as grouping, so an inactive expression or fold cannot block the new mark.
-    const active = shown.has('details') ? chart.encodings : { ...chart.encodings, details: [] };
+    // A previous mark's pills stay in history. Exclude hidden fields before
+    // checking for inactive expressions, folds or automatic mark choices.
+    const active = {
+        ...chart.encodings,
+        ...(!shown.has('details') && { details: [] }),
+        ...(geom === 'auto' && { text: [] }),
+    };
     const notes: string[] = [];
     // A measure made from other aggregates, such as sum(Sales) / sum(Cost), has no value per source row.
     // Without aggregation the editor greys its pill out and no renderer draws it; it is left out here too.
@@ -99,7 +104,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     });
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.', message: { key: 'map' } });
     const headersOnly = geom === 'arc';
-    const bars = geom === 'bar' || (geom === 'auto' && aggregated && (encodings.rows.some(isMeasure) || encodings.columns.some(isMeasure)));
     const all = shelves.flatMap(shelf => shown.has(shelf) ? encodings[shelf] : []);
     // A date paired with a numeric dimension groups distinct tuples in aggregate
     // mode. A raw numeric measure at the same positions needs every observation.
@@ -159,8 +163,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true, zero });
         }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
-        // A histogram uses the actual bin edges. The same field on a header or color still names discrete members.
-        if (position === 'terminal' && bars && (defined.get(f.fid) ?? f).expression?.op === 'bin') {
+        // Repeated Auto views share the same bin axis. Bars span both edges,
+        // points and ticks use the midpoint. Headers still identify discrete members.
+        if (position === 'terminal' && (geom === 'bar' || geom === 'auto') && (defined.get(f.fid) ?? f).expression?.op === 'bin') {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'bin', zero: false });
         }
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
@@ -171,19 +176,23 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', ...time });
     }
 
-    interface Shelf { expr: AxisExpr; measures: number; terminal?: FieldInstance; values: FieldInstance[]; sorted: { id: string; direction: 'ascending' | 'descending' }[] }
+    interface Shelf {
+        expr: AxisExpr;
+        measures: number;
+        positions: (IViewField | undefined)[];
+        values: FieldInstance[];
+        sorted: { id: string; direction: 'ascending' | 'descending' }[];
+    }
     function shelf(name: string, fields: IViewField[]): Shelf | Unsupported {
         const dimensions = fields.filter((f) => !isMeasure(f));
         const measures = geom === 'arc' ? [] : fields.filter(isMeasure);
         if (geom === 'arc' && fields.some(isMeasure)) notes.push(`Measures on the ${name} shelf are not part of a pie. The angle shelf sizes the slices.`);
         const items: AxisExpr[] = [];
-        let terminal: FieldInstance | undefined;
         const sorted: Shelf['sorted'] = [];
         for (const [index, f] of dimensions.entries()) {
             const last = index === dimensions.length - 1 && measures.length === 0;
             const made = instance(`${name}${index}`, f, last ? 'terminal' : 'header');
             if ('error' in made) return made;
-            if (last) terminal = made;
             // A continuous axis keeps its scale order, but its sort still decides which records survive a limit.
             if ((f.sort === 'ascending' || f.sort === 'descending') && (made.display === 'discrete' || config.limit > 0)) {
                 sorted.push({ id: made.id, direction: f.sort });
@@ -198,7 +207,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         }
         const axes: AxisExpr[] = values.map((made) => ({ kind: 'field', instanceId: made.id }));
         if (axes.length) items.push(axes.length === 1 ? axes[0] : { kind: 'concat', items: axes });
-        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, terminal, values, sorted };
+        // Each measure has its own view. Without measures only the last dimension chooses the mark.
+        const positions = measures.length ? measures : [dimensions[dimensions.length - 1]];
+        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, positions, values, sorted };
     }
 
     const rows = shelf('row', encodings.rows);
@@ -233,15 +244,17 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         detail.push(made.id);
     }
 
-    const colorMeasure = color && isMeasure(encodings.color[0]) ? instances[color] : undefined;
     let mark = marks[geom];
+    let views: WorksheetSpec['views'];
     if (geom === 'auto') {
-        // The editor's automatic choice: two value axes make a scatter; one makes a line along a date,
-        // otherwise bars, or ticks when every record is drawn; none makes a table of text or colored cells.
         if (noAxes) mark = encodings.shape.length ? 'point' : aggregated ? 'bar' : 'tick';
-        else if (rows.measures && columns.measures) mark = 'point';
-        else if (rows.measures || columns.measures) mark = (rows.measures ? columns : rows).terminal?.scale === 'time' ? 'line' : aggregated ? 'bar' : 'tick';
-        else mark = encodings.text[0] ? 'text' : colorMeasure ? 'rect' : 'point';
+        else {
+            const choices = rows.positions.map(y => columns.positions.map(x => ({
+                mark: autoMark([x, y].flatMap(f => f ? [f.semanticType] : []), aggregated),
+            })));
+            mark = choices[0][0].mark;
+            if (choices.some(row => row.some(view => view.mark !== mark))) views = choices;
+        }
     }
     if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.`, message: { key: 'mark', values: { mark: geom } } });
 
@@ -257,12 +270,15 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // grouped and ranked by them. Keep those values without starting new series.
     // Graphic Walker sends Details to the tooltip. Observation IDs set query grain,
     // while only visual channels divide an area, line or trail into separate paths.
-    const path = mark === 'area' || mark === 'line' || mark === 'trail';
+    const path = !views && (mark === 'area' || mark === 'line' || mark === 'trail');
+    const symbols = (kind: WorksheetSpec['mark']) => kind === 'point' || kind === 'circle' || kind === 'trail' || kind === 'line';
+    const hasSymbols = symbols(mark) || views?.some(row => row.some(view => symbols(view.mark)));
     // Keep the editor's implicit Measure Names split when folding multiple measures.
     // Measures do not divide paths and retain their original query and CSV positions.
-    const tooltip = path && !layout.splitPathsByDetails
+    const pathTooltip = !layout.splitPathsByDetails
         ? detail.filter(id => instances[id].field !== MEA_KEY_ID && instances[id].display === 'discrete')
         : [];
+    const tooltip = path ? [...pathTooltip] : [];
     const seriesDetails = tooltip.length ? detail.filter(id => !tooltip.includes(id)) : detail;
     const unsized = (mark === 'area' && !noAxes) || mark === 'arc';
     // Worksheet circles have always supported filled Shape symbols, including
@@ -270,8 +286,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
-        const retained = channel === 'size' ? unsized
-            : channel === 'shape' && mark !== 'point' && mark !== 'circle' && mark !== 'trail' && mark !== 'line';
+        const retained = channel === 'size' ? unsized : channel === 'shape' && !hasSymbols;
+        if (channel === 'shape' && hasSymbols && views) {
+            for (const kind of new Set(views.flat().map(view => view.mark))) {
+                if (!symbols(kind)) notes.push(`Shape is not drawn on ${kind} marks.`);
+            }
+        }
         if (retained) {
             notes.push(`${channel === 'size' ? 'Size' : 'Shape'} is not drawn on ${mark} marks.`);
             // The query drops an unpaired virtual field. A stale pill here must
@@ -294,6 +314,13 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         }
     }
 
+    // The query retains the whole grain. A mixed view may use a visible field
+    // only for its tooltip and selection, without grouping or drawing a symbol.
+    if (views) for (const row of views) for (const view of row) {
+        const tooltipOnly = view.mark === 'line' ? [...pathTooltip] : [];
+        if (channels.shape && !symbols(view.mark)) tooltipOnly.push(channels.shape);
+        if (tooltipOnly.length) view.tooltipOnly = tooltipOnly;
+    }
     let angle: string | undefined;
     if (mark === 'arc' && encodings.theta[0]) {
         const made = instance('angle', encodings.theta[0], 'encoding');
@@ -396,8 +423,16 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (isNumber(set?.domainMax)) options.max = set!.domainMax;
         if ((to === 'size' || to === 'opacity') && set && (isNumber(set.rangeMin) || isNumber(set.rangeMax))) {
             const zero = continuous(id) && options.type !== 'log' && (!id || instances[id].scale !== 'time');
-            const [min, max] = to === 'opacity' ? [0.3, 0.8] : sizeRange(mark, zero);
-            options.range = [isNumber(set.rangeMin) ? set.rangeMin : min, isNumber(set.rangeMax) ? set.rangeMax : max];
+            const { rangeMin, rangeMax } = set;
+            const range = (kind: WorksheetSpec['mark']): [number, number] => {
+                const [min, max] = to === 'opacity' ? [0.3, 0.8] : sizeRange(kind, zero);
+                return [isNumber(rangeMin) ? rangeMin : min, isNumber(rangeMax) ? rangeMax : max];
+            };
+            options.range = range(mark);
+            // A missing endpoint is a stroke width on a line and an area on a point.
+            if (views && to === 'size' && !(isNumber(rangeMin) && isNumber(rangeMax))) {
+                for (const row of views) for (const view of row) view.sizeRange = range(view.mark);
+            }
         }
         if (channel && Object.keys(options).length && id && !continuous(id)) {
             // Only the output range applies to discrete members.
@@ -438,7 +473,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         rows: rows.expr, columns: columns.expr,
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
-        mark, color, detail: seriesDetails, text, angle, radius, ...channels,
+        mark, ...(views && { views }), color, detail: seriesDetails, text, angle, radius, ...channels,
         ...(tooltip.length ? { tooltip } : {}),
         categoryOrder: 'lexical',
         ...(fold ? { fold } : {}),

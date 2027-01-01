@@ -53,8 +53,8 @@ describe('chartToWorksheet', () => {
         const mark = (encodings: Partial<IChart['encodings']>) => chartToWorksheet(chart(encodings)).spec!.mark;
         expect(mark({ rows: [mea('Sales')], columns: [mea('Profit')] })).toBe('point');
         expect(mark({ rows: [dim('Region')], columns: [mea('Sales')] })).toBe('bar');
-        expect(mark({ rows: [dim('Region')], columns: [dim('Segment')], text: [mea('Sales')] })).toBe('text');
-        expect(mark({ rows: [dim('Region')], columns: [dim('Segment')], color: [mea('Sales')] })).toBe('rect');
+        expect(mark({ rows: [dim('Region')], columns: [dim('Segment')], text: [mea('Sales')] })).toBe('point');
+        expect(mark({ rows: [dim('Region')], columns: [dim('Segment')], color: [mea('Sales')] })).toBe('point');
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { geoms: ['area'] })).spec!.mark).toBe('area');
         // With every record drawn, bars would pile up; the editor's own renderer draws ticks there too.
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { defaultAggregated: false })).spec!.mark).toBe('tick');

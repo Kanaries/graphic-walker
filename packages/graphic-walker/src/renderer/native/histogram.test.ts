@@ -1,3 +1,6 @@
+import { lightTheme } from '../../../../worksheet-renderer/src/color';
+import { worksheetImageScene } from '../../../../worksheet-renderer/src/imageExport';
+import { buildModel } from '../../../../worksheet-renderer/src/model';
 import { scaleInsets } from '../../../../worksheet-renderer/src/layout';
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
 import type { IViewField } from '../../interfaces';
@@ -81,6 +84,29 @@ describe.each([false, true])('histogram, transposed = %s', horizontal => {
         expect(new Set(bars.map(bar => horizontal ? bar.y : bar.x)).size).toBe(3);
     });
 
+    test.each([true, false])('Auto shares the bin edges between bars and points, aggregated = %s', async defaultAggregated => {
+        const rating = { ...mea('Rating', 'mean'), semanticType: 'ordinal' as const };
+        const cost = mea('Cost');
+        const other = horizontal ? [rating, cost] : [cost, rating];
+        const shelves = { rows: horizontal ? [bin] : other, columns: horizontal ? other : [bin], dimensions: [bin], measures: [mea('Sales'), cost, rating] };
+        const { model, sent, csv } = await drawn(chart(shelves, { geoms: ['auto'], defaultAggregated }),
+            sparse.map((Sales, i) => ({ Sales, Cost: i + 1, Rating: i + 1 })));
+        expect(sent).toHaveLength(1);
+        const n = defaultAggregated ? 3 : sparse.length;
+        expect(csv[0].split('\n')).toHaveLength(n + 1);
+        expect(csv[0]).toContain('50 – 60');
+        expect(model.panes.map(p => horizontal ? p.yDomain : p.xDomain)).toEqual([[0, 60], [0, 60]]);
+        const items = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }).items.filter(i => i.selection);
+        const bars = items.filter(i => i.kind === 'rect'), points = items.filter(i => i.kind === 'symbol');
+        expect(bars).toHaveLength(n);
+        expect(points).toHaveLength(n);
+        const centers = bars.map(b => horizontal ? b.y + b.height! / 2 : b.x + b.width! / 2);
+        points.forEach((p, i) => expect(horizontal ? p.y : p.x).toBeCloseTo(centers[i]));
+        const [a, b, c] = [...new Set(centers)];
+        expect((c - b) / (b - a)).toBeCloseTo(1.5);
+        expect(horizontal ? bars[0].height : bars[0].width).toBeCloseTo(Math.abs(b - a) / 2 - 1);
+    });
+
     test('automatic bars use negative bin boundaries and constant data still has a visible bar', async () => {
         const negative = await histogram(sparse.map(value => value - 80), horizontal, true, 'auto');
         expect(negative.bounds).toEqual([-80, -20]);
@@ -136,4 +162,53 @@ describe.each([false, true])('bar intervals without a quantity, transposed = %s'
             expect(lengths[1] * 2).toBeCloseTo(lengths[2]);
         }
     });
+});
+
+describe.each([false, true])('bin thickness on Size, transposed = %s', horizontal => {
+    test.each(['lone', 'category', 'automatic'])('sizes the band and leaves the other axis unchanged for %s bars', async mode => {
+        const other = mode === 'lone' ? [] : [dim('Cat')];
+        const weight = mea('Weight');
+        const data = [0, 22, 60].map((Sales, i) => ({ Sales, Cat: 'A', Weight: i + 1 }));
+        for (const range of [undefined, [2, 8], [900, 1000]]) {
+            const spec = chart({
+                rows: horizontal ? [bin] : other, columns: horizontal ? other : [bin],
+                dimensions: [bin, ...other], measures: [mea('Sales'), weight], size: [weight],
+            }, { geoms: [mode === 'automatic' ? 'auto' : 'bar'] },
+            range ? { scale: { size: { rangeMin: range[0], rangeMax: range[1] } } } : {});
+            const { model } = await drawn(spec, data);
+            const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+            const bars = items.filter(p => p.kind === 'rect' && p.selection);
+            expect(bars).toHaveLength(3);
+            const axis = horizontal ? model.rows : model.columns;
+            const { start, end } = scaleInsets(axis.leaves[0]);
+            const width = (axis.size - start - end) / 6 - 1;
+            const actual = bars.map(p => horizontal ? p.height! : p.width!).sort((a, b) => a - b);
+            for (const [i, level] of [1 / 3, 2 / 3, 1].entries()) {
+                expect(actual[i]).toBeCloseTo(range ? Math.min(width, range[0] + level * (range[1] - range[0])) : width * (.25 + .75 * level));
+            }
+            expect(new Set(bars.map(p => horizontal ? p.width : p.height)).size).toBe(1);
+        }
+    });
+});
+
+test.each([false, true])('Auto points at the edge of a fractional bin facet remain selectable and exportable, transposed = %s', async horizontal => {
+    const region = dim('Region');
+    const rating = { ...mea('Rating', 'mean'), semanticType: 'ordinal' as const };
+    const facets = [region, rating];
+    const c = chart({
+        rows: horizontal ? [bin] : facets, columns: horizontal ? facets : [bin],
+        dimensions: [bin, region], measures: [mea('Sales'), rating],
+    }, { geoms: ['auto'], defaultAggregated: true });
+    const { plan, results } = await drawn(c, ['A', 'B', 'C'].map((Region, i) => ({ Region, Sales: i * 30, Rating: i + 1 })));
+    const stretched = { ...plan, spec: { ...plan.spec, stretch: 'both' as const } };
+    // 462px leaves a 400px plot. Its third row starts at 2 * (400 / 3).
+    for (const span of [461, 462, 463, 583, 637, 723]) {
+        const model = buildModel(stretched, results, { width: horizontal ? span + 180 : 630, height: horizontal ? 480 : span });
+        const screen = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+        for (const scene of [screen, worksheetImageScene(model, lightTheme), worksheetImageScene(model, lightTheme, false)]) {
+            const points = scene.items.filter(item => item.kind === 'symbol' && item.selection);
+            expect(points.map(item => item.selection!.values.Region).sort()).toEqual(['A', 'B', 'C']);
+            expect(points.every(item => item.tooltip?.includes('Rating'))).toBe(true);
+        }
+    }
 });

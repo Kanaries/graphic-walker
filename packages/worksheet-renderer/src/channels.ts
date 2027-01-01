@@ -1,6 +1,6 @@
 import { valueKey } from './keys';
 import { positionValue } from './time';
-import { resultKey, type ColorScale, type FieldInstance, type Pane, type Row, type Value } from './types';
+import { resultKey, type ColorScale, type FieldInstance, type Pane, type Row, type Value, type WorksheetSpec } from './types';
 import { position, type ScaleType } from './warp';
 
 /**
@@ -21,6 +21,8 @@ export interface ChannelScale {
 export interface LegendBlock {
     channel: 'color' | 'size' | 'opacity' | 'shape';
     title: string;
+    /** Independent size and shape symbols follow the mark in their own view. */
+    mark?: WorksheetSpec['mark'];
     /** The facet headers that identify the scope of an independent channel. */
     facets: string[];
     /** Exported multi-column lists place the block relative to its own column. */
