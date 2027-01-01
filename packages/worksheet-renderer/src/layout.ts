@@ -220,8 +220,10 @@ export function fitAxis(layout: AxisLayout, room: number) {
     const factor = Math.max(1, room - fixed) / (layout.size - fixed);
     // A row of independent axes can need more space for labels than the whole target.
     // Let the sheet scroll in that case, keeping the data interval positive.
+    const squeezed = fixed > 0 && layout.leaves.some(leaf =>
+        leaf.size * factor < (leaf.kind === 'continuous' ? metrics.scalePadStart + metrics.scalePadEnd + 1 : 1));
     const floor = layout.axis === 'column' ? metrics.slotMinWidth : metrics.slotMinHeight;
-    resizeAxis(layout, leaf => fixed ? Math.max(leaf.kind === 'continuous' ? floor : 12, leaf.size * factor) : leaf.size * factor);
+    resizeAxis(layout, leaf => squeezed ? Math.max(leaf.kind === 'continuous' ? floor : 1, leaf.size * factor) : leaf.size * factor);
 }
 /** What the axis measures with every continuous slot at `floor`: the least room it can be stretched into. */
 export function leastSize(layout: AxisLayout, floor: number): number {

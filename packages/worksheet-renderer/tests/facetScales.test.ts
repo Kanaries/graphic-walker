@@ -89,3 +89,20 @@ test('a narrow fit target keeps positive intervals when the axis strips alone ex
     assert.ok(m.rows.leaves.every(leaf => leaf.size >= metrics.slotMinHeight));
     assert.equal(fullScene(m).items.filter(p => p.selection).length, 3);
 });
+
+test('fitting many discrete members reserves only the local axis strips', async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => ({ region: Math.floor(i / 25), category: i % 25, sales: (i + 1) * 30 }));
+    const plan = compileWorksheet({
+        kind: 'worksheet', specVersion: 2, instances, mark: 'point', scaleScope: { rows: 'pane' }, fit: 'both',
+        columns: nest(field('region'), field('category')), rows: field('sales'),
+    });
+    const results = await executePlan(plan, reference(rows));
+    const m = buildModel(plan, results, { width: 900, height: 420 });
+    assert.ok(Math.abs(m.width - 900) < 1e-6);
+    assert.equal(fullScene(m).items.filter(p => p.selection).length, 100);
+    const stretch = buildModel({ ...plan, spec: { ...plan.spec, fit: undefined, stretch: 'both' } }, results, { width: 900, height: 540, scrollbar: 16 });
+    assert.ok(stretch.width > 900);
+    assert.equal(stretch.height, 524);
+    assert.equal(stretch.panes[3].yAxis?.size, stretch.rows.leaves[0].size);
+    assert.equal(stretch.panes[3].yDomain[1], 3000);
+});

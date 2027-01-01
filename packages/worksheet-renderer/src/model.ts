@@ -532,15 +532,16 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const floors = leafFloors(spec);
         // Pies are squares, so they only grow when both directions may.
         const grows = pie ? stretch === 'both' : true;
-        const least = {
-            width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : wide ? leastSize(columns, floors.column) : columns.size,
-            height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : tall ? leastSize(rows, floors.row) : rows.size,
-        };
         // A sheet that does not fit one way gets a scroll bar, which takes room from the other way.
         // Whether it fits is decided on the least size, and a bar that came never goes, so this settles.
         const bar = target.scrollbar ?? 0;
         let across = false, down = false;
         const bars = () => {
+            // Tick widths and therefore all gaps between facets can change after a resize.
+            const least = {
+                width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : wide ? leastSize(columns, floors.column) : columns.size,
+                height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : tall ? leastSize(rows, floors.row) : rows.size,
+            };
             let changed = false;
             for (let pass = 0; pass < 2; pass++) {
                 if (!across && frame.left + least.width + frame.right > windowWidth - (down ? bar : 0) + .5) across = changed = true;

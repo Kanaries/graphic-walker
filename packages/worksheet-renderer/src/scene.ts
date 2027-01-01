@@ -158,7 +158,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const xLeaf = pane?.xAxis ?? columns.leaves[column.start], yLeaf = pane?.yAxis ?? rows.leaves[row.start];
         // Zero on a date axis is the start of 1970, which is a date like any other and gets no zero line.
         const xTime = xLeaf.branch.position?.scale === 'time', yTime = yLeaf.branch.position?.scale === 'time';
-        // Grid lines belong to the row or column, so they are drawn for empty intersections too.
+        // Empty intersections inherit shared grid lines, but have no local axes.
         if (xLeaf.scale) for (const tick of xLeaf.scale.ticks) {
             const x = Math.round(px(xLeaf, tick));
             if (x >= left && x < bodyRight) gridLine(x, y0, x, y1, tick === 0 && !xTime);
@@ -170,7 +170,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (sx(column.offset) >= left && column.offset > 0) rect('body', sx(column.offset), y0, 1, y1 - y0, ink.line);
         if (sy(row.offset) >= top && row.offset > 0) rect('body', x0, sy(row.offset), x1 - x0, 1, ink.line);
         if (pane?.yAxis && column !== firstColumn) drawYAxis(pane.yAxis, 'body', x0);
-        if (pane?.xAxis && row !== lastRow) drawXAxis(pane.xAxis, 'body', y1);
+        if (pane?.xAxis && row !== lastRow) {
+            rect('body', x0, y1, x1 - x0, 1, ink.line);
+            drawXAxis(pane.xAxis, 'body', y1);
+        }
         if (!pane) return;
         visiblePanes++;
         drawMarks(pane);
