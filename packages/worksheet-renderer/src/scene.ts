@@ -39,6 +39,8 @@ export interface Primitive {
     symbol?: string;
     align?: 'left' | 'center' | 'right'; angle?: number; size?: number; fontSize?: number; fontWeight?: number; opacity?: number;
     selection?: Selection; tooltip?: string;
+    /** Geometry for a sector and visibility of transparent series hit targets in live SVG. */
+    sector?: Sector; aria?: false;
 }
 export interface Scene {
     width: number; height: number; items: Primitive[]; visiblePanes: number;
@@ -288,7 +290,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const stack = stackMode(model.plan, xField, yField);
         const stackedArea = isArea && stack && lengthAxis && xContinuous && yContinuous;
         const levels = ((isLine && endpoint) || stackedArea) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
-        const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
+        const lines = new Map<string, { selected: boolean; hits?: Primitive[]; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
@@ -450,6 +452,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const keys = mark.box ? groups : mark.outlier ? outlierKeys : dimensions;
             const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
             const selected = selecting && state.selected!.has(id);
+            let transparent: Primitive[] | undefined;
             if (joined) {
                 const order = alongY ? (yContinuous ? (isArea ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
                 if (Number.isFinite(order)) {
@@ -457,7 +460,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         levels.set(order, isArea ? { x: bx, y: by } : endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
                     }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
-                    const line = lines.get(key) ?? { selected: false, points: [] };
+                    const line = lines.get(key) ?? { selected: false, points: [], hits: undefined };
+                    if (alpha === 0 && (isArea || isTrail)) transparent = line.hits ??= [];
                     line.points.push({ order, x, y, bx, by, missing, color, size: sizeLevel, alpha });
                     line.selected ||= selected;
                     lines.set(key, line);
@@ -489,7 +493,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // fill of a thin ring or sliver, especially in a raw chart.
                 const outline = outer - inner >= 2 && (end - start) * 2 * Math.PI * outer >= 2
                     ? { stroke: ink.paper, strokeWidth: 1 } : {};
-                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, ...outline, ...extra });
+                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), sector: mark.sector, fill: color, ...outline, ...extra });
                 if (labelField && outer > inner && end > start && fade > 0) {
                     const key = `${mark.row}|${mark.column}`;
                     const sectors = sectorLabels.get(key) ?? [];
@@ -670,7 +674,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             } else if (isArea || isTrail) {
                 // Keep each vertex selectable independently of the series outline.
                 const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
-                items.push({ kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined });
+                const hit: Primitive = { kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined };
+                items.push(hit);
+                transparent?.push(hit);
                 if (label) write(label, labelWidth, [{ x, y: y - 6, align: 'center' }]);
             } else if (isLine) {
                 items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
@@ -775,7 +781,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
         const areaOpacity = stack ? 0.85 : 0.5;
         let neighbors: ReturnType<typeof areaNeighbors> | undefined;
-        for (const { points, selected } of lines.values()) {
+        for (const { points, selected, hits } of lines.values()) {
+            // Area opacity is averaged across the series. The transparent
+            // pick targets still represent data whenever the series is drawn.
+            if (hits && !points.some(p => !p.missing && p.alpha > 0)) for (const hit of hits) hit.aria = false;
             type Point = typeof points[number];
             let vertices = points;
             // Each populated area run tapers to zero at its immediate neighbours.

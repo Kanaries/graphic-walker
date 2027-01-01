@@ -77,3 +77,73 @@ test('live descriptions are formatted display text and never copy hidden columns
     assert.doesNotMatch(await sceneToSVG(scene), /private|aria-label=/);
     assert.doesNotMatch(JSON.stringify(exportVegaSpec(scene)), /private|description/);
 });
+
+test('a partly scrolled pie describes only slices intersecting the window, in either scroll direction', async () => {
+    const rows = ['East', 'West'].flatMap(region => ['A', 'B', 'C', 'D'].map(product => ({ region, product, amount: 1 })));
+    for (const horizontal of [false, true]) {
+        const empty = { kind: 'empty' } as const;
+        const sheet = await model({ ...base, mark: 'arc', color: 'product', angle: 'sales',
+            rows: horizontal ? empty : field('region'), columns: horizontal ? field('region') : empty }, rows);
+        const quarter = sheet.panes[0].marks.filter(m => m.record.region === 'East').sort((a, b) => a.sector!.start - b.sector!.start);
+        const products = (s: string[]) => s.filter(label => label.includes('region: East')).map(label => label.match(/product: (.)/)![1]).sort();
+        const step = (horizontal ? sheet.columns : sheet.rows).leaves[0].size;
+        const offset = step / 2 + 10;
+        const scrolled = buildScene(sheet, { x: horizontal ? offset : 0, y: horizontal ? 0 : offset,
+            width: horizontal ? sheet.width - offset : sheet.width, height: horizontal ? sheet.height : sheet.height - offset });
+        assert.deepEqual(products(await live(scrolled)), (horizontal ? [0, 1] : [1, 2]).map(i => quarter[i].record.product).sort());
+        const scene = fullScene(sheet);
+        const [slice] = scene.items.filter(item => item.selection);
+        const body = horizontal ? { ...scene.body, x1: slice.x - 10 } : { ...scene.body, y1: slice.y - 10 };
+        assert.deepEqual(products(await live({ ...scene, body })), (horizontal ? [2, 3] : [0, 3]).map(i => quarter[i].record.product).sort());
+    }
+});
+
+test('a pie centre inside the window does not expose hidden rings, empty slices or a clipped corner', async () => {
+    const sheet = await model({ ...base, mark: 'arc', rows: { kind: 'empty' }, columns: { kind: 'empty' }, angle: 'sales', radius: 'sales',
+        scales: { radius: { range: [30, 60] }, theta: { range: [0, Math.PI / 2] } } }, [{ amount: 1 }]);
+    const scene = fullScene(sheet);
+    const [slice] = scene.items.filter(item => item.selection);
+    const { x, y } = slice;
+    const window = (x0: number, y0: number, x1: number, y1: number) =>
+        live({ ...scene, body: { x0: x + x0, y0: y + y0, x1: x + x1, y1: y + y1 } });
+    assert.deepEqual(await window(-80, -4, 4, 80), []);
+    assert.deepEqual(await window(50, -60, 60, -50), []);
+    assert.deepEqual(await window(30, -40, 40, -30), [slice.tooltip]);
+    const flat = fullScene(await model({ ...base, mark: 'arc', rows: { kind: 'empty' }, columns: { kind: 'empty' },
+        angle: 'sales', scales: { theta: { range: [0, 0] } } }, data));
+    assert.deepEqual(await live(flat), []);
+});
+
+test('large filled and outlined symbols remain readable at the visible edge but not in a clipped corner', async () => {
+    for (const mark of ['circle', 'point'] as const) {
+        const scene = fullScene(await model({ ...base, mark, size: 'sales', scales: { size: { range: [1600, 1600] } } }, data));
+        const [item] = scene.items.filter(p => p.selection);
+        const at = (dx: number, dy: number, symbol?: string) =>
+            live({ ...scene, items: [{ ...item, symbol, x: scene.body.x0 - dx, y: scene.body.y0 - dy }] });
+        assert.deepEqual(await at(19, -15), [item.tooltip]);
+        assert.deepEqual(await at(-10, 19), [item.tooltip]);
+        assert.deepEqual(await at(23, -15), []);
+        assert.deepEqual(await at(18, 18), []);
+        assert.deepEqual(await at(18, 18, 'square'), [item.tooltip]);
+        for (const shape of ['cross', 'diamond', 'triangle-up', 'triangle-left']) assert.deepEqual(await at(19, 19, shape), [], shape);
+        const { x, y } = item;
+        for (const symbol of ['circle', 'diamond', 'cross', 'square', 'triangle-down', 'triangle-right']) {
+            const inside = { ...scene, items: [{ ...item, symbol }], body: { x0: x - 1, x1: x + 1, y0: y - 1, y1: y + 1 } };
+            assert.deepEqual(await live(inside), mark === 'circle' ? [item.tooltip] : []);
+        }
+    }
+});
+
+test('transparent area and trail hit targets keep their interactions but do not announce an invisible series', async () => {
+    for (const mark of ['area', 'trail'] as const) {
+        const scene = fullScene(await model({ ...base, mark, opacity: 'sales', scales: { opacity: { range: [0, 0] } } }, data));
+        const hits = scene.items.filter(p => p.selection);
+        assert.equal(hits.length, 2);
+        assert.ok(hits.every(p => p.tooltip));
+        assert.deepEqual(await live(scene), [], mark);
+        if (mark === 'area') {
+            const mixed = fullScene(await model({ ...base, mark, opacity: 'sales', scales: { opacity: { range: [0, 1] } } }, data));
+            assert.equal((await live(mixed)).length, 2, 'a nonzero average opacity paints the entire area');
+        }
+    }
+});

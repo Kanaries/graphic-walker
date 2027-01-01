@@ -1,5 +1,5 @@
 import { parse, View, type Spec } from 'vega';
-import { clipRect, inside } from './clip';
+import { clipRect, inside, intersectsSector, type Box } from './clip';
 import { layers, type Layer, type Primitive, type Scene } from './scene';
 
 // The order things are painted in within a layer. 'surface' and 'rule' hold the rects and lines marked
@@ -7,15 +7,46 @@ import { layers, type Layer, type Primitive, type Scene } from './scene';
 const slots = ['surface', 'rule', 'rect', 'shape', 'path', 'symbol', 'text'] as const;
 type Slot = typeof slots[number] | 'label';
 type Target = 'svg' | 'canvas' | 'export';
-type Datum = Primitive & { aria?: false };
 export const dataName = (layer: Layer, slot: Slot) => `${layer}_${slot}`;
 const slotOf = (item: Primitive): Slot => item.under && item.kind === 'rect' ? 'surface' : item.under && item.kind === 'path' ? 'rule' : item.kind;
-export function sceneData(scene: Scene, target: Target = 'svg'): Map<string, Datum[]> {
-    const data = new Map<string, Datum[]>(layers.flatMap(layer => slots.map(slot => [dataName(layer, slot), []] as [string, Datum[]])));
+function visible(box: Box, item: Primitive) {
+    const { x, y, sector } = item;
+    if (item.opacity === 0 || item.aria === false || box.x0 >= box.x1 || box.y0 >= box.y1) return false;
+    if (item.kind === 'rect') return clipRect(box, x, y, item.width!, item.height!);
+    if (sector) return intersectsSector(box, x, y, sector.inner, sector.outer, sector.start, sector.end);
+    // An area or trail has an invisible hit target at each vertex. A painted
+    // symbol extends past its centre by half Vega's square root of size.
+    if (item.kind !== 'symbol' || (item.fill === 'transparent' && !item.stroke)) return inside(box, x, y);
+    const radius = Math.sqrt(item.size ?? 64) / 2, stroke = item.stroke ? (item.strokeWidth ?? 1) / 2 : 0;
+    if (!item.symbol || item.symbol === 'circle') {
+        return intersectsSector(box, x, y, item.fill === 'transparent' ? Math.max(0, radius - stroke) : 0, radius + stroke);
+    }
+    const dx = Math.max(box.x0 - x, x - box.x1, 0), dy = Math.max(box.y0 - y, y - box.y1, 0);
+    const hollow = item.fill === 'transparent';
+    const farX = Math.max(x - box.x0, box.x1 - x), farY = Math.max(y - box.y0, box.y1 - y);
+    if (item.symbol === 'diamond') return dx + dy < radius + Math.SQRT2 * stroke && (!hollow || farX + farY > radius - Math.SQRT2 * stroke);
+    if (item.symbol === 'cross') return Math.max(dx, dy) < radius + stroke && Math.min(dx, dy) < radius / 2.5 + stroke
+        && (!hollow || Math.max(farX, farY) > radius - stroke || Math.min(farX, farY) > radius / 2.5 - stroke);
+    if (item.symbol.startsWith('triangle-')) {
+        const h = Math.sqrt(3) * radius / 2;
+        const vertical = item.symbol === 'triangle-up' || item.symbol === 'triangle-down';
+        const a = vertical ? box.y0 - y : box.x0 - x, b = vertical ? box.y1 - y : box.x1 - x;
+        const flip = item.symbol === 'triangle-down' || item.symbol === 'triangle-right';
+        // In the upright triangle, the base is at h and the two sides
+        // follow y = sqrt(3) |x| - h. Stroke expands those edges normally.
+        const [top, bottom] = flip ? [-b, -a] : [a, b];
+        return Math.max(top, Math.sqrt(3) * (vertical ? dx : dy) - h - 2 * stroke) < Math.min(bottom, h + stroke)
+            && (!hollow || bottom > h - stroke || top < Math.sqrt(3) * (vertical ? farX : farY) - h + 2 * stroke);
+    }
+    return Math.max(dx, dy) < radius + stroke && (!hollow || Math.max(farX, farY) > radius - stroke);
+}
+
+export function sceneData(scene: Scene, target: Target = 'svg'): Map<string, Primitive[]> {
+    const data = new Map<string, Primitive[]>(layers.flatMap(layer => slots.map(slot => [dataName(layer, slot), []] as [string, Primitive[]])));
     // Vega switches pointer handling per mark, not per datum. In the viewport
     // let labels pass through to the mark under them. Keep a single text run
     // for exports so mixed labels and titles retain their original paint order.
-    const labels: Datum[] | undefined = target === 'export' ? undefined : [];
+    const labels: Primitive[] | undefined = target === 'export' ? undefined : [];
     if (labels) data.set(dataName('body', 'label'), labels);
     let previous: Primitive['selection'];
     for (const item of scene.items) {
@@ -24,8 +55,7 @@ export function sceneData(scene: Scene, target: Target = 'svg'): Map<string, Dat
         // A line retains offscreen vertices, and the parts of a box share one
         // selection object. Describe each visible observation once in live SVG.
         if (target === 'svg' && item.selection) {
-            const visible = item.kind === 'rect' ? clipRect(scene.body, item.x, item.y, item.width!, item.height!) : inside(scene.body, item.x, item.y);
-            if (!visible || item.opacity === 0 || item.selection === previous) {
+            if (item.selection === previous || !visible(scene.body, item)) {
                 slot.push({ ...item, aria: false });
                 continue;
             }
@@ -113,5 +143,5 @@ export async function sceneToSVG(scene: Scene): Promise<string> {
 
 /** A standalone Vega chart. Selection payloads may contain source columns the chart never displays. */
 export function exportVegaSpec(scene: Scene): Spec {
-    return vegaSpec({ ...scene, items: scene.items.map(({ selection, tooltip, ...paint }) => paint) }, 'export');
+    return vegaSpec({ ...scene, items: scene.items.map(({ selection, tooltip, sector, aria, ...paint }) => paint) }, 'export');
 }
