@@ -140,7 +140,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (!Number.isFinite(t)) return 2;
         const count = scale?.members?.length;
         // Nominal sizes have an ordinal range from 1 to 4. Measures scale from zero.
-        const ratio = count ? count === 1 ? .5 : (t * count - 1) / (count - 1) : t;
+        const ratio = count && !scale?.range ? count === 1 ? .5 : (t * count - 1) / (count - 1) : t;
         return Math.max(0, inRange(sizeRange ?? [count || scale?.type === 'log' || scale?.field.scale === 'time' ? 1 : 0, 4], ratio));
     };
     // Label boxes already written, so that a later label does not run into them.

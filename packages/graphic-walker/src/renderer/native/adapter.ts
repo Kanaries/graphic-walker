@@ -49,7 +49,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 function sizeRange(mark: WorksheetSpec['mark'], zero: boolean): [number, number] {
     switch (mark) {
         case 'bar': case 'tick': case 'boxplot': return [zero ? 0 : 2, 19];
-        case 'line': return [zero ? 0 : 1, 4];
+        case 'line': case 'trail': return [zero ? 0 : 1, 4];
         case 'text': return [zero ? 0 : 8, 40];
         default: return [zero ? 0 : 9, 19 ** 2];
     }
@@ -351,7 +351,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
     if (layout.resolve?.shape && channels.shape) notes.push('An independent shape scale is not applied; each member keeps its symbol in every pane.');
     for (const unused of ['theta', 'radius'] as const) if (layout.scale?.[unused] && Object.keys(layout.scale[unused]!).length) notes.push(`The ${unused} scale is not applied.`);
-    if (layout.useSvg) notes.push('The sheet is always drawn on a canvas.');
 
     // Visual continuity does not imply that a column is a measure. For example, dates
     // belong with the dimensions in the editor's raw table even on a continuous axis.

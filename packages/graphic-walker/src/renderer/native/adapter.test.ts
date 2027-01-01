@@ -237,9 +237,7 @@ describe('chartToWorksheet', () => {
         expect(notes).toEqual(['Size is not drawn on area marks.']);
         const settings = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { limit: 10, geoms: ['trail'] },
             { format: { numberFormat: '.2f' }, scale: { opacity: { rangeMax: 1 } }, interactiveScale: true, size: { mode: 'fixed', width: 300, height: 200 }, useSvg: true, resolve: { color: true } }));
-        expect(settings.notes).toEqual([
-            'The sheet is always drawn on a canvas.',
-        ]);
+        expect(settings.notes).toEqual([]);
         // A chart with default settings drops nothing.
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).notes).toEqual([]);
     });

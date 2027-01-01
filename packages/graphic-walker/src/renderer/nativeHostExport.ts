@@ -51,7 +51,7 @@ export function installNativeExport(
                 const root = source.container.current;
                 const sheet = root?.querySelector('[data-testid="worksheet-scroll"]');
                 return sheet ? sheet.querySelector<HTMLCanvasElement | SVGSVGElement>('canvas.marks, svg.marks')
-                    : root?.querySelector('canvas') ?? null;
+                    : root?.querySelector('canvas') ?? root?.querySelector('svg') ?? null;
             };
             return {
                 mode,
