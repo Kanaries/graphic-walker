@@ -20,6 +20,7 @@ import SpecRenderer from './specRenderer';
 import { runInAction } from 'mobx';
 import { useVizStore } from '../store';
 import { IReactVegaHandler } from '../vis/react-vega';
+import { scopeMark, selectedMark } from '../vis/spec/selection';
 import { unstable_batchedUpdates } from 'react-dom';
 import { useRenderer } from './hooks';
 import { download } from '../utils/save';
@@ -148,15 +149,14 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
     }, [waiting, data, vizStore]);
 
     const handleGeomClick = useCallback(
-        (values: any, e: MouseEvent & { item: Item }) => {
+        (values: any, e: MouseEvent & { item: Item }, member?: IRow) => {
             e.stopPropagation();
             if (GLOBAL_CONFIG.EMBEDED_MENU_LIST.length > 0) {
                 runInAction(() => {
                     vizStore.showEmbededMenu([e.clientX, e.clientY]);
                     vizStore.setFilters(values);
                 });
-                const { vlPoint, ...datums } = values;
-                const selectedMarkObject = Object.fromEntries(Object.entries(datums).map(([k, vs]) => [k, vs instanceof Array ? vs[0] : undefined]));
+                const selectedMarkObject = scopeMark(selectedMark(values), e.item.mark.marktype, encodings, viewConfig.defaultAggregated, member);
                 // check selected fields include temporal, and return temporal timestamp to original data
                 const allFields = viewEncodingKeys(visualConfig.geoms[0]).flatMap((k) => encodings[k] as IViewField[]);
                 const selectedTemporalFields = Object.keys(selectedMarkObject)
@@ -169,6 +169,11 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                         if (!isNotEmpty(selectedMarkObject[f.fid])) return;
                         const offset = f.offset ?? new Date().getTimezoneOffset();
                         const set = new Set(viewData.map((x) => x[f.fid] as string | number));
+                        // Vega can leave a grouping field as its original date string,
+                        // for example Text on a bar. A numeric selection may already
+                        // include a display offset, even if it matches a different row.
+                        const selected = selectedMarkObject[f.fid];
+                        if (typeof selected === 'string' && set.has(selected)) return;
                         selectedMarkObject[f.fid] = Array.from(set).find((x) => {
                             if (!isNotEmpty(x)) return false;
                             const format = getTimeFormat(x);
@@ -181,20 +186,14 @@ const Renderer = forwardRef<IReactVegaHandler, RendererProps & { projectedChart:
                                 }
                             }
                             const time = new Date(x).getTime() + offsetTime;
-                            return time === selectedMarkObject[f.fid];
+                            return time === selected;
                         });
                     });
                 }
-                if (e.item.mark.marktype === 'line') {
-                    // use the filter in mark group
-                    const keys = new Set(Object.keys(e.item.mark.group.datum ?? {}));
-                    vizStore.updateSelectedMarkObject(Object.fromEntries(Object.entries<string | number>(selectedMarkObject).filter(([k]) => keys.has(k))));
-                } else {
-                    vizStore.updateSelectedMarkObject(selectedMarkObject);
-                }
+                vizStore.updateSelectedMarkObject(selectedMarkObject);
             }
         },
-        [vizStore, viewData, encodings, visualConfig]
+        [vizStore, viewData, encodings, visualConfig, viewConfig.defaultAggregated]
     );
 
     const handleChartResize = useCallback(

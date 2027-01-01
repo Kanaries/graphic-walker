@@ -170,3 +170,36 @@ test.each(['sales', 'year', 'date'])('a %s box excludes groups without a plottab
     const rows = (await Promise.all(groups.map(g => g.computation(raw)))).flat();
     expect(rows).toEqual(data.slice(0, 3));
 });
+
+describe('classic Vega paths', () => {
+    const compute = host(source);
+    const classic = { renderer: 'vega-lite' } as const;
+    const series = { ...base, filters: [] };
+
+    test.each(['line', 'area', 'trail', 'auto'])('%s never queries all groups for an aggregate series coordinate', geom => {
+        for (const channel of ['color', 'opacity']) {
+            const columns = geom === 'auto' ? [{ ...category, semanticType: 'temporal' as const }] : series.columns;
+            const c = chart({ ...series, columns, [channel]: [sales] }, { geoms: [geom] }, classic);
+            expect(detailPlan(c, {}, compute).kind).toBe('missing');
+            expect(detailPlan(c, { category: 'A' }, compute).kind).toBe('rows');
+        }
+        expect(compute).not.toHaveBeenCalled();
+    });
+
+    test.each(['line', 'area', 'trail'])('%s never expands a limited raw path to unplotted rows', geom => {
+        const raw = chart(series, { geoms: [geom], limit: 2, defaultAggregated: false }, classic);
+        expect(detailPlan(raw, {}, compute).kind).toBe('missing');
+        expect(detailPlan(raw, { category: 'A', sales: 8 }, compute).kind).toBe('rows');
+        expect(detailPlan(chart(series, { ...raw.config, limit: -1 }, classic), {}, compute).kind).toBe('rows');
+    });
+
+    test('size splits lines only, and ordinary dimension series still open without a complete point key', () => {
+        const sized = { ...series, size: [sales] };
+        for (const geom of ['area', 'trail']) {
+            expect(detailPlan(chart(sized, { geoms: [geom] }, classic), {}, compute).kind).toBe('rows');
+            expect(detailPlan(chart(series, { geoms: [geom], limit: 2 }, classic), {}, compute).kind).toBe('missing');
+        }
+        expect(detailPlan(chart(sized, { geoms: ['line'] }, classic), {}, compute).kind).toBe('missing');
+        expect(detailPlan(chart(sized, { geoms: ['line'], defaultAggregated: false }, classic), { sales: 8 }, compute).kind).toBe('rows');
+    });
+});
