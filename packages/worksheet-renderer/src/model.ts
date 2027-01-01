@@ -255,8 +255,11 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             const { to, from } = warp(type, min);
             const lo = to(min), hi = to(max);
             const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
+            // Limit padding in very narrow fitted panes so that the usable span stays positive.
+            const range = plan.spec.size && plan.spec.scales?.size?.range;
+            const width = Math.min(pixels / 2, range ? Math.max(1, ...range) : metrics.aggregateBarWidth);
             const pad = lo === hi ? (type === 'log' ? 1 : Math.abs(lo) || 1) / 10
-                : (hi - lo) * metrics.aggregateBarWidth / (2 * (pixels - metrics.aggregateBarWidth));
+                : (hi - lo) * width / (2 * (pixels - width));
             const start = from(lo - pad), end = from(hi + pad);
             if (Number.isFinite(start) && Number.isFinite(end)) [min, max] = [start, end];
         }

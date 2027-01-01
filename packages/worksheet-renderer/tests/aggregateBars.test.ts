@@ -94,3 +94,28 @@ test('adjacent floating-point totals on X still give two finite bars', async () 
     assert.ok(marks.every(b => Number.isFinite(b.x) && Number.isFinite(b.height)));
     assert.notEqual(marks[0].x, marks[1].x);
 });
+
+test('narrow fitted columns never reverse the X domain or hide the largest position', async () => {
+    const plan = compileWorksheet({ ...bars, fit: 'width', scales: { columns: { min: 1 } } });
+    const result = await executePlan(plan, reference(rows));
+    let checked = false;
+    for (let width = 30; width <= 260; width++) {
+        const m = buildModel(plan, result, { width, height: 400 });
+        const pixels = m.columns.size - metrics.scalePadStart - metrics.scalePadEnd;
+        if (pixels <= 0 || pixels >= metrics.aggregateBarWidth) continue;
+        assert.equal(m.panes[0].xDomain![0], 1);
+        assert.ok(m.panes[0].xDomain![1] >= 15);
+        assert.equal(rectangles(m).length, 3);
+        checked = true;
+    }
+    assert.ok(checked);
+});
+
+test('single bars can show labels alongside series and a pixel size range stays within the pane', async () => {
+    const m = await model({ ...bars, text: 'cost' }, rows);
+    assert.ok(fullScene(m).items.some(p => p.kind === 'text' && p.layer === 'body' && p.text === '6'));
+    const wide = await model({ ...bars, size: 'cost', scales: { size: { range: [40, 48] } } }, rows);
+    const marks = rectangles(wide);
+    assert.equal(marks.length, 3);
+    assert.ok(marks.every(b => b.width! >= 40 && b.x >= wide.frame.left && b.x + b.width! <= wide.frame.left + wide.columns.size));
+});

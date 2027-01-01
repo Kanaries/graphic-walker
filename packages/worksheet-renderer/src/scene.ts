@@ -3,7 +3,7 @@ import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, s
 import { position } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
-import { branchFields, isRawNumericBar, valueAxis } from './compiler';
+import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
 import { stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, positionValue } from './time';
@@ -203,7 +203,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
         const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
-        const clip: Box | undefined = cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
+        const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
+        const clip: Box | undefined = aggregateBar || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
         // A pane that ranges over its own values on a channel reads its marks against that range.
         const own = pane.domains;
         const paneFill = own?.color && model.colorScale ? fillOf(colorField, model.colors, { ...model.colorScale, domain: own.color }, ink, cells) : fill;
@@ -247,6 +248,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (raw == null) return '';
             return read(labelField!, raw);
         };
+        // With aggregate positions, Color alone does not imply several bars share a stack.
+        const counts = new Map<number, number>();
+        if (aggregateBar && labelField) for (const mark of pane.marks) {
+            if (!Number.isFinite(mark.end)) continue;
+            const at = positionValue(xField!, mark.record);
+            counts.set(at, (counts.get(at) ?? 0) + 1);
+        }
         for (const mark of pane.marks) {
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
@@ -357,7 +365,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const round = ink.barRadius ?? 0;
                 // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a
                 // neighbour's. A bar on its own is labelled past its end, or just inside the end when there is no room.
-                const piled = mark.stackTotal !== undefined || (Boolean(stackMode(model.plan, xField, yField)) && seriesFields.length > 0);
+                const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
+                    : mark.stackTotal !== undefined || (Boolean(stackMode(model.plan, xField, yField)) && seriesFields.length > 0);
                 const forward = mark.end >= mark.start;
                 // Zero on a log axis is drawn at the edge nearest zero. Test the true end
                 // before giving an in-range bar a minimum half pixel of length inward.
