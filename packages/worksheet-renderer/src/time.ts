@@ -2,21 +2,43 @@ import { resolveFormats, type Format } from './formats';
 import { displayValue, isBin, isRange } from './keys';
 import { resultKey, type AxisScale, type FieldInstance, type Row, type TimeUnit, type Value, type WorksheetSpec } from './types';
 
-// ECMAScript Date accepts 100 million days on either side of the epoch.
+// Date accepts 100 million days on either side of the epoch. Every integer
+// millisecond in this range can be represented exactly as a number.
 const dateLimit = 8.64e15;
+const validTime = (ms: number) => Math.abs(ms) <= dateLimit ? ms : NaN;
 
-/** Milliseconds since the epoch for a Date, an ISO string or a number. NaN for null or anything unreadable. */
-export function timeValue(raw: unknown): number {
-    if (raw == null) return NaN;
-    if (raw instanceof Date) return raw.getTime();
-    if (typeof raw === 'number') return Math.abs(raw) <= dateLimit ? raw : NaN;
-    if (typeof raw !== 'string') return NaN;
+// SQL clients can return epoch milliseconds as bigint or decimal text.
+// Leave short strings (including years and YYYYMMDD) to the calendar parser.
+function timeInput(raw: unknown) {
+    if (typeof raw === 'bigint') return Number(raw);
+    if (typeof raw !== 'string') return raw;
     const text = raw.trim();
+    return /^[+-]?\d{9,}$/.test(text) ? Number(text) : text;
+}
+
+function calendarTime(text: string): number {
     // Date.parse can normalize a day past the end of a month. Validate the ISO
     // day before the timezone is applied, since the offset may change the day.
     const endOfMonth = /^(\d{4}-\d{2}-(29|30|31))(?:[Tt ]|$)/.exec(text);
     if (endOfMonth && new Date(endOfMonth[1]).getUTCDate() !== Number(endOfMonth[2])) return NaN;
     return text ? Date.parse(text) : NaN;
+}
+
+/**
+ * Milliseconds since the epoch, optionally shifted into the display zone.
+ * Normalize just the input to the parser and offset lookup, leaving the record untouched.
+ */
+export function timeValue(raw: unknown, offset: FieldInstance['timeOffset'] = 0): number {
+    const input = timeInput(raw);
+    let ms: number;
+    if (typeof input === 'number') ms = validTime(input);
+    else if (typeof input === 'string') ms = calendarTime(input);
+    else if (input instanceof Date) ms = input.getTime();
+    else return NaN;
+    if (offset === 0) return ms;
+    const shift = typeof offset === 'number' ? offset : offset === 'local' ? -new Date(ms).getTimezoneOffset() * 60000
+        : typeof input !== 'string' ? offset.epoch : /^\d{4}(-\d{2}(-\d{2})?)?$/.test(input) ? offset.date : offset.dateTime;
+    return validTime(ms + shift);
 }
 
 /** Only a complete decimal number can place a mark. In particular, a blank, a boolean and an array are not zero. */
@@ -48,12 +70,7 @@ export function positionValue(field: FieldInstance, record: Row, mark?: Workshee
 }
 /** The time a time field stands for, with the field's own offset applied. */
 export function fieldTime(field: FieldInstance, raw: unknown): number {
-    const offset = field.timeOffset ?? 0;
-    const ms = timeValue(raw);
-    const shift = typeof offset === 'number' ? offset : offset === 'local' ? -new Date(ms).getTimezoneOffset() * 60000
-        : typeof raw !== 'string' ? offset.epoch : /^\d{4}(-\d{2}(-\d{2})?)?$/.test(raw.trim()) ? offset.date : offset.dateTime;
-    const at = ms + shift;
-    if (Math.abs(at) > dateLimit) return NaN;
+    const at = timeValue(raw, field.timeOffset);
     if (field.timeUnit !== 'iso_year') return at;
     // Graphic Walker stores the ISO year number as January 1 in display time.
     // Map that key to its actual first Monday, preserving the original value in the record.
