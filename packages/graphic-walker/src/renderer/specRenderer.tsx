@@ -31,6 +31,8 @@ export interface SpecRendererProps {
     scales?: IChannelScales;
     onReportSpec?: (spec: string) => void;
     disableCollapse?: boolean;
+    /** Only a standalone preview owns its native query. Editor charts route through RendererSwitch. */
+    renderNativePreview?: boolean;
 }
 /** The worksheet plans queries from the original data source. Feeding it the
  * classic renderer's view data would apply filters and aggregates twice. */
@@ -61,7 +63,7 @@ const WorksheetPreview = forwardRef<IReactVegaHandler, Omit<SpecRendererProps, '
 
 /** Draw a chart from its own specification without reading the current editor chart. */
 const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
-    { name, layout, data, draggableFieldState, visualConfig, onGeomClick, onChartResize, locale, onReportSpec, vizThemeConfig, scales, disableCollapse },
+    { name, layout, data, draggableFieldState, visualConfig, onGeomClick, onChartResize, locale, onReportSpec, vizThemeConfig, scales, disableCollapse, renderNativePreview },
     ref
 ) {
     const { geoms, defaultAggregated, coordSystem, timezoneDisplayOffset } = visualConfig;
@@ -147,7 +149,9 @@ const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
         return config;
     }, [themeConfig, mediaTheme, zeroScale, resolve, background, format.normalizedNumberFormat, format.numberFormat, format.timeFormat]);
 
-    const native = isWorksheetPreview(visualConfig, layout);
+    // During a map or table query the editor can have the new layout but the previous
+    // chart's encodings. Mounting a worksheet here would export the previous chart.
+    const native = renderNativePreview && isWorksheetPreview(visualConfig, layout);
 
     if (isPivotTable) {
         return (

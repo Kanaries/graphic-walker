@@ -27,7 +27,7 @@ const props = {
 
 test('a native preview uses the source dataset and converts mark clicks to field selections', async () => {
     const click = jest.fn();
-    renderToStaticMarkup(<SpecRenderer {...props} onGeomClick={click} />);
+    renderToStaticMarkup(<SpecRenderer {...props} renderNativePreview onGeomClick={click} />);
     expect(mockSheet).toHaveBeenCalledTimes(1);
     const sheet = mockSheet.mock.calls[0][0];
     expect(sheet).toMatchObject({ chart: { name: props.name }, locale: 'fr-FR', colors: { background: '#ffeedd' }, fill: false });
@@ -37,6 +37,12 @@ test('a native preview uses the source dataset and converts mark clicks to field
     const event = {} as MouseEvent;
     sheet.onMarkClick!({ Region: 'East', Count: 0 }, event);
     expect(click).toHaveBeenCalledWith({ Region: ['East'], Count: [0] }, event);
+});
+
+test('the editor owns native queries even before its table or map config has arrived', () => {
+    mockSheet.mockClear();
+    renderToStaticMarkup(<SpecRenderer {...props} />);
+    expect(mockSheet).not.toHaveBeenCalled();
 });
 
 test('a map or table routes to its own component and a legacy preview keeps its renderer', () => {

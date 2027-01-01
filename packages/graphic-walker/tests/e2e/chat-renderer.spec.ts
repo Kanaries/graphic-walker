@@ -133,3 +133,25 @@ test('generated previews retain the host’s explicit Vega default', async ({ pa
     await expect(sheet(page)).toHaveCount(0);
     expect((await page.evaluate(() => window.gw.saved()))[0].layout.renderer).toBe('vega-lite');
 });
+
+test('a pending map cannot mount the previous Vega chart as a native preview or export its image', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?holdMap');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([
+        { name: 'Bars', renderer: 'vega-lite', geom: 'bar', rows: ['Region'], columns: ['Sales'] },
+        { name: 'Places', renderer: 'native', map: true },
+    ]));
+    await expect(page.locator('.vega-embed')).toBeVisible();
+    await expect.poll(() => status(page)).toBe('idle');
+    const before = await queries(page);
+    await page.evaluate(() => { window.gw.host.openChart(1); });
+    const pending = () => page.evaluate(n => window.gw.queries().slice(n).map(q => JSON.stringify(q.workflow)), before);
+    await expect.poll(pending).toEqual(expect.arrayContaining([expect.stringContaining('"Lat"')]));
+    await expect(page.locator('.vega-embed')).toHaveCount(0);
+    await expect(sheet(page)).toHaveCount(0);
+    expect((await pending()).some(q => q.includes('"Sales"'))).toBe(false);
+    expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ images: 0 });
+    await page.evaluate(() => window.gw.releaseQueries());
+    await expect(page.locator('.leaflet-container')).toBeVisible();
+    await expect(sheet(page)).toHaveCount(0);
+});

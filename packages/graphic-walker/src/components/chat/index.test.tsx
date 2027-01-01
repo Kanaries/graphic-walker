@@ -66,6 +66,7 @@ describe('a chart in the chat', () => {
         expect(mockPreview).toHaveBeenCalledWith(expect.objectContaining({
             visualConfig: mockChart.config,
             draggableFieldState: mockChart.encodings,
+            renderNativePreview: true,
             layout: expect.objectContaining({ renderer: 'native', size: { mode: 'auto', width: 300, height: 200 } }),
         }));
     });

@@ -178,7 +178,7 @@ const AssistantMessage = observer(function AssistantMessage(props: { message: IA
             <CardContent className="relative min-w-0 pl-16">
                 {/* Each card owns its status and exports. The editor keeps its own host and selection. */}
                 <AppRoot ref={preview}>
-                    {isWorksheetPreview(config, previewLayout) ? <SpecRenderer {...chart} data={[]} /> : <QueryPreview {...chart} />}
+                    {isWorksheetPreview(config, previewLayout) ? <SpecRenderer {...chart} data={[]} renderNativePreview /> : <QueryPreview {...chart} />}
                 </AppRoot>
             </CardContent>
         </Card>
