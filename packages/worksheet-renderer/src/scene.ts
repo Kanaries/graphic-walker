@@ -211,7 +211,16 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const paneSize = own?.size && sizeScale ? { ...sizeScale, domain: own.size } : sizeScale;
         const paneOpacity = own?.opacity && opacityScale ? { ...opacityScale, domain: own.opacity } : opacityScale;
         // Only values on the same side of zero as the log domain can be drawn.
-        const placed = (leaf: AxisLeaf, value: number) => leaf.scale!.type !== 'log' || (leaf.scale!.domain[0] < 0 ? value < 0 : value > 0);
+        const placed = (leaf: AxisLeaf, value: number, record: Record<string, unknown>) => {
+            if (leaf.scale!.type !== 'log') return true;
+            const negative = leaf.scale!.domain[0] < 0;
+            const field = leaf.branch.position;
+            if (field?.scale === 'bin') {
+                const bounds = record[field.field];
+                return isBin(bounds) && (negative ? bounds[0] < 0 : bounds[1] > 0);
+            }
+            return negative ? value < 0 : value > 0;
+        };
         // What counts as inside is the range of the axes themselves, without the margin a slot keeps around it.
         // A mark that lies wholly in that margin is outside the range and is not drawn.
         const xInset = xContinuous && scaleInsets(pane.xAxis ?? columns.leaves[pane.column.start]);
@@ -255,7 +264,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const rowLeaf = pane.yAxis ?? rows.leaves[mark.row], columnLeaf = pane.xAxis ?? columns.leaves[mark.column];
             const xValue = xContinuous ? positionValue(xField!, record) : 0;
             const yValue = yContinuous ? positionValue(yField!, record) : 0;
-            let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue)) || (yContinuous && !placed(rowLeaf, yValue));
+            let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue, record)) || (yContinuous && !placed(rowLeaf, yValue, record));
             if (missing && !joined) continue;
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);

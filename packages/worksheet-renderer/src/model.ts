@@ -228,15 +228,17 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
                 throw new Error(time ? `Time field ${f.label} returned a value that is not a date: ${String(raw)}`
                     : `Continuous field ${f.label} returned a value that is not a number: ${String(raw)}`);
             }
+            const crossesZero = bin && log && raw[0] < 0 && raw[1] > 0;
             if (Number.isFinite(value)) {
                 distinct?.add(value);
                 // Count real values only. The zero where a bar starts is not an omitted record.
-                if (log) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
+                if (log && !crossesZero) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             }
-            // Zero cannot be a log endpoint. Reserve one decade from the nonzero
-            // edge for the interval touching zero, on either side of the axis.
-            const edges = bin && log && (raw[0] === 0 || raw[1] === 0)
-                ? [raw[0] || raw[1] / 10, raw[1] || raw[0] / 10] : raw;
+            // Zero cannot be a log endpoint. Reserve a decade on each side the
+            // interval reaches. A crossing bin can be shown on either signed axis.
+            const edges = crossesZero ? [raw[0], raw[0] / 10, raw[1] / 10, raw[1]]
+                : bin && log && (raw[0] === 0 || raw[1] === 0)
+                    ? [raw[0] || raw[1] / 10, raw[1] || raw[0] / 10] : raw;
             for (const v of bin ? edges : spans && carriesValue ? [mark.start, mark.end] : [value]) {
                 if (!Number.isFinite(v) || (log && v === 0)) continue;
                 const range = log && v < 0 ? log.extent : extent;

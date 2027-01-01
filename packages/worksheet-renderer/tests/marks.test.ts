@@ -251,3 +251,20 @@ test('a normalized histogram stacks per interval, never combining different rang
     assert.deepEqual(m.panes[0].marks.filter(mark => mark.record.bin != null).map(mark => mark.share), [.75, 1, .25]);
     assert.ok(near(bars[1].height!, bars[0].height! + bars[2].height!, 1e-8));
 });
+
+test('a log bin straddling zero uses its visible half even with an opposite or zero midpoint', async () => {
+    for (const flat of [false, true]) for (const negative of [false, true]) for (const bin of [[-10, 20], [-20, 10], [-10, 10]]) {
+        const data = [{ bin, value: 2 }, { bin: negative ? [-60, -20] : [20, 60], value: 3 }];
+        const m = await model({
+            ...histogram, ...(flat ? { rows: histogram.columns, columns: histogram.rows } : {}),
+            scales: { [flat ? 'rows' : 'columns']: { type: 'log', ...(negative ? { max: 0 } : {}) } },
+        }, data);
+        const items = fullScene(m).items.filter(p => p.selection);
+        assert.equal(items.length, 2);
+        assert.equal(m.warnings, undefined);
+        const first = items.find(p => p.selection!.values.bin === bin)!;
+        assert.ok((flat ? first.height : first.width)! > 10);
+        assert.ok(Number.isFinite(first.x) && Number.isFinite(first.y));
+        assert.deepEqual(first.selection!.predicates, [{ field: 'bin', value: bin }]);
+    }
+});
