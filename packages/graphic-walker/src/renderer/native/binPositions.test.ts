@@ -94,3 +94,30 @@ test('binned table cells display full numbers', async () => {
     const { model } = await drawn(spec, [0, 22, 60].map(Sales => ({ Sales, Cost: 12345, Region: 'A' })));
     expect(marks(model).map(m => m.text)).toEqual(['12,345', '12,345', '12,345']);
 });
+
+test.each([false, true])('text in a faceted ten-bin table keeps its values, grouping and space, transposed = %s', async transpose => {
+    const ten = { ...bin, expression: { ...bin.expression!, num: 10 } };
+    const row = dim('Row');
+    const spec = chart({
+        rows: transpose ? [region, ten] : [row], columns: transpose ? [row] : [region, ten],
+        dimensions: [region, ten, row], measures: [total, cost], text: [cost],
+    }, { geoms: ['text'] });
+    const input = ['A', 'B', 'C'].flatMap(Region => Array.from({ length: 10 }, (_, i) => ({
+        Sales: i === 9 ? 100 : i * 10, Cost: 12345, Region, Row: 'All',
+    })));
+    const { model, csv, plan, sent } = await drawn(spec, input);
+    expect(sent).toHaveLength(1);
+    expect([...plan.tasks[0].groupBy].sort()).toEqual(['Bin', 'Region', 'Row']);
+    expect(csv[0].split('\n')).toHaveLength(31);
+    const points = marks(model);
+    expect(points).toHaveLength(30);
+    expect(new Set(points.map(p => p.selection!.id)).size).toBe(30);
+    for (const item of points) {
+        expect(item.text).toBe('12,345');
+        expect(item.tooltip).toContain('sum(Cost): 12,345');
+        expect(item.selection!.predicates).toContainEqual({ field: 'Bin', value: item.selection!.values.Bin });
+    }
+    const own = points.filter(p => p.selection!.values.Region === 'B');
+    const locations = own.map(p => transpose ? p.y : p.x).sort((a, b) => a - b);
+    for (let i = 1; i < locations.length; i++) expect(locations[i] - locations[i - 1]).toBeGreaterThan(transpose ? 12 : 40);
+});

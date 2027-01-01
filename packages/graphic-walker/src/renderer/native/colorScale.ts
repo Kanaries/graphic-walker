@@ -31,7 +31,7 @@ export function bound(value: unknown, temporal: boolean): number | undefined {
 
 // A temporal range normally uses two colors. When the host specifies a
 // color for each date, preserve the actual distance between those stops.
-function timeRamp(domain: IColorScale['domain'], range: string[], { min, max }: ColorMapping) {
+function timeRamp(domain: IColorScale['domain'], range: string[], { min, max }: ColorMapping): ColorMapping {
     if (domain && domain.length === range.length && domain.length > 2 && min !== undefined && max !== undefined && min !== max) {
         const dates = domain.map(date => bound(date, true));
         const offsets = dates.map(value => value === undefined ? NaN : (value - min) / (max - min));
@@ -40,10 +40,10 @@ function timeRamp(domain: IColorScale['domain'], range: string[], { min, max }: 
         if (offsets.every((t, i) => !i || t > offsets[i - 1])) {
             // RGB interpolation preserves achromatic stops such as white.
             const ramp = vega.scale('linear')().domain(offsets).range(range);
-            return (t: number): string => ramp(t);
+            return { interpolate: t => ramp(t), legendFractions: offsets.slice(1, -1) };
         }
     }
-    return interpolateColors(range.slice(0, 2), 'hcl');
+    return { interpolate: interpolateColors(range.slice(0, 2), 'hcl') };
 }
 
 function mapping(scale: IColorScale, field: FieldInstance, values: Value[]): ColorMapping {
@@ -77,7 +77,8 @@ function mapping(scale: IColorScale, field: FieldInstance, values: Value[]): Col
         else if (range.length === 1) {
             const [only] = range;
             result.interpolate = () => only;
-        } else result.interpolate = temporal ? timeRamp(domain, range, result) : interpolateColors(range, 'hcl');
+        } else if (temporal) return { ...result, ...timeRamp(domain, range, result) };
+        else result.interpolate = interpolateColors(range, 'hcl');
     }
     return result;
 }
