@@ -6,6 +6,10 @@ import { buildScene } from './scene';
 import type { Row, WorksheetModel } from './types';
 import { sceneToPNG, sceneToSVG } from './vegaBackend';
 
+export class WorksheetExportError extends Error {
+    constructor(public readonly code: 'pending' | 'pngSize' | 'vectorSize', message: string) { super(message); }
+}
+
 type Mode = 'svg' | 'data-url';
 interface Image { width: number; height: number; data: string }
 export interface WorksheetImageGrid {
@@ -31,7 +35,7 @@ export async function worksheetImage(model: WorksheetModel, theme: Theme, mode: 
     const { width, height } = worksheetImageSize(model, theme);
     const area = width * height;
     const fit = Math.min(scale, maxCanvasSide / width, maxCanvasSide / height, Math.sqrt(maxCanvasArea / area));
-    if (mode === 'data-url' && fit < 0.25) throw new Error('The worksheet is too large for an image. Filter it first, or export SVG.');
+    if (mode === 'data-url' && fit < 0.25) throw new WorksheetExportError('pngSize', 'The worksheet is too large for an image. Filter it first, or export SVG.');
     const scene = worksheetImageScene(model, theme, mode === 'svg');
     return { width, height, data: mode === 'svg' ? await sceneToSVG(scene) : await sceneToPNG(scene, fit) };
 }
@@ -39,7 +43,7 @@ export async function worksheetImage(model: WorksheetModel, theme: Theme, mode: 
 /** SVG and portable Vega exports share the full scene, its empty-state handling and its size limit. */
 export function worksheetImageScene(model: WorksheetModel, theme: Theme, vector = true) {
     const { width, height } = worksheetImageSize(model, theme);
-    if (vector && width * height > 100_000_000) throw new Error('Full export is too large. Filter the worksheet first.');
+    if (vector && width * height > 100_000_000) throw new WorksheetExportError('vectorSize', 'Full export is too large. Filter the worksheet first.');
     const scene = buildScene(model, { x: 0, y: 0, width, height }, { theme });
     if (!model.panes.length) scene.items = [{
         kind: 'text', layer: 'body', x: width / 2, y: height / 2 + metrics.fontSize / 3,

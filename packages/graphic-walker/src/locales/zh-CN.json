@@ -134,6 +134,10 @@
         "cancel": "取消",
         "error": "图表操作失败",
         "timeout": "Vega 编辑器未响应。请检查网络连接后重试。",
+        "pending": "请等待工作表查询完成。",
+        "pngSize": "工作表过大，无法导出图片。请先筛选数据，或导出 SVG。",
+        "vectorSize": "工作表过大，无法完整导出。请先筛选数据。",
+        "closed": "Vega 编辑器尚未收到图表，连接就已关闭。",
         "unavailable": "无法打开 Vega 编辑器。请确认浏览器允许弹出窗口后重试。"
     },
     "chart_notice": {

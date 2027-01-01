@@ -11,6 +11,7 @@ async function open(page: Page, settings: Partial<ChartRequest> = {}, long = fal
     await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
     await page.evaluate(options => window.gw.load([
         { name: 'Bars', geom: 'bar', renderer: 'native', rows: ['Region'], columns: ['Sales'], ...options },
+        { name: 'Costs', geom: 'bar', renderer: 'native', rows: ['Category'], columns: ['Cost'], ...options },
     ]), settings);
     await expect(sheet(page)).toBeVisible();
     await ready(page);
@@ -240,8 +241,12 @@ test('an unresponsive editor times out and a chart switch cancels a pending tran
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await send();
     await page.clock.runFor(500);
-    await page.evaluate(() => window.gw.setDisplay('showActions', false));
-    await expect(trigger(page)).toHaveCount(0);
+    // The popup and postMessage are still local stubs. Remove Playwright's network
+    // interceptor before WebKit starts the next chart's blob-backed query worker.
+    await page.unroute('https://vega.github.io/**');
+    await page.evaluate(() => window.gw.host.openChart(1));
+    await expect.poll(() => page.evaluate(() => window.gw.host.chartIndex())).toBe(1);
+    await expect(trigger(page)).toBeVisible();
     const sent = await page.locator('body').getAttribute('data-sent');
     await page.clock.runFor(11000);
     await expect(page.locator('body')).toHaveAttribute('data-sent', sent!);

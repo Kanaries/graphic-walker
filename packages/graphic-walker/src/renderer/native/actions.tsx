@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { DotsHorizontalIcon } from '@radix-ui/react-icons';
 import { useTranslation } from 'react-i18next';
-import type { WorksheetHandle, WorksheetSpec } from '@kanaries/worksheet-renderer';
+import { WorksheetExportError, type WorksheetHandle, type WorksheetSpec } from '@kanaries/worksheet-renderer';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../components/ui/dropdown-menu';
@@ -21,13 +21,17 @@ const labels = {
     send: 'Send chart and open',
     cancel: 'Cancel',
     error: 'Chart action failed',
+    pending: 'Wait for the worksheet query to finish.',
+    pngSize: 'The worksheet is too large for an image. Filter it first, or export SVG.',
+    vectorSize: 'Full export is too large. Filter the worksheet first.',
+    closed: 'The connection to Vega Editor closed before the chart was received.',
     timeout: 'Vega Editor did not respond. Check your connection and try again.',
     unavailable: 'Could not open Vega Editor. Check that pop-ups are allowed and try again.',
 };
 
 // Vega Editor acknowledges the spec once its listener is ready. Stop on acknowledgement,
 // timeout, a closed tab or an unmounted chart. Only the confirmation button starts a transfer.
-function openEditor(spec: string, renderer: Renderer, failed: (reason?: 'unavailable' | 'timeout') => void) {
+function openEditor(spec: string, renderer: Renderer, failed: (reason?: 'unavailable' | 'timeout' | 'closed') => void) {
     const url = new URL('https://vega.github.io/editor/');
     const editor = window.open(url.href, '_blank');
     if (!editor) {
@@ -43,7 +47,11 @@ function openEditor(spec: string, renderer: Renderer, failed: (reason?: 'unavail
     };
     let attempts = 0;
     const timer = window.setInterval(() => {
-        if (editor.closed) return stop();
+        if (editor.closed) {
+            stop();
+            failed('closed');
+            return;
+        }
         if (attempts++ >= 40) {
             stop();
             failed('timeout');
@@ -84,14 +92,14 @@ export function WorksheetActions({ sheet, spec, renderer }: { sheet: RefObject<W
                 setPanel({ kind: action, json: JSON.stringify(source, null, action === 'editor' ? undefined : 2) });
             }
         } catch (error) {
-            setPanel({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
+            setPanel({ kind: 'error', message: error instanceof WorksheetExportError ? label(error.code) : error instanceof Error ? error.message : String(error) });
         }
     };
     const send = () => {
         if (panel?.kind !== 'editor') return;
         setPanel(undefined);
         cancel.current?.();
-        const failed = (reason: 'unavailable' | 'timeout' = 'unavailable') => setPanel({ kind: 'error', message: label(reason) });
+        const failed = (reason: 'unavailable' | 'timeout' | 'closed' = 'unavailable') => setPanel({ kind: 'error', message: label(reason) });
         try {
             cancel.current = openEditor(panel.json, renderer, failed);
         } catch {
