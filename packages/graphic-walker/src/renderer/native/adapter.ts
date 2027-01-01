@@ -69,7 +69,7 @@ function sizeRange(mark: WorksheetSpec['mark'], zero: boolean): [number, number]
  *   member when nominal or ordinal, a linear axis when quantitative, a time axis when temporal.
  *
  * Two mark types read the shelves differently. A pie has no axes: every dimension on rows and
- * columns is a header, one pie is drawn per cell, and the angle shelf places its slices.
+ * columns is a header, one pie is drawn per cell, and the angle shelf places its slices. A radius alone sizes concentric rings.
  * A box plot takes observations from one continuous axis. The other groups the boxes.
  */
 export function chartToWorksheet(chart: IChart): AdaptedChart {
@@ -100,6 +100,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.', message: { key: 'map' } });
     const headersOnly = geom === 'arc';
     const bars = geom === 'bar' || (geom === 'auto' && aggregated && (encodings.rows.some(isMeasure) || encodings.columns.some(isMeasure)));
+    const all = shelves.flatMap(shelf => shown.has(shelf) ? encodings[shelf] : []);
     // A date paired with a numeric dimension groups distinct tuples in aggregate
     // mode. A raw numeric measure at the same positions needs every observation.
     const groupedAxes = aggregated && (geom === 'bar' || geom === 'area') && !encodings.rows.some(isMeasure) && !encodings.columns.some(isMeasure);
@@ -145,7 +146,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // but the magnitude of that value determines the angular span.
         if (id === 'angle') {
             if ((defined.get(f.fid) ?? f).expression?.op === 'bin') return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', scale: 'bin' });
-            if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous' });
+            if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true });
         }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
         // A histogram uses the actual bin edges. The same field on a header or color still names discrete members.
@@ -195,6 +196,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const columns = shelf('column', encodings.columns);
     if ('error' in columns) return result(columns);
 
+    const noAxes = rows.expr.kind === 'empty' && columns.expr.kind === 'empty';
     let color: string | undefined;
     if (encodings.color[0]) {
         const made = instance('color', encodings.color[0], 'encoding');
@@ -221,7 +223,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (geom === 'auto') {
         // The editor's automatic choice: two value axes make a scatter; one makes a line along a date,
         // otherwise bars, or ticks when every record is drawn; none makes a table of text or colored cells.
-        if (rows.measures && columns.measures) mark = 'point';
+        if (noAxes) mark = encodings.shape.length ? 'point' : aggregated ? 'bar' : 'tick';
+        else if (rows.measures && columns.measures) mark = 'point';
         else if (rows.measures || columns.measures) mark = (rows.measures ? columns : rows).terminal?.scale === 'time' ? 'line' : aggregated ? 'bar' : 'tick';
         else mark = encodings.text[0] ? 'text' : color && instances[color].display === 'continuous' ? 'rect' : 'point';
     }
@@ -235,7 +238,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         text = made.id;
     }
     const channels: { size?: string; opacity?: string; shape?: string } = {};
-    const unsized = mark === 'area' || mark === 'arc';
+    const unsized = (mark === 'area' && !noAxes) || mark === 'arc';
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
@@ -254,6 +257,16 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const made = instance('angle', encodings.theta[0], 'encoding');
         if ('error' in made) return result(made);
         angle = made.id;
+    }
+
+    let radius: string | undefined;
+    if (mark === 'arc' && encodings.radius[0]) {
+        if (angle || !isMeasure(encodings.radius[0])) notes.push('Not drawn yet: radius.');
+        else {
+            const made = instance('radius', encodings.radius[0], 'encoding');
+            if ('error' in made) return result(made);
+            radius = made.id;
+        }
     }
 
     // Use active instances, including Size and Angle. A stale virtual field on
@@ -286,11 +299,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         fold = { key: MEA_KEY_ID, value: MEA_VAL_ID, fields };
     }
 
-    // A chart with nothing on its shelves is not at fault. The editor leaves the chart area blank for it.
-    const empty = rows.expr.kind === 'empty' && columns.expr.kind === 'empty';
-    if (empty && !(mark === 'arc' && (angle || color))) return result({ error: 'There is nothing on rows or columns to draw yet.', empty: true });
-
-    if (shown.has('radius') && encodings.radius.length) notes.push('Not drawn yet: radius.');
+    // An empty pair of axes still gives the other encodings a cell to draw in.
+    // Unsupported pills on a visible shelf should show their reason, even when they stand alone.
+    if (!used.length) {
+        if (all.length) return result({ error: notes.join(' ') });
+        return result({ error: 'There is nothing on rows or columns to draw yet.', empty: true });
+    }
     // The editor's sort orders a dimension by the measure across from it, the first one where there are
     // several, as Tableau's toolbar sort takes the leftmost. Each parent header is ordered on its own.
     // A measure that is drawn per record still orders the members by one number per member: its sum,
@@ -319,7 +333,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (!own.sorted.length) continue;
         const candidates = [
             other.values[0], own.values[0],
-            angle && instances[angle].display === 'continuous' ? instances[angle] : undefined,
+            angle && !instances[angle].dimension && instances[angle].display === 'continuous' ? instances[angle] : undefined,
             text && instances[text].display === 'continuous' && isMeasure(encodings.text[0]) ? instances[text] : undefined,
             color && instances[color].display === 'continuous' ? instances[color] : undefined,
         ];
@@ -374,7 +388,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         rows: rows.expr, columns: columns.expr,
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
-        mark, color, detail, text, angle, ...channels,
+        mark, color, detail, text, angle, radius, ...channels,
         ...(fold ? { fold } : {}),
         // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.
         stack: geom === 'trail' || layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,

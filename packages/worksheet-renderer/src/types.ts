@@ -104,9 +104,11 @@ export interface WorksheetSpec {
     /**
      * A number sizes a slice. A category gives one sector per distinct member,
      * a date sets the angle from the origin, and a bin sets both bounds.
-     * Without angle every record gets the same share.
+     * Without angle or radius every record gets the same share.
      */
     angle?: string;
+    /** A measure on radius alone stacks records as concentric rings, or discs when stack is false. */
+    radius?: string;
     /**
      * The value written by text marks; without it a text mark shows the measure it is positioned
      * by. On a box plot it sets the observation grain like detail. On other marks it is a label
@@ -310,7 +312,8 @@ export interface PaneMark {
     column: number;
     /**
      * Value interval on the continuous axis. NaN when the record has no value.
-     * For an arc, the slice as shares of a full turn. For a box, the whisker ends.
+     * For an arc, shares of a full turn, or of the radial span when only radius is set.
+     * For a box, the whisker ends.
      */
     start: number;
     end: number;

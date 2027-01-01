@@ -62,6 +62,14 @@ function slice(radius: number, start: number, end: number): string {
     if (end - start > 1 - 1e-9) return `M${point(0)}${arc(.5, false)}${arc(1, false)}Z`;
     return `M0,0L${point(start)}${arc(end, end - start > .5)}Z`;
 }
+// The inner circle winds the other way, leaving the previous records visible and selectable.
+function ring(inner: number, outer: number): string {
+    if (inner === outer) return 'M0,0Z';
+    const disc = slice(outer, 0, 1);
+    if (!inner) return disc;
+    const arc = `A${inner},${inner} 0 0 0`;
+    return `${disc}M0,-${inner}${arc} 0,${inner}${arc} 0,-${inner}Z`;
+}
 export interface SceneState {
     /** Selection ids. While any is set, every other mark is dimmed. */
     selected?: ReadonlySet<string>;
@@ -151,6 +159,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const textField = spec.mark === 'text' && spec.text ? spec.instances[spec.text] : undefined;
     // On other marks the text field is a label next to the mark. A box stands for many records and gets none.
     const labelField = spec.mark !== 'text' && spec.mark !== 'boxplot' && spec.text ? spec.instances[spec.text] : undefined;
+    const polarField = spec.mark === 'arc' ? spec.angle ?? spec.radius : undefined;
     const angleField = spec.mark === 'arc' && spec.angle ? spec.instances[spec.angle] : undefined;
     const angleIsPosition = positionedAngle(angleField);
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
@@ -164,7 +173,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const min = low < step ? low : low * step / high;
         return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
     };
-    const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, angleField?.id, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
+    const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, polarField, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
     const isTrail = spec.mark === 'trail';
     // A trail can vary in width, but a single filled path has one color and opacity.
     // Group both channels by their returned values, including aggregate aliases.
@@ -251,7 +260,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value, format.tooltipNumber)}`;
         const endpoint = normalizedAxis(spec, xField, yField);
         const lengthAxis = endpoint ?? valueAxis(spec.mark, xField, yField);
-        const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea || isTrail;
+        const noAxes = !xField && !yField;
+        const isLine = spec.mark === 'line' && !noAxes, isArea = spec.mark === 'area' && !noAxes, joined = isLine || isArea || isTrail;
         // A line runs along x unless x is the only value axis. An area runs across its value axis.
         const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && xContinuous && !yContinuous;
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
@@ -430,6 +440,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (fade < 1) extra.opacity = fade;
             if (spec.mark === 'arc') {
                 const radius = Math.max(4, Math.min(columnLeaf.size, rowLeaf.size) / 2 - 10);
+                if (spec.radius) {
+                    const inner = radius * mark.start, outer = radius * mark.end;
+                    items.push({ kind: 'shape', layer: 'body', x, y, path: ring(inner, outer), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
+                    if (label && outer - inner >= 12) write(label, labelWidth, [{ x, y: y - (inner + outer) / 2 + 4, align: 'center', fill: inkOn(color) }]);
+                    continue;
+                }
                 // A positioned sector can be shared by several records. Its width is not a data share.
                 if (!angleIsPosition) {
                     const shareLabel = mark.magnitudeTotal === undefined ? words.share
@@ -498,10 +514,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A tick is a short line across its value axis. Between two value axes it stands upright.
                 const length = (leafSize: number, continuous: boolean) => sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
                     : (continuous ? 14 : Math.max(3, leafSize * metrics.barFill)) * (sized ? thicknessShare(sizeLevel) : 1);
-                if (xContinuous) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
+                const upright = xContinuous || noAxes;
+                if (upright) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
                 else { const w = length(columnLeaf.size, false); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
-                if (label) write(label, labelWidth, xContinuous ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
-            } else if (spec.mark === 'bar' && !lengthAxis) {
+                if (label) write(label, labelWidth, upright ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
+            } else if (spec.mark === 'bar' && !noAxes && !lengthAxis) {
                 if (xContinuous && yContinuous) {
                     // Bins occupy their own interval. Dates extend from their domain minimum.
                     const originX = px(columnLeaf, (columnLeaf.scale!.full ?? columnLeaf.scale!.domain)[0]);
@@ -526,7 +543,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const width = extent(columnLeaf.size, !!xField, xContinuous, !yContinuous);
                 const height = extent(rowLeaf.size, !!yField, yContinuous, !xField);
                 cellsToPaint.push({ x, y, width, height, color, label, labelWidth, extra });
-            } else if (spec.mark === 'bar') {
+            } else if (spec.mark === 'bar' && !noAxes) {
                 if (!Number.isFinite(mark.start) || !Number.isFinite(mark.end)) continue;
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
                 // A thickness set in px may not spill over the member's own step.
@@ -595,7 +612,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const cell = !xContinuous && !yContinuous;
                 const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
-                text('body', x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown, { align: 'center', fill: colorField ? color : ink.text, fontSize, ...extra });
+                const list = noAxes && (f?.display === 'discrete' || columnLeaf.size > bodyRight - left);
+                text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown,
+                    { align: list ? 'left' : 'center', fill: colorField ? color : ink.text, fontSize, ...extra });
+            } else if (noAxes && (spec.mark === 'rect' || spec.mark === 'bar' || spec.mark === 'area')) {
+                // Every record shares this centre. Paint the widest cells first
+                // so smaller records can still be selected and labelled.
+                const side = (step: number) => sized && sizeRange ? fitSize(step, sizeLevel)
+                    : (step - 1) * (sized ? .3 + .7 * sizeLevel : 1);
+                cellsToPaint.push({ x, y, width: side(columnLeaf.size), height: side(rowLeaf.size), color, label, labelWidth, extra });
             } else if (spec.mark === 'rect') {
                 // A cell mark fills its member step; on a value axis it stays a small square.
                 // Sized cells keep their place in the grid and shrink towards their center.
@@ -612,7 +637,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
                 if (label) write(label, labelWidth, [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]);
             } else {
-                const area = !sized ? 44 : sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) : pointArea(sizeLevel), reach = Math.sqrt(area / Math.PI) + 3;
+                // With no axis a line becomes a dot. The line range specifies
+                // its diameter, while a point range measures area.
+                const area = !sized ? 44 : noAxes && spec.mark === 'line' && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) ** 2
+                    : sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) : pointArea(sizeLevel);
+                const reach = Math.sqrt(area / Math.PI) + 3;
                 // A point is hollow, with a transparent fill so the inside still takes the pointer. A circle is filled.
                 items.push(spec.mark === 'point' && !ink.pointFilled ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: ink.pointStrokeWidth ?? 1.5, ...extra }
                     : { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: color, ...extra });

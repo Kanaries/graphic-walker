@@ -32,6 +32,7 @@ export function normalizedAxis(spec: WorksheetSpec, x?: FieldInstance, y?: Field
 export function stackMode(plan: Plan, x?: AxisBranch['position'], y?: AxisBranch['position']): false | 'stack' | 'normalize' | 'center' {
     const { mark, stack } = plan.spec;
     if ((mark !== 'bar' && mark !== 'area') || stack === false) return false;
+    if (plan.spec.rows.kind === 'empty' && plan.spec.columns.kind === 'empty') return false;
     // On continuous axes a non-linear length scale draws independent intervals.
     // Keep the existing pile and totals for two raw numbers on a bar chart.
     if (x?.display === 'continuous' && y?.display === 'continuous' && !isRawNumericBar(mark, x, y)) {
@@ -133,22 +134,26 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // a percentage. The scene uses the original positions of the record.
     if ((plan.spec.mark === 'bar' || plan.spec.mark === 'area') && !axis) return sorted.map(item => ({ ...place(item), start: 0, end: 0 }));
     if (plan.spec.mark === 'arc') {
-        // Like a signed bar stack, the two sides grow away from zero. The
-        // negative extent determines where zero falls on a full turn.
-        const angle = plan.spec.angle ? plan.spec.instances[plan.spec.angle] : undefined;
+        // The signed stack runs around a pie or outwards across a set of rings.
+        // Its negative extent determines where zero falls on that scale.
+        const id = plan.spec.angle ?? plan.spec.radius;
+        const field = id ? plan.spec.instances[id] : undefined;
+        const stacked = !plan.spec.radius || plan.spec.stack !== false;
         const magnitudeOnly = plan.spec.stack === 'normalize' || plan.spec.stack === 'center';
         const totals = new Map<string, { positive: number; negative: number; up: number; down: number }>();
         const slices = sorted.map(item => {
             const key = JSON.stringify([item.row, item.column]);
-            const value = angle ? positionValue(angle, item.record) : 1;
+            const value = field ? positionValue(field, item.record) : 1;
             const total = totals.get(key) ?? { positive: 0, negative: 0, up: 0, down: 0 };
             if (Number.isFinite(value)) {
-                if (value < 0) total.negative -= value;
-                else total.positive += value;
+                if (value < 0) total.negative = stacked ? total.negative - value : Math.max(total.negative, -value);
+                else total.positive = stacked ? total.positive + value : Math.max(total.positive, value);
             }
             totals.set(key, total);
             return { item, value, total };
         });
+        // When discs overlap, leave the outer part of each larger disc visible.
+        if (!stacked) slices.sort((a, b) => Math.abs(b.value || 0) - Math.abs(a.value || 0));
         return slices.map(({ item, value, total }) => {
             if (!Number.isFinite(value)) return { ...place(item), start: NaN, end: NaN };
             const span = total.positive + total.negative;
@@ -156,8 +161,9 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
             if (!span) return { ...place(item), start: .5, end: .5, magnitudeTotal: 0 };
             const zero = magnitudeOnly ? 0 : total.negative;
             const side = value < 0 && !magnitudeOnly ? 'down' : 'up';
-            const from = zero + total[side];
-            total[side] += magnitudeOnly ? Math.abs(value) : value;
+            const offset = stacked ? total[side] : 0;
+            const from = zero + offset;
+            total[side] = offset + (magnitudeOnly ? Math.abs(value) : value);
             const to = zero + total[side];
             return { ...place(item), start: Math.min(from, to) / span, end: Math.max(from, to) / span,
                 ...(total.negative ? { magnitudeTotal: span } : {}) };
@@ -597,6 +603,9 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const rowDrafts = new Map<string, LeafDraft>();
     const columnDrafts = new Map<string, LeafDraft>();
     const cells = new Map<string, { row: string; column: string; items: CellItem[] }>();
+    // Text with no position reads as a list. Give each result a line in query order
+    // without adding a field to the query, headers or selection predicates.
+    const list = spec.mark === 'text' && spec.rows.kind === 'empty' && spec.columns.kind === 'empty';
     for (const binding of plan.bindings) {
         const x = binding.column.position, y = binding.row.position;
         const observation = spec.mark === 'boxplot' ? (valueAxis(spec.mark, x, y) === 'x' ? x : y) : undefined;
@@ -618,6 +627,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
                 continue;
             }
             const row = draft('row', binding.row, record);
+            if (list) row.id += ':' + rowDrafts.size;
             const column = draft('column', binding.column, record);
             if (!rowDrafts.has(row.id)) rowDrafts.set(row.id, row);
             if (!columnDrafts.has(column.id)) columnDrafts.set(column.id, column);
@@ -658,6 +668,24 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         return ra !== undefined && rb !== undefined ? ra - rb : ra !== undefined ? -1 : rb !== undefined ? 1 : compareValue(a, b);
     };
     const sizes = leafSizes(spec);
+    // Give a standalone value enough room for the actual formatted label in
+    // the full export as well as the scrolling viewport. Respect explicit widths.
+    if (list && spec.text) {
+        const f = spec.instances[spec.text];
+        const font = spec.size ? Math.max(24, ...(spec.scales?.size?.range ?? [])) : metrics.fontSize;
+        if (spec.band?.height === undefined) sizes.row.band = Math.max(sizes.row.band, Math.ceil(font * 1.2) + 4);
+        // Keep a long paragraph from stretching the whole list past image
+        // limits. The original value stays in the tooltip and source records.
+        const maxListWidth = 1024;
+        if (spec.band?.width === undefined) for (const cell of cells.values()) for (const { record } of cell.items) {
+            if (sizes.column.band >= maxListWidth) break;
+            const value = record[resultKey(f)];
+            if (value == null) continue;
+            const label = f.display === 'continuous' && typeof value === 'number'
+                ? format.number(value) : memberLabel(f, value as Value, format);
+            sizes.column.band = Math.max(sizes.column.band, Math.min(maxListWidth, Math.ceil(textWidth(label, font)) + 10));
+        }
+    }
     const rows = buildAxis('row', rowDrafts.values(), compare, sizes.row, spec.instances);
     const columns = buildAxis('column', columnDrafts.values(), compare, sizes.column, spec.instances);
     const rowIndex = new Map(rows.leaves.map(leaf => [leaf.id, leaf.index]));
