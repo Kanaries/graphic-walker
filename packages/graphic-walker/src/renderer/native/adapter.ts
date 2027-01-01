@@ -43,6 +43,18 @@ const marks: Record<string, WorksheetSpec['mark'] | undefined> = {
 const isMeasure = (f: IViewField) => f.analyticType === 'measure';
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
+// The saved Vega charts use a 20 px default step. A point's size is its area,
+// a bar uses the step minus one pixel, and a line uses a stroke width.
+// Only fill in a missing endpoint when the user supplied the other one.
+function sizeRange(mark: WorksheetSpec['mark'], zero: boolean): [number, number] {
+    switch (mark) {
+        case 'bar': case 'tick': case 'boxplot': return [zero ? 0 : 2, 19];
+        case 'line': return [zero ? 0 : 1, 4];
+        case 'text': return [zero ? 0 : 8, 40];
+        default: return [zero ? 0 : 9, 19 ** 2];
+    }
+}
+
 /**
  * Maps a stored chart to the worksheet renderer's input. The chart stays the source of
  * truth; nothing here is saved.
@@ -320,7 +332,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (set?.type && set.type !== 'linear' && (!channel || set.type !== 'pow')) options.type = set.type;
         if (isNumber(set?.domainMin)) options.min = set!.domainMin;
         if (isNumber(set?.domainMax)) options.max = set!.domainMax;
-        if (channel && to !== 'color' && isNumber(set?.rangeMin) && isNumber(set?.rangeMax)) options.range = [set!.rangeMin!, set!.rangeMax!];
+        if ((to === 'size' || to === 'opacity') && set && (isNumber(set.rangeMin) || isNumber(set.rangeMax))) {
+            const zero = continuous(id) && options.type !== 'log' && (!id || instances[id].scale !== 'time');
+            const [min, max] = to === 'opacity' ? [0.3, 0.8] : sizeRange(mark, zero);
+            options.range = [isNumber(set.rangeMin) ? set.rangeMin : min, isNumber(set.rangeMax) ? set.rangeMax : max];
+        }
         if (channel && Object.keys(options).length && id && !continuous(id)) {
             // A dimension has members, not a range; only what the levels turn into applies to it.
             if (options.type || options.min !== undefined || options.max !== undefined) notes.push(`The ${to} scale type and domain apply to a measure, not to a dimension.`);
