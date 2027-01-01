@@ -74,11 +74,11 @@ describe('aggregate expressions', () => {
             for (const column of ['__ws_columnm0', '__ws_color', '__ws_text', '__ws_size']) expect(record[column]).toBeCloseTo(value, 10);
             expect(record.__ws_columnm1).toBe(sales);
         }
-        // Tooltips name the expression once and the plain measure next to it, in both panes; labels write the same number.
+        // Tooltips keep the precision of the expression in both panes. The marks use compact labels.
         const scene = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
         const tips = scene.items.filter((p) => p.selection?.values.Region === 'East' && p.tooltip).map((p) => p.tooltip!);
         // A mark names the fields of its own pane: the bar on the Ratio axis the ratio, the bar on the Sales axis both.
-        expect([...new Set(tips)].sort()).toEqual(['Region: East\nRatio: 2.76', 'Region: East\nsum(Sales): 47\nRatio: 2.76']);
+        expect([...new Set(tips)].sort()).toEqual(['Region: East\nRatio: 2.76470588235', 'Region: East\nsum(Sales): 47\nRatio: 2.76470588235']);
         expect(scene.items.some((p) => p.kind === 'text' && p.text === '2.76')).toBe(true);
         // The exported table holds what the marks were drawn from.
         expect(csv).toHaveLength(1);

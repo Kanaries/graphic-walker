@@ -18,9 +18,14 @@ export function positionValue(field: FieldInstance, record: Row): number {
 export function fieldTime(field: FieldInstance, raw: unknown): number {
     const offset = field.timeOffset ?? 0;
     const ms = timeValue(raw);
-    if (typeof offset === 'number') return ms + offset;
-    if (offset === 'local') return ms - new Date(ms).getTimezoneOffset() * 60000;
-    return ms + (typeof raw !== 'string' ? offset.epoch : /^\d{4}(-\d{2}(-\d{2})?)?$/.test(raw.trim()) ? offset.date : offset.dateTime);
+    const shift = typeof offset === 'number' ? offset : offset === 'local' ? -new Date(ms).getTimezoneOffset() * 60000
+        : typeof raw !== 'string' ? offset.epoch : /^\d{4}(-\d{2}(-\d{2})?)?$/.test(raw.trim()) ? offset.date : offset.dateTime;
+    const at = ms + shift;
+    if (field.timeUnit !== 'iso_year') return at;
+    // Graphic Walker stores the ISO year number as January 1 in display time.
+    // Map that key to its actual first Monday, preserving the original value in the record.
+    const date = new Date(at);
+    return date.getUTCMonth() === 0 && date.getUTCDate() === 1 ? isoYearStart(date.getUTCFullYear()) : at;
 }
 
 const second = 1000, minute = 60 * second, hour = 60 * minute, day = 24 * hour;
@@ -44,6 +49,38 @@ function isoWeek(ms: number): [number, number] {
     const year = new Date(thursday).getUTCFullYear();
     return [year, 1 + Math.round((thursday - Date.UTC(year, 0, 4)) / (7 * day))];
 }
+function isoYearStart(year: number) {
+    const jan4 = Date.UTC(year, 0, 4);
+    return jan4 - (new Date(jan4).getUTCDay() + 6) % 7 * day;
+}
+
+// Use an integer period index so zooming over years of seconds takes work
+// proportional to the display size. Both angle spans and ticks use these boundaries.
+const duration = { week: 7 * day, iso_week: 7 * day, day, hour, minute, second };
+const origin = (unit: TimeUnit) => unit === 'week' ? 3 * day : unit === 'iso_week' ? 4 * day : 0;
+function periodIndex(ms: number, unit: TimeUnit): number {
+    const date = new Date(ms);
+    switch (unit) {
+        case 'iso_year': return isoWeek(ms)[0];
+        case 'year': return date.getUTCFullYear();
+        case 'quarter': return date.getUTCFullYear() * 4 + Math.floor(date.getUTCMonth() / 3);
+        case 'month': return date.getUTCFullYear() * 12 + date.getUTCMonth();
+        default: return Math.floor((ms - origin(unit)) / duration[unit]);
+    }
+}
+function periodStart(index: number, unit: TimeUnit): number {
+    switch (unit) {
+        case 'iso_year': return isoYearStart(index);
+        case 'year': return Date.UTC(index, 0, 1);
+        case 'quarter': return Date.UTC(1970, index * 3 - 1970 * 12, 1);
+        case 'month': return Date.UTC(1970, index - 1970 * 12, 1);
+        default: return index * duration[unit] + origin(unit);
+    }
+}
+export function periodEnd(ms: number, unit: TimeUnit): number {
+    return periodStart(periodIndex(ms, unit) + 1, unit);
+}
+
 /** The name of the calendar period that starts at `ms`, such as 2024, 2024 Q3 or 2024-07. The same in every language. */
 export function formatPeriod(ms: number, unit: TimeUnit): string {
     if (!Number.isFinite(ms)) return '';
@@ -52,12 +89,27 @@ export function formatPeriod(ms: number, unit: TimeUnit): string {
         case 'year': return String(year);
         case 'quarter': return `${year} Q${Math.floor(date.getUTCMonth() / 3) + 1}`;
         case 'month': return `${year}-${two(date.getUTCMonth() + 1)}`;
-        case 'week': case 'day': return ymd;
+        case 'week': {
+            // Sunday starts week 01. Days preceding the first Sunday belong to week 00.
+            const days = (Date.UTC(year, date.getUTCMonth(), date.getUTCDate()) - Date.UTC(year, 0, 1)) / day;
+            return `${year} W${two(Math.floor((days + 7 - date.getUTCDay()) / 7))}`;
+        }
+        case 'day': return ymd;
         case 'hour': case 'minute': return `${ymd} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}`;
         case 'second': return `${ymd} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}`;
         case 'iso_year': return String(isoWeek(ms)[0]);
         case 'iso_week': { const [isoYear, week] = isoWeek(ms); return `${isoYear} W${two(week)}`; }
     }
+}
+/** Label a timestamp already shifted into the display zone by fieldTime. */
+export function timeLabel(ms: number, unit: TimeUnit | undefined, format: Format = resolveFormats()): string {
+    if (unit === 'iso_year') {
+        // Keep the first Monday for positions. January 4 is always in the named
+        // year under both the Gregorian (%Y) and ISO (%G) calendar conventions.
+        const year = isoWeek(ms)[0];
+        return format.time(Date.UTC(year, 0, 4), String(year));
+    }
+    return format.time(ms, unit ? formatPeriod(ms, unit) : undefined);
 }
 /**
  * What a member of a discrete field is called. A member of a time field is named after its
@@ -68,14 +120,32 @@ export function memberLabel(field: FieldInstance | undefined, value: Value, form
     if (isRange(value)) return value.map(format.number).join(' – ');
     if (field?.scale !== 'time') return displayValue(value);
     const ms = fieldTime(field, value);
-    return (field.timeUnit ? formatPeriod(ms, field.timeUnit) : format.time(ms)) || displayValue(value);
+    if (!Number.isFinite(ms)) return field.display === 'continuous' ? format.words.missing : displayValue(value);
+    return timeLabel(ms, field.timeUnit, format);
 }
 
 /** Calendar ticks for a time range. The domain stays the data range, like tickScale. */
-export function timeScale(min: number, max: number, pixels: number, gap: number, format: Format = resolveFormats()): AxisScale {
+export function timeScale(min: number, max: number, pixels: number, gap: number, format: Format = resolveFormats(), unit?: TimeUnit): AxisScale {
+    if (min > max) {
+        const scale = timeScale(max, min, pixels, gap, format, unit);
+        return { domain: [min, max], ticks: scale.ticks.reverse(), labels: scale.labels?.reverse() };
+    }
     const formats = format.date;
-    if (min === max) { min -= day / 2; max += day / 2; }
+    const domain: [number, number] = min === max
+        ? [Math.max(-8.64e15, min - day / 2), Math.min(8.64e15, max + day / 2)] : [min, max];
     const wanted = Math.max(2, Math.floor(pixels / gap));
+    if (unit) {
+        let first = periodIndex(min, unit);
+        if (periodStart(first, unit) < min) first++;
+        const last = periodIndex(max, unit);
+        const step = Math.max(1, Math.ceil((last - first) / (wanted - 1)));
+        const ticks: number[] = [];
+        for (let i = first; i <= last; i += step) ticks.push(periodStart(i, unit));
+        if (!ticks.length) ticks.push(min);
+        const labels = ticks.map(t => format.timeTicks ? timeLabel(t, unit, format) : formatPeriod(t, unit));
+        return { domain, ticks, labels };
+    }
+    [min, max] = domain;
     // The spacing whose tick count is closest to the wanted one, compared as a ratio like the linear ticks.
     const distance = (size: number) => Math.abs(Math.log((max - min) / size / wanted));
     const spacing = spacings.reduce((best, next) => distance(next.size) < distance(best.size) ? next : best);
@@ -84,14 +154,21 @@ export function timeScale(min: number, max: number, pixels: number, gap: number,
         const months = spacing.unit === 'year' ? spacing.count * 12 : spacing.count;
         const start = new Date(min);
         let index = Math.ceil((start.getUTCFullYear() * 12 + start.getUTCMonth()) / months) * months;
-        if (Date.UTC(Math.floor(index / 12), index % 12, 1) < min) index += months;
-        for (let t = Date.UTC(Math.floor(index / 12), index % 12, 1); t <= max; index += months, t = Date.UTC(Math.floor(index / 12), index % 12, 1)) ticks.push(t);
+        // Date.UTC maps years 0 to 99 into the 1900s. Months before the epoch
+        // also need a non-negative month within the floor-divided year.
+        const monthStart = (month: number) => {
+            const year = Math.floor(month / 12);
+            return new Date(0).setUTCFullYear(year, month - year * 12, 1);
+        };
+        if (monthStart(index) < min) index += months;
+        for (let t = monthStart(index); t <= max; index += months, t = monthStart(index)) ticks.push(t);
     } else {
         // Weeks start on Monday; the epoch was a Thursday.
         const shift = spacing.unit === 'week' ? 4 * day : 0;
         for (let t = Math.ceil((min - shift) / spacing.size) * spacing.size + shift; t <= max; t += spacing.size) ticks.push(t);
     }
     const labels = ticks.map((t, i) => {
+        if (format.timeTicks) return format.time(t);
         const date = new Date(t);
         if (spacing.unit === 'year') return formats.year(t);
         // The year shows where it changes, and on the first tick so a range inside one year still names it.

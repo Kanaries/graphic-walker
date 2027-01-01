@@ -1,10 +1,11 @@
+import { angleDomain, compareAngle, positionedAngle, type AnglePosition } from './angle';
 import { compareValue, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
-import { memberLabel, positionValue, timeScale } from './time';
-import { branchFields, isRawNumericBar, valueAxis } from './compiler';
-import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
+import { fieldTime, memberLabel, positionValue, timeScale } from './time';
+import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
+import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
@@ -48,10 +49,36 @@ const quantile = (sorted: number[], p: number) => {
     return sorted[i] + (sorted[Math.min(i + 1, sorted.length - 1)] - sorted[i]) * (at - i);
 };
 
+// A visual channel separates boxes even when its values are continuous. Detail and
+// text affect the observations returned by the query, not the grouping of those observations.
+function boxChannels(spec: WorksheetSpec) {
+    return [spec.color, spec.size, spec.opacity].filter((id): id is string => Boolean(id)).map(id => spec.instances[id]);
+}
+
+function boxMembers(row: AxisBranch, column: AxisBranch) {
+    const axis = valueAxis('boxplot', column.position, row.position);
+    return [...(axis === 'y' ? row.facets : branchFields(row)), ...(axis === 'x' ? column.facets : branchFields(column))];
+}
+
+export function boxFields(spec: WorksheetSpec, row: AxisBranch, column: AxisBranch) {
+    return [...boxMembers(row, column), ...boxChannels(spec)];
+}
+
+const boxKey = (fields: FieldInstance[], record: Row) => JSON.stringify(fields.map(f => typed(record[resultKey(f)])));
+
+function compareSeries(fields: FieldInstance[], a: Row, b: Row) {
+    for (const f of fields) {
+        const key = resultKey(f), cmp = compareValue(a[key], b[key]);
+        if (cmp) return cmp;
+    }
+    return 0;
+}
+
 // Orders the records of one pane by series and gives each its interval on the measure axis.
 // Stacking accumulates per member, positive and negative values apart.
-// slots places the members of the color field side by side inside a member step; box plots use it.
-function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: Map<string, number>): PaneMark[] {
+// A shared slot map keeps categorical boxes in the same position across members.
+function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: WorksheetModel['boxSlots'], angleAt?: AnglePosition): PaneMark[] {
+    if (angleAt) return items.map(({ record, row, column }) => ({ record, row: rowIndex.get(row)!, column: columnIndex.get(column)!, ...angleAt(record) }));
     const x = columnBranch.position;
     const y = rowBranch.position;
     const endpoint = normalizedAxis(plan.spec, x, y);
@@ -60,27 +87,33 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Bars placed along a continuous field stack per position, not per pane.
     const other = axis === 'x' ? y : x;
     const along = other?.display === 'continuous' ? other : undefined;
-    // Only dimensions split a pane into series. A measure on color tints the marks without dividing them.
-    const series = [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
-        .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
+    const series = plan.spec.mark === 'boxplot' ? slots?.fields ?? boxChannels(plan.spec)
+        : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.mark === 'trail' ? undefined : plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
+            .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
     const mode = endpoint ? 'normalize' : stackMode(plan, x, y);
     const rawBar = isRawNumericBar(plan.spec.mark, x, y);
     // Preserve the existing order for raw numeric bars and for an aggregate
     // plotted against a dimension. Other continuous stacks start at the last color.
     const topFirst = mode && along && axis === 'y' && !rawBar && (x?.aggregate || !y?.aggregate);
     const color = plan.spec.color && plan.spec.instances[plan.spec.color].field;
+    const aggregateBar = isAggregateNumericBar(plan.spec.mark, x, y);
+    const stackedBar = aggregateBar && mode;
     // The first series is drawn at the top of a vertical stack or at the left
     // of a horizontal one. Preserve input order within equal series. Quantitative
     // visual channels can order endpoints without splitting the line itself.
-    const order = endpoint ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
-        .filter((id): id is string => Boolean(id)).map(id => resultKey(plan.spec.instances[id])) : series.map(f => f.field);
+    // Unencoded Details are a grouping key only. At equal visual keys, keep
+    // the query order rather than sorting those records by their names.
+    const order = endpoint || stackedBar ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
+        .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id])
+        .filter(f => !stackedBar || !f.aggregate).map(resultKey) : topFirst ? series.map(f => f.field) : [];
     // Details can distinguish two lines with otherwise identical encodings.
     // Use those series fields to break ties consistently at each position.
     if (endpoint) for (const f of series) if (!order.includes(f.field)) order.push(f.field);
     const sorted = [...items].sort((a, b) => {
+        if (!endpoint && !stackedBar && !topFirst) return compareSeries(series, a.record, b.record);
         for (const key of order) {
             const cmp = compareValue(a.record[key], b.record[key]);
-            if (cmp) return endpoint === 'y' || (topFirst && key === color) ? -cmp : cmp;
+            if (cmp) return endpoint === 'y' || stackedBar || (topFirst && key === color) ? -cmp : cmp;
         }
         return 0;
     });
@@ -131,29 +164,37 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         });
     }
     if (plan.spec.mark === 'boxplot') {
-        // One box per member and color. Detail fields only decide what one record is.
-        const color = series.find(f => f.id === plan.spec.color);
-        const kept = [...branchFields(rowBranch), ...branchFields(columnBranch), ...(color ? [color] : [])].filter(f => f.display === 'discrete');
-        const boxes = new Map<string, CellItem[]>();
+        const kept = boxFields(plan.spec, rowBranch, columnBranch).map(resultKey);
+        const members = new Map<string, Map<string, CellItem[]>>();
         for (const item of sorted) {
-            const key = JSON.stringify([item.row, item.column, color ? valueKey(item.record[color.field]) : '']);
-            const box = boxes.get(key) ?? [];
+            // Continuous positions occupy one leaf. Their actual values separate the boxes.
+            const member = JSON.stringify([item.row, item.column, along && positionValue(along, item.record)]);
+            const key = boxKey(series, item.record);
+            let groups = members.get(member);
+            if (!groups) members.set(member, groups = new Map());
+            let box = groups.get(key);
+            if (!box) groups.set(key, box = []);
             box.push(item);
-            boxes.set(key, box);
         }
         const marks: PaneMark[] = [];
-        for (const box of boxes.values()) {
-            const values = box.map(item => positionValue(measure!, item.record));
-            const finite = values.filter(Number.isFinite).sort((a, b) => a - b);
-            if (!finite.length) continue;
-            const q1 = quantile(finite, .25), median = quantile(finite, .5), q3 = quantile(finite, .75), reach = 1.5 * (q3 - q1);
-            const low = finite.find(v => v >= q1 - reach)!, high = finite.filter(v => v <= q3 + reach).pop()!;
-            const slot: [number, number] | undefined = color && slots ? [slots.get(valueKey(box[0].record[color.field])) ?? 0, slots.size] : undefined;
-            const record = { ...Object.fromEntries(kept.map(f => [f.field, box[0].record[f.field]])), [resultKey(measure!)]: median };
-            marks.push({ ...place(box[0]), record, start: low, end: high, box: { low, q1, median, q3, high, count: finite.length }, slot });
-            box.forEach((item, index) => {
-                if (values[index] < low || values[index] > high) marks.push({ ...place(item), start: values[index], end: values[index], outlier: true, slot });
-            });
+        for (const groups of members.values()) {
+            // Continuous channel values may differ for every observation. Share the available
+            // space between the groups of this member instead of reserving unused slots.
+            let index = 0;
+            for (const [key, box] of groups) {
+                const values = box.map(item => positionValue(measure!, item.record));
+                const finite = [...values].sort((a, b) => a - b);
+                const q1 = quantile(finite, .25), median = quantile(finite, .5), q3 = quantile(finite, .75), reach = 1.5 * (q3 - q1);
+                const low = finite.find(v => v >= q1 - reach)!, high = finite.filter(v => v <= q3 + reach).pop()!;
+                const slot: [number, number] | undefined = slots ? [slots.positions.get(key)!, slots.positions.size] : groups.size > 1 ? [index++, groups.size] : undefined;
+                // Keep the original member when the observation is also a grouping field.
+                // The median may already include a display timezone offset.
+                const record = { [resultKey(measure!)]: median, ...Object.fromEntries(kept.map(k => [k, box[0].record[k]])) };
+                marks.push({ ...place(box[0]), record, start: low, end: high, box: { low, q1, median, q3, high, count: finite.length }, slot });
+                box.forEach((item, i) => {
+                    if (values[i] < low || values[i] > high) marks.push({ ...place(item), start: values[i], end: values[i], outlier: true, slot });
+                });
+            }
         }
         return marks;
     }
@@ -229,9 +270,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     // Bars and areas run from where their pile has reached to where they end, boxes from whisker to
     // whisker. Their axis covers those intervals, not the values of single records.
     const spans = plan.spec.mark === 'bar' || plan.spec.mark === 'area' || plan.spec.mark === 'boxplot';
-    const bars = plan.spec.mark === 'bar';
+    const bars = plan.spec.mark === 'bar', boxes = plan.spec.mark === 'boxplot';
     const shared = new Set<string>();
-    // The axis settings of this shelf. They do not apply to time axes.
+    // A time axis uses display timestamps as bounds and always has linear spacing.
     const options = plan.spec.scales?.[axis === 'x' ? 'columns' : 'rows'];
     for (const pane of panes) {
         const group = axis === 'x' ? pane.column : pane.row;
@@ -258,10 +299,11 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         if (narrow) narrowPositions.add(key);
         const areaPosition = plan.spec.mark === 'area' && !carriesValue;
         const extent = extents.get(key) ?? (time || log || narrow || areaPosition || f.zero === false ? [Infinity, -Infinity] : [0, 0]);
-        const distinct = bars && !carriesValue && !narrow && !datePair ? positions.get(key) ?? new Set<number>() : undefined;
+        const distinct = (boxes || (bars && !narrow && !datePair)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
-            const value = positionValue(f, mark.record);
+            // Summary timestamps have already been shifted to the display time zone.
+            const value = mark.box && carriesValue ? mark.box.median : positionValue(f, mark.record);
             // A number that is not finite, such as the logarithm of zero, is a missing value and leaves no mark.
             // Anything that is not a number at all means the field is not continuous, which is the caller's mistake.
             if (raw != null && (time ? Number.isNaN(value) : typeof raw !== 'number')) {
@@ -303,10 +345,15 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const type = time ? undefined : options?.type;
         const negative = type === 'log' && min < 0;
         const nearest = negative ? -max : min;
-        // Bars along this axis need half a step of room at both ends, or the outer ones are cut in half.
+        // Pad the outside positions by half a step. On a non-linear box axis
+        // measure gaps after projection so equally spaced decades get equal room.
+        const { to, from } = warp(boxes ? type : undefined, min);
         const sorted = [...positions.get(key) ?? []].filter(v => type !== 'log' || (negative ? v < 0 : v > 0)).sort((a, b) => a - b);
-        const step = sorted.length > 1 ? Math.min(...sorted.slice(1).map((v, i) => v - sorted[i])) : undefined;
-        if (step) { min -= step / 2; max += step / 2; }
+        let step: number | undefined;
+        for (let i = 1; i < sorted.length; i++) step = Math.min(step ?? Infinity, to(sorted[i]) - to(sorted[i - 1]));
+        // A lone numeric group needs padding, but has no measured gap to use as its width.
+        const padding = step ?? (boxes && sorted.length === 1 && min === max && !time ? 1 : 0);
+        if (padding) { min = from(to(min) - padding / 2); max = from(to(max) + padding / 2); }
         // Pad narrow bars in screen space. A lone date is centered by the time scale.
         if (narrowPositions.has(key) && (!time || min !== max) && (type !== 'log' || (min !== 0 && max !== 0))) {
             const { to, from } = warp(type, min);
@@ -321,9 +368,18 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (Number.isFinite(start) && Number.isFinite(end)) [min, max] = [start, end];
         }
         // Ends of the range set by hand win over the data.
-        const fixed = !time && (options?.min !== undefined || options?.max !== undefined);
-        if (!time && options?.min !== undefined) min = options.min;
-        if (!time && options?.max !== undefined) max = options.max;
+        const valid = (v: number) => !time || Number.isFinite(new Date(v).getTime());
+        const hasMin = options?.min !== undefined && valid(options.min);
+        const hasMax = options?.max !== undefined && valid(options.max);
+        const fixed = hasMin || hasMax;
+        if (hasMin) min = options!.min!;
+        if (hasMax) max = options!.max!;
+        // Preserve a pair of descending bounds. When a single bound excludes all
+        // points, keep a one-day window on its open side where representable.
+        if (time && fixed) {
+            if (!hasMin && min >= max) min = Math.max(-8.64e15, max - 86_400_000);
+            if (!hasMax && min >= max) max = Math.min(8.64e15, min + 86_400_000);
+        }
         if (type === 'log') {
             // Apply the same padding to both signs, working in increasing magnitudes.
             if (negative) [min, max] = [-max, -min];
@@ -338,7 +394,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
         const make = (gap: number, least = 2) => {
-            const scale = time ? timeScale(min, max, pixels, gap, format) : tickScale(min, max, pixels, gap, least);
+            const scale = time ? timeScale(min, max, pixels, gap, format, leaf.branch.position!.timeUnit) : tickScale(min, max, pixels, gap, least);
             if (type === 'log') scale.ticks = logTicks(min, max, Math.max(2, Math.floor(pixels / gap))) ?? scale.ticks;
             if (!time) scale.labels = shared.has(key) ? scale.ticks.map(format.share) : format.ticks(scale.ticks);
             return scale;
@@ -350,7 +406,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const id = shared.has(key) ? `${axis}|share|${key}` : `${axis}|${key}`;
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
-        if (zoomed && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
+        if (zoomed && zoomed.every(valid) && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
         let scale = make(gap);
         // Labels along a horizontal axis must not run into each other. A format that writes long labels gets fewer ticks.
         for (let round = 0; axis === 'x' && round < 3 && scale.ticks.length > 1; round++) {
@@ -378,9 +434,14 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
 }
 
 // The range of a continuous channel: the extent of the data, with the ends set by hand in their place.
-function continuousRange(extent: [number, number], options?: ScaleOptions): { domain?: [number, number]; type?: ScaleOptions['type']; fixed?: boolean } {
+function continuousRange(extent: [number, number], options?: ScaleOptions, size = false): { domain?: [number, number]; type?: ScaleOptions['type']; fixed?: boolean } {
     const fixed = options?.min !== undefined || options?.max !== undefined;
     let [low, high] = extent[0] <= extent[1] ? extent : [NaN, NaN];
+    // Specifying only the upper size bound leaves the natural zero baseline in place.
+    if (size && fixed && options?.type !== 'log') {
+        low = Math.min(0, low);
+        high = Math.max(0, high);
+    }
     if (options?.min !== undefined) low = options.min;
     if (options?.max !== undefined) high = options.max;
     const type = options?.type && options.type !== 'linear' ? options.type : undefined;
@@ -404,7 +465,7 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
         const scale = channels[channel];
         if (!scale) continue;
         if (scale.members) {
-            list(channel, scale.field.label, scale.members.map((value, i) => ({ label: memberLabel(scale.field, value, format), level: channel === 'shape' ? i : (i + 1) / scale.members!.length })), channel === 'size' ? 22 : 18);
+            list(channel, scale.field.label, scale.members.map((value, i) => ({ label: memberLabel(scale.field, value, format), level: channel === 'shape' ? i : memberLevel(scale, i) })), channel === 'size' ? 22 : 18);
         } else if (scale.domain) {
             // The ends of the range and the middle are enough to read a size or an opacity against.
             const [low, high] = scale.domain;
@@ -479,7 +540,7 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
 /** Ranges that replace what the data asks for, by the key of the axis scale. */
 export type Zoom = Readonly<Record<string, readonly [number, number]>>;
 
-export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number }, formats?: Formats, zoom?: Zoom): WorksheetModel {
+export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel }, formats?: Formats, zoom?: Zoom): WorksheetModel {
     const { spec } = plan;
     setFont(target?.font);
     const format = resolveFormats(formats);
@@ -487,7 +548,25 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const columnDrafts = new Map<string, LeafDraft>();
     const cells = new Map<string, { row: string; column: string; items: CellItem[] }>();
     for (const binding of plan.bindings) {
+        const x = binding.column.position, y = binding.row.position;
+        const observation = spec.mark === 'boxplot' ? (valueAxis(spec.mark, x, y) === 'x' ? x : y) : undefined;
+        const group = observation === x ? y : x;
         for (const record of results.get(binding.taskId) ?? []) {
+            // Filter before collecting either local or shared slots. An empty distribution takes no space.
+            if (observation && !Number.isFinite(positionValue(observation, record))) {
+                // Keep a repeated measure's axis and title even if its distribution is empty.
+                // Do not introduce an empty category, pane, legend entry or mark.
+                if (observation === x && plan.columns.length > 1) {
+                    const column = draft('column', binding.column, record);
+                    columnDrafts.set(column.id, column);
+                }
+                if (observation === y && plan.rows.length > 1) {
+                    const row = draft('row', binding.row, record);
+                    rowDrafts.set(row.id, row);
+                }
+                continue;
+            }
+            if (observation && group?.display === 'continuous' && !Number.isFinite(positionValue(group, record))) continue;
             const row = draft('row', binding.row, record);
             const column = draft('column', binding.column, record);
             if (!rowDrafts.has(row.id)) rowDrafts.set(row.id, row);
@@ -540,14 +619,27 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const paneIndex = new Map<string, Pane>();
     const colors = new Map<string, Value>();
     const color = spec.color ? spec.instances[spec.color] : undefined;
+    const angle = spec.mark === 'arc' && spec.angle ? spec.instances[spec.angle] : undefined;
+    const angles = angle && positionedAngle(angle) ? angleDomain(angle) : undefined;
     const extent: [number, number] = [Infinity, -Infinity];
     // Size, opacity and shape span the complete result too, so a mark keeps its look when the window moves.
+    // In a repeated box plot an entire category can be missing for just one measure.
+    // A cell export must use the same visual scales and slot positions as the full sheet.
+    const source = target?.boxSource;
     const channels: WorksheetModel['channels'] = {};
     const spans = (['size', 'opacity', 'shape'] as const).flatMap(channel => {
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
         return field ? [{ channel, field, members: new Map<string, Value>(), domain: [Infinity, -Infinity] as [number, number] }] : [];
     });
+    // Keep categorical groups aligned in legend order across sparse panes. When a
+    // channel already heads the members it must not reserve extra width in each step.
+    const onAxis = (f: FieldInstance) => plan.bindings.every(({ row, column }) =>
+        boxMembers(row, column).some(member => member.field === f.field && member.aggregate === f.aggregate));
+    const groups = spec.mark === 'boxplot' ? boxChannels(spec).filter(f => !onAxis(f)) : [];
+    const shared = groups.length && groups.every(f => f.display === 'discrete') ? new Map<string, Row>() : undefined;
     for (const cell of cells.values()) for (const { record } of cell.items) {
+        if (shared) shared.set(boxKey(groups, record), record);
+        angles?.add(record);
         for (const span of spans) {
             if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
             else {
@@ -561,25 +653,41 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             if (raw != null && Number.isFinite(Number(raw))) { extent[0] = Math.min(extent[0], Number(raw)); extent[1] = Math.max(extent[1], Number(raw)); }
         }
     }
-    const palette = [...colors.values()].sort(compareValue);
+    const angleAt = angles?.resolve();
+    const angleOrder = angleAt && angle && angle.field === color?.field
+        ? angle.scale === 'time' ? (a: Value, b: Value) => fieldTime(angle, a) - fieldTime(angle, b) || compareAngle(a, b) : compareAngle
+        : compareValue;
+    const palette = source?.colors ?? [...colors.values()].sort(angleOrder);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
-            : { field: span.field, ...continuousRange(span.domain, options) };
+            : { field: span.field, ...continuousRange(span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
-    // Boxes of different colors stand side by side in a member step, in legend order and in the same
-    // place in every pane. A color field that already heads the members has one box per step anyway.
-    const onAxis = color && [...plan.rows, ...plan.columns].some(branch => branchFields(branch).some(f => f.field === color.field));
-    const slots = spec.mark === 'boxplot' && color && !onAxis ? new Map(palette.map((value, index) => [valueKey(value), index])) : undefined;
+    if (source) Object.assign(channels, source.channels);
+    const slots = source?.boxSlots ?? (shared ? {
+        fields: groups,
+        positions: new Map([...shared].sort((a, b) => compareSeries(groups, a[1], b[1])).map(([key], index) => [key, index])),
+    } : undefined);
+    let boxSlotCount = source?.boxSlotCount ?? 0;
     for (const [id, cell] of cells) {
         const row = rowGroups.get(cell.row)!;
         const column = columnGroups.get(cell.column)!;
-        const marks = paneMarks(cell.items, row.branch, column.branch, plan, rowIndex, columnIndex, slots);
+        const marks = paneMarks(cell.items, row.branch, column.branch, plan, rowIndex, columnIndex, slots, angleAt);
+        if (spec.mark === 'boxplot') for (const mark of marks) boxSlotCount = Math.max(boxSlotCount, mark.slot?.[1] ?? 1);
         const pane: Pane = { id, row, column, records: marks.map(mark => mark.record), marks, xDomain: [0, 1], yDomain: [0, 1] };
         panes.push(pane);
         paneIndex.set(id, pane);
+    }
+    if (boxSlotCount > 1 && rows.leaves.length && columns.leaves.length) {
+        // Give dense groups room in the default layout. Explicit band sizes and fit requests still win.
+        const flat = valueAxis('boxplot', columns.leaves[0]?.branch.position, rows.leaves[0]?.branch.position) === 'x';
+        const axis = flat ? rows : columns;
+        const slot = spec.size ? metrics.sizedBoxSlotMin : metrics.boxSlotMin;
+        // Automatic expansion alone must not take the worksheet beyond an exportable canvas.
+        const minimum = Math.min(Math.ceil(boxSlotCount * slot / metrics.barFill), Math.floor(16_000 / axis.leaves.length));
+        if ((flat ? spec.band?.height : spec.band?.width) === undefined && axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
     }
     const warnings: WorksheetWarning[] = [];
     const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, zoom), scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, zoom);
@@ -588,7 +696,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     // A color range comes from the complete result, like an axis range.
     const colorRange = continuousRange(extent, spec.scales?.color);
     // A range across zero diverges from it, unless its ends or its spread were set by hand.
-    const colorScale: ColorScale | undefined = color?.display === 'continuous'
+    const colorScale: ColorScale | undefined = source ? source.colorScale : color?.display === 'continuous'
         ? { field: color, domain: colorRange.domain ?? [0, 1], type: colorRange.type, diverging: !colorRange.fixed && !colorRange.type && extent[0] < 0 && extent[1] > 0 } : undefined;
     // Channels set to range independently: every pane gets the extent of its own records.
     for (const channel of ['color', 'size', 'opacity'] as const) {
@@ -600,7 +708,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
                 const raw = record[resultKey(field)];
                 if (typeof raw === 'number' && Number.isFinite(raw)) { own[0] = Math.min(own[0], raw); own[1] = Math.max(own[1], raw); }
             }
-            const range = continuousRange(own, spec.scales[channel]).domain;
+            const range = continuousRange(own, spec.scales[channel], channel === 'size' && field.scale !== 'time').domain;
             if (range) (pane.domains ??= {})[channel] = range;
         }
     }
@@ -696,5 +804,5 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
     }
     return { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
-        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format, ...(warnings.length ? { warnings } : {}) };
+        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format, boxSlotCount, boxSlots: slots, ...(warnings.length ? { warnings } : {}) };
 }

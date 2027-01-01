@@ -110,3 +110,15 @@ test('identical display names still select the right raw fields', async () => {
     const a = scene.items.find(p => p.selection?.values.cat === 'A' && p.selection.values[MEA_KEY_ID] === 'Amount (cost)');
     expect(markFields(a!.selection!.predicates, plan.spec.fold)).toEqual({ cat: 'A', cost: 2 });
 });
+
+test('ordinary measures rank records before the source measures of a folded shelf', async () => {
+    const profit = mea('profit');
+    const { sent, marks } = await drawn(chart({
+        ...shelves, columns: [{ ...dim('cat'), sort: 'ascending' }],
+        measures: [...shelves.measures, profit], size: [profit],
+    }, { ...config, limit: 1 }), [
+        { cat: 'A', sales: 20, cost: 4, profit: 1 }, { cat: 'B', sales: 5, cost: 2, profit: 4 },
+    ]);
+    expect(sent[0].workflow.at(-1)).toMatchObject({ by: ['__ws_size', '__ws_fold_0', '__ws_fold_1'], sort: 'ascending' });
+    expect(marks.map(m => m.cat)).toEqual(['A', 'A']);
+});

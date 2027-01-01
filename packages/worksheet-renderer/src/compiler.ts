@@ -1,18 +1,24 @@
 import { applyFold, planFold } from './fold';
 import { resultKey, type AxisBranch, type AxisExpr, type Binding, type Computation, type FieldInstance, type Plan, type QueryTask, type Ranking, type Row, type WorksheetSpec } from './types';
 
+/** An unsupported chart configuration the host can explain in its own language.
+ * Other errors (including computation failures) keep their original text. */
+export class WorksheetValidationError extends Error {
+    constructor(readonly code: string, message: string) { super(message); }
+}
+
 function expand(expr: AxisExpr): string[][] {
     if (expr.kind === 'empty') return [[]];
     if (expr.kind === 'field') return [[expr.instanceId]];
     if (!expr.items.length) throw new Error(`${expr.kind} must contain at least one expression.`);
     if (expr.kind === 'concat') {
         const branches = expr.items.flatMap(expand);
-        if (branches.length > 256) throw new Error('V0 supports at most 256 axis branches. Reduce concatenated alternatives.');
+        if (branches.length > 256) throw new WorksheetValidationError('concat_limit', 'V0 supports at most 256 axis branches. Reduce concatenated alternatives.');
         return branches;
     }
     return expr.items.reduce<string[][]>((left, item) => {
         const right = expand(item);
-        if (left.length * right.length > 256) throw new Error('V0 supports at most 256 axis branches. Reduce crossed alternatives.');
+        if (left.length * right.length > 256) throw new WorksheetValidationError('cross_limit', 'V0 supports at most 256 axis branches. Reduce crossed alternatives.');
         return left.flatMap(a => right.map(b => [...a, ...b]));
     }, [[]]);
 }
@@ -53,6 +59,9 @@ export function isAggregateNumericBar(mark: WorksheetSpec['mark'], x?: FieldInst
  * A date locates an observation and is never a quantity to add to a stack. */
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
     const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
+    // A box plot summarises the quantitative axis when paired with a date.
+    // For two numbers or two dates, group by x and summarise y.
+    if (mark === 'boxplot' && xContinuous && yContinuous) return y!.scale === 'time' && x!.scale !== 'time' ? 'x' : 'y';
     if (mark === 'bar' || mark === 'area') {
         if (yContinuous && y!.scale !== 'time') return 'y';
         if (xContinuous && x!.scale !== 'time') return 'x';
@@ -81,24 +90,23 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     if (spec.color) {
         const f = instance(spec.color, 'Color');
         if (f.aggregate && f.display !== 'continuous') throw new Error('Color takes a dimension or a continuous field, not a discrete aggregate.');
-        if (spec.mark === 'boxplot' && f.display !== 'discrete') throw new Error('A box plot takes a dimension on color.');
         encodings.unshift(f);
     }
     if (spec.text) encodings.push(instance(spec.text, 'Text'));
     for (const [id, role] of [[spec.size, 'Size'], [spec.opacity, 'Opacity']] as const) {
         if (!id) continue;
         const f = instance(id, role);
-        if (f.scale === 'time' && f.display === 'continuous') throw new Error(`${role} takes a dimension or a measure, not a date axis.`);
+        if (f.scale === 'time' && f.display === 'continuous') throw new WorksheetValidationError(role === 'Size' ? 'size_date' : 'opacity_date', `${role} takes a dimension or a measure, not a date axis.`);
         encodings.push(f);
     }
     if (spec.shape) {
         const f = instance(spec.shape, 'Shape');
-        if (f.aggregate || f.display !== 'discrete') throw new Error('Shape takes a dimension.');
+        if (f.aggregate || f.display !== 'discrete') throw new WorksheetValidationError('shape_dimension', 'Shape takes a dimension.');
         encodings.push(f);
     }
     if (spec.angle && spec.mark === 'arc') {
         const f = instance(spec.angle, 'Angle');
-        if (f.display !== 'continuous' || f.scale === 'time') throw new Error('Angle takes a measure.');
+        if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new WorksheetValidationError('angle_numeric', 'Only a numeric angle can be aggregated.');
         encodings.push(f);
     }
     const tasks = new Map<string, QueryTask>();
@@ -120,11 +128,11 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
         const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
         if (spec.mark === 'area' && !continuous.length) {
-            throw new Error('Area marks need one measure axis or a continuous date axis.');
+            throw new WorksheetValidationError('area_axis', 'Area marks need one measure axis or a continuous date axis.');
         }
-        if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
-        if (spec.mark === 'boxplot' && (continuous.length !== 1 || continuous[0]!.scale === 'time')) {
-            throw new Error('A box plot needs exactly one measure axis. The other axis takes dimensions.');
+        if (spec.mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
+        if (spec.mark === 'boxplot' && !continuous.length) {
+            throw new WorksheetValidationError('box_axis', 'A box plot needs at least one continuous axis, such as a number or a date.');
         }
         if (shared) {
             bindings.push({ row, column, taskId: shared.id });
@@ -133,24 +141,37 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
         // Each source row contributes its own bar segment or observation to a box.
-        const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
+        // With dimensions alone the usual group-by query returns distinct tuples.
+        // A host in raw mode requests those fields per row, as it does for points.
+        const rawBox = spec.mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
+        const raw = (rawBar && !used.some(f => f.aggregate)) || rawBox;
+        // Only fields used to split boxes have to exist on each raw observation.
+        if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
+            throw new WorksheetValidationError('box_raw_channels', 'A box plot of individual records takes unaggregated fields on its channels.');
+        }
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
         let task = tasks.get(id);
         if (!task) {
             task = { id, groupBy, measures: [], raw, payload: { workflow: [] } };
             tasks.set(id, task);
         }
-        for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
+        if (!raw) for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
         bindings.push({ row, column, taskId: id });
     }
     // A row limit applies to the records that become marks, never to the values that only order members.
     const limit = spec.limit && spec.limit.rows > 0 ? spec.limit : undefined;
-    const limitBy = limit?.by ? instance(limit.by, 'Limit') : undefined;
-    const limited = new Map<string, FieldInstance | undefined>();
+    const limitBy = limit?.by ? [limit.by, ...(limit.thenBy ?? [])].map(id => instance(id, 'Limit')) : [];
+    const limited = new Map<string, string[]>();
     if (limit) for (const task of tasks.values()) {
-        // An aggregate joins the query; a plain field can order the rows only where it is part of the grain.
-        if (limitBy?.aggregate && !task.raw && !task.measures.some(m => m.id === limitBy.id)) task.measures.push(limitBy);
-        limited.set(task.id, limitBy && (limitBy.aggregate ? !task.raw : task.groupBy.includes(limitBy.field)) ? limitBy : undefined);
+        const keys: string[] = [];
+        for (const field of limitBy) {
+            // An aggregate can join a grouped query. A plain field must be part of the grain.
+            // Stop at the first unavailable key so the next one cannot take its place.
+            if (field.aggregate ? task.raw : !task.groupBy.includes(field.field)) break;
+            if (field.aggregate && !task.measures.some(m => m.id === field.id)) task.measures.push(field);
+            keys.push(resultKey(field));
+        }
+        limited.set(task.id, keys);
     }
     // Members ordered by a measure need that measure per member, at the grain of the member's own
     // axis path. Where a query of that grain already exists the measure joins it.
@@ -179,12 +200,13 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     for (const task of tasks.values()) {
         // Alias collisions must fail before dispatch rather than overwrite grouped data.
-        if (task.measures.some(m => task.groupBy.includes(resultKey(m)))) throw new Error('A source field conflicts with a reserved worksheet result alias.');
+        if (task.measures.some(m => task.groupBy.includes(resultKey(m)))) throw new WorksheetValidationError('reserved_field', 'A source field conflicts with a reserved worksheet result alias.');
+        const by = limited.get(task.id);
         task.payload = { workflow: [
             ...(spec.filters?.length ? [{ type: 'filter' as const, filters: spec.filters.map(f => ({ fid: f.field, rule: { type: 'one of' as const, value: f.values } })) }] : []),
             { type: 'view', query: [task.raw ? { op: 'raw', fields: task.groupBy } : { op: 'aggregate', groupBy: task.groupBy,
                 measures: task.measures.map(m => ({ field: m.field, agg: m.aggregate!, asFieldKey: resultKey(m) })) }] },
-            ...(limited.get(task.id) ? [{ type: 'sort' as const, by: [resultKey(limited.get(task.id)!)], sort: limit!.direction ?? 'ascending' }] : []),
+            ...(by?.length ? [{ type: 'sort' as const, by, sort: limit!.direction ?? 'ascending' }] : []),
         ], ...(limited.has(task.id) ? { limit: limit!.rows } : {}) };
         if (spec.fold) planFold(task, spec.fold, task.id.startsWith('order:'));
     }
