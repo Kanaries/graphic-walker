@@ -57,22 +57,38 @@ export const lightTheme: Theme = { paper: '#ffffff', text: '#344054', muted: '#6
 export const darkTheme: Theme = { paper: '#0b0c0e', text: '#e4e7ec', muted: '#98a2b3', line: '#30353f', grid: '#1b1e25', zero: '#4b5363', ...marks };
 const missing = '#c8cdd6';
 
-const parsed = new Map<string, [number, number, number]>();
+interface ParsedColor { channels: [number, number, number]; transparent: boolean }
+const parsed = new Map<string, ParsedColor>();
 // Use Vega's CSS color parser for the same named colors the drawing backend accepts.
-const parseColor: (color: string) => { r: number; g: number; b: number } = expressionFunction('rgb');
-export function rgb(color: string): [number, number, number] {
+const parseColor: (color: string) => { r: number; g: number; b: number; opacity: number } = expressionFunction('rgb');
+function readColor(color: string): ParsedColor {
     let value = parsed.get(color);
     if (!value) {
-        const { r, g, b } = parseColor(color);
+        const { r, g, b, opacity } = parseColor(color);
         // Also accept space-separated rgb() and decimal channels used by
         // worksheet themes, which this version of Vega does not parse.
         const numbers = Number.isFinite(r) ? [r, g, b] : /^rgba?\(([^)]+)\)$/i.exec(color.trim())?.[1].split(/[\s,/]+/).slice(0, 3).map(Number);
-        value = numbers?.length === 3 && numbers.every(Number.isFinite) ? [numbers[0], numbers[1], numbers[2]] : [200, 205, 214];
+        const alpha = /\/\s*([\d.]+)%?\s*\)\s*$/.exec(color);
+        value = {
+            channels: numbers?.length === 3 && numbers.every(Number.isFinite) ? [numbers[0], numbers[1], numbers[2]] : [200, 205, 214],
+            transparent: opacity === 0 || (alpha !== null && Number(alpha[1]) === 0),
+        };
         if (parsed.size > 2000) parsed.clear();
         parsed.set(color, value);
     }
     return value;
 }
+export function rgb(color: string): [number, number, number] {
+    return readColor(color).channels;
+}
+
+/** An unfilled mark exposes the worksheet surface, including when a host omits a member from its palette. */
+export function labelInk(fill: string, theme: Theme): string {
+    const { channels: [r, g, b], transparent } = readColor(fill);
+    if (transparent) return theme.text;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55 ? '#ffffff' : '#1f2937';
+}
+
 /** The color at share t of a list of evenly spaced stops. */
 function along(stops: string[], t: number): string {
     if (stops.length === 1) return stops[0];
