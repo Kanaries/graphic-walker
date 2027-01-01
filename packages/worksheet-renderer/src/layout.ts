@@ -189,7 +189,7 @@ export function buildAxis(axis: 'row' | 'column', drafts: Iterable<LeafDraft>, c
         group.size += size;
         offset += size;
     }
-    const depth = Math.max(0, ...leaves.map(leaf => leaf.path.length));
+    const depth = leaves.reduce((depth, leaf) => Math.max(depth, leaf.path.length), 0);
     const levels: HeaderSpan[][] = [];
     const captions: string[] = [];
     for (let level = 0; level < depth; level++) {

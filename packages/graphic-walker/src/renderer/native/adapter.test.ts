@@ -160,7 +160,10 @@ describe('chartToWorksheet', () => {
         const box = chartToWorksheet(chart({ ...shelves, size: [dim('Segment')], text: [dim('Segment')] }, { geoms: ['boxplot'], defaultAggregated: false }));
         expect([box.spec!.size, box.spec!.opacity, box.spec!.text].map((id) => box.spec!.instances[id!].field)).toEqual(['Segment', 'Segment', 'Segment']);
         expect(box.notes).toEqual([]);
-        expect(chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] })).notes).toEqual(['Profit on Shape is ignored: only a dimension picks symbols.']);
+        const circle = chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] }));
+        expect(circle.notes).toEqual(['Profit on Shape uses a symbol per distinct value. Use Size to show magnitude.']);
+        expect(circle.spec!.instances[circle.spec!.shape!]).toMatchObject({ field: 'Profit', aggregate: 'sum' });
+        expect(circle.spec!.tooltip).toBeUndefined();
         expect(chartToWorksheet(chart({ color: [dim('Segment')], theta: [mea('Sales')], radius: [mea('Profit')] }, { geoms: ['arc'] })).notes).toEqual([]);
     });
     test('a stored date is shifted to the display time zone by the kind of value it holds', () => {

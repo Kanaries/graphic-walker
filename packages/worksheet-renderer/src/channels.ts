@@ -3,8 +3,8 @@ import { resultKey, type FieldInstance, type Row, type Value } from './types';
 import { position, type ScaleType } from './warp';
 
 /**
- * What a field on size or opacity spans. A dimension has members, ranked in value order; a
- * continuous field has a range. Both come from the complete result, like an axis range.
+ * Shape always uses a set of distinct members. Size and opacity use members for dimensions
+ * and a numeric range for measures. Both come from the complete result, like an axis range.
  */
 export interface ChannelScale {
     field: FieldInstance;
@@ -38,7 +38,7 @@ export const legendTitleHeight = 28;
  */
 export function level(scale: ChannelScale, record: Row, fromZero = false): number {
     if (scale.members) {
-        const index = memberIndex(scale, record[scale.field.field]);
+        const index = memberIndex(scale, record[resultKey(scale.field)]);
         return index < 0 ? NaN : memberLevel(scale, index);
     }
     const raw = record[resultKey(scale.field)];
@@ -68,7 +68,7 @@ export function memberIndex(scale: ChannelScale, value: Value): number {
 }
 
 /** Symbol outlines in the order members take them. They start over when the members outnumber them. */
-export const shapes = ['circle', 'square', 'triangle-up', 'diamond', 'cross', 'triangle-down', 'triangle-right', 'triangle-left'] as const;
+export const shapes = ['circle', 'square', 'triangle-up', 'cross', 'diamond', 'triangle-right', 'triangle-down', 'triangle-left'] as const;
 /** Area of a point mark at a size level, in square px. */
 export const pointArea = (t: number) => 12 + t * 244;
 /** Share of the default thickness a bar or the default length a tick takes at a size level. */

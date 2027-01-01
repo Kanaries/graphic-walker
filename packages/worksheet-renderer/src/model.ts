@@ -1,6 +1,6 @@
 import { polarOrder } from './angle';
 import { placeArcs } from './polar';
-import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
+import { compareOrdinal, compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
@@ -90,8 +90,10 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Bars placed along a continuous field stack per position, not per pane.
     const other = axis === 'x' ? y : x;
     const along = other?.display === 'continuous' ? other : undefined;
+    // Shape changes the vertex symbols on a connected path without changing its series.
+    const shape = plan.spec.mark === 'trail' || plan.spec.mark === 'line' ? undefined : plan.spec.shape;
     const series = plan.spec.mark === 'boxplot' ? slots?.fields ?? boxChannels(plan.spec)
-        : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.mark === 'trail' ? undefined : plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
+        : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.mark === 'trail' ? undefined : plan.spec.size, plan.spec.opacity, shape, plan.spec.text]
             .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
     const mode = endpoint ? 'normalize' : stackMode(plan, x, y);
     const rawBar = isRawNumericBar(plan.spec.mark, x, y);
@@ -106,7 +108,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // visual channels can order endpoints without splitting the line itself.
     // Unencoded Details are a grouping key only. At equal visual keys, keep
     // the query order rather than sorting those records by their names.
-    const order = endpoint || stackedBar ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
+    const order = endpoint || stackedBar ? [plan.spec.color, plan.spec.opacity, plan.spec.size, shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
         .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id])
         .filter(f => !stackedBar || !f.aggregate).map(resultKey) : topFirst ? series.map(f => f.field) : [];
     // Details can distinguish two lines with otherwise identical encodings.
@@ -463,7 +465,11 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
         const scale = channels[channel];
         if (!scale) continue;
         if (scale.members) {
-            list(channel, scale.field.label, scale.members.map((value, i) => ({ label: memberLabel(scale.field, value, format), level: channel === 'shape' ? i : memberLevel(scale, i) })), channel === 'size' ? 22 : 18);
+            list(channel, scale.field.label, scale.members.map((value, i) => ({
+                label: channel === 'shape' && scale.field.display === 'continuous' && scale.field.scale !== 'time' && typeof value === 'number'
+                    ? format.tooltipNumber(value) : memberLabel(scale.field, value, format),
+                level: channel === 'shape' ? i : memberLevel(scale, i),
+            })), channel === 'size' ? 22 : 18);
         } else if (scale.domain) {
             // The ends of the range and the middle are enough to read a size or an opacity against.
             const [low, high] = scale.domain;
@@ -477,14 +483,27 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
 }
 function legendWidth(blocks: LegendBlock[]): number {
     if (!blocks.length) return 0;
-    const widest = Math.max(...blocks.map(block => Math.max(textWidth(block.title, metrics.fontSize, 600),
-        block.kind === 'ramp' ? 110 : Math.max(0, ...block.entries.map(entry => textWidth(entry.label))) + (block.channel === 'size' ? 26 : 18))));
+    // A raw shape field can have one member per row. Do not pass a whole
+    // legend or shelf as function arguments, even when the viewport is small.
+    let widest = 0;
+    for (const block of blocks) {
+        widest = Math.max(widest, textWidth(block.title, metrics.fontSize, 600));
+        if (block.kind === 'ramp') widest = Math.max(widest, 110);
+        else {
+            const gutter = block.channel === 'size' ? 26 : 18;
+            for (const entry of block.entries) {
+                widest = Math.max(widest, textWidth(entry.label) + gutter);
+                if (widest + 24 >= metrics.legendMaxWidth) return metrics.legendMaxWidth;
+            }
+        }
+    }
     return Math.ceil(Math.min(metrics.legendMaxWidth, Math.max(metrics.legendMinWidth, widest + 24)));
 }
 
 function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: WorksheetSpec, right: number, format: Format, headerBudget?: number): Frame {
     const pad = metrics.headerPadding * 2;
-    const widest = (layout: AxisLayout, level: number) => Math.max(0, ...layout.levels[level].map(span => textWidth(memberLabel(spec.instances[span.part.instanceId], span.part.value, format))));
+    const widest = (layout: AxisLayout, level: number) => layout.levels[level].reduce((width, span) =>
+        Math.max(width, textWidth(memberLabel(spec.instances[span.part.instanceId], span.part.value, format))), 0);
     const rowHeaderWidths = rows.levels.map((_, level) => Math.min(metrics.headerMaxWidth,
         Math.max(metrics.headerMinWidth, Math.ceil(Math.max(widest(rows, level), textWidth(rows.captions[level], metrics.fontSize, 600)) + pad))));
     // Deep row headers must not push the marks out of a narrow window. Over budget, every level
@@ -642,7 +661,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const channels: WorksheetModel['channels'] = {};
     const spans = (['size', 'opacity', 'shape'] as const).flatMap(channel => {
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
-        return field ? [{ channel, field, members: new Map<string, Value>(), domain: [Infinity, -Infinity] as [number, number] }] : [];
+        return field ? [{ channel, field, discrete: channel === 'shape' || field.display === 'discrete', members: new Map<string, Value>(), domain: [Infinity, -Infinity] as [number, number] }] : [];
     });
     // Keep categorical groups aligned in legend order across sparse panes. When a
     // channel already heads the members it must not reserve extra width in each step.
@@ -658,10 +677,11 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         if (binned && missingBin(record, rowGroups.get(cell.row)!.branch, columnGroups.get(cell.column)!.branch)) continue;
         if (shared) shared.set(boxKey(groups, record), record);
         for (const span of spans) {
-            if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
-            else {
-                const raw = record[resultKey(span.field)];
-                if (typeof raw === 'number' && Number.isFinite(raw)) { span.domain[0] = Math.min(span.domain[0], raw); span.domain[1] = Math.max(span.domain[1], raw); }
+            const raw = record[resultKey(span.field)];
+            if (span.discrete) span.members.set(valueKey(raw), raw);
+            else if (typeof raw === 'number' && Number.isFinite(raw)) {
+                span.domain[0] = Math.min(span.domain[0], raw);
+                span.domain[1] = Math.max(span.domain[1], raw);
             }
         }
         if (color?.display === 'discrete') colors.set(valueKey(record[color.field]), record[color.field]);
@@ -673,7 +693,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const palette = source?.colors ?? [...colors.values()].sort(spec.mark === 'arc' && color ? (a, b) => polarOrder(color, a, b) : compareValue);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
-        const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
+        const scale: ChannelScale = span.discrete ? { field: span.field, members: [...span.members.values()].sort(span.channel === 'shape' ? compareOrdinal : compareValue) }
             : { field: span.field, ...continuousRange(span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
@@ -728,12 +748,13 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         }
     }
     const legends = buildLegends(spec, palette, colorScale, channels, format);
+    const legendSpace = legendWidth(legends);
     // Reserve space between facets for their own tick labels. The first Y and last X
     // axes use the fixed strips on the edges, so these gaps never duplicate the frame.
     const localY = panes.some(pane => pane.yAxis) && columns.groups.length > 1;
     const localX = panes.some(pane => pane.xAxis) && rows.groups.length > 1;
     const measure = () => {
-        const next = buildFrame(rows, columns, panes, spec, legendWidth(legends), format, target?.headerWidth);
+        const next = buildFrame(rows, columns, panes, spec, legendSpace, format, target?.headerWidth);
         if ((localY && columns.gap !== next.yAxisWidth) || (localX && rows.gap !== next.bottom)) {
             if (localY) {
                 columns.gap = next.yAxisWidth;
