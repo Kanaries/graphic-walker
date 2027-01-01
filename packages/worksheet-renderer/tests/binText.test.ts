@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compileWorksheet, executePlan } from '../src/compiler';
 import { resultTables, tableToCSV } from '../src/export';
-import { scaleInsets, textWidth } from '../src/layout';
+import { metrics, scaleInsets, textWidth } from '../src/layout';
 import { buildModel } from '../src/model';
 import { buildScene, type Primitive } from '../src/scene';
-import { field, nest, type WorksheetSpec } from '../src/types';
+import { concat, field, nest, type WorksheetSpec } from '../src/types';
 import { position } from '../src/warp';
 import { fields, fullScene, near, reference, type Model } from './helpers';
 
@@ -105,6 +105,8 @@ test('font size and custom formatting determine the minimum for a narrow vertica
         const { start, end } = scaleInsets(axis);
         const anchor = m.frame.top + axis.offset + axis.size - start - (axis.size - start - end) * p.selection!.values.bin[0] / 90;
         assert.ok(near(p.y - .36 * p.fontSize!, anchor, 1e-6));
+        // Include the descenders below the shifted baseline, not just the anchor.
+        assert.ok(p.y + (p.dy ?? 0) + .2 * p.fontSize! <= m.frame.top + axis.offset + axis.size);
     }
 });
 
@@ -180,3 +182,73 @@ test('a blank cell beside a populated bin does not shorten that value', async ()
     const m = buildModel(plan, await executePlan(plan, reference(source)));
     checkTable(m, 3);
 });
+
+for (const transpose of [false, true]) {
+    const spec = transpose ? { ...table, rows: table.columns, columns: table.rows } : table;
+    test(`sparse pairs share a dense bin axis without losing leading, interior or trailing digits, transpose=${transpose}`, async () => {
+        const source = [bins, bins.slice(4, 6), bins.slice(0, 2), bins.slice(-2)]
+            .flatMap((row, index) => row.map(bin => ({ region: 'East', category: 'C' + index, bin, value: 12345 })));
+        const plan = compileWorksheet({ ...spec, stretch: 'both' });
+        const result = await executePlan(plan, reference(source));
+        const full = buildModel(plan, await executePlan(plan, reference(source.slice(0, 10))), { width: 550, height: 195 });
+        const m = buildModel(plan, result, { width: 550, height: 195 });
+        const axis = transpose ? 'rows' : 'columns';
+        assert.equal(m[axis].size, full[axis].size);
+        checkTable(m, source.length);
+    });
+
+    test(`a long gap after adjacent bins still reserves full text at ordinary bin steps, transpose=${transpose}`, async () => {
+        for (const last of [9, 39]) {
+            const source = [0, 1, last].map(n => ({ region: 'East', category: 'A', bin: [n * 10, n * 10 + 10], value: 12345 }));
+            const plan = compileWorksheet({ ...spec, fit: 'both' });
+            const m = buildModel(plan, await executePlan(plan, reference(source)), { width: 250, height: 145 });
+            checkTable(m, source.length);
+            const [first, next, end] = marks(m);
+            const key = transpose ? 'y' : 'x';
+            assert.ok(near((end[key] - first[key]) / (next[key] - first[key]), last, 1e-6));
+        }
+    });
+
+    test(`only the binned branch gets a larger slot in a concatenated text chart, transpose=${transpose}`, async () => {
+        const axis = transpose ? 'rows' : 'columns';
+        const step = transpose ? metrics.bandHeight : metrics.textCellWidth;
+        for (const mode of ['natural', 'stretch', 'fit'] as const) {
+            const plan = compileWorksheet({
+                ...spec, [axis]: concat(field('bin'), field('region')),
+                ...(mode === 'natural' ? {} : { [mode]: 'both' }),
+            });
+            const m = buildModel(plan, await executePlan(plan, reference(dense)), { width: 320, height: 160 });
+            const leaves = m[axis].leaves;
+            const regions = leaves.filter(l => l.branch.position?.id === 'region');
+            assert.equal(regions.length, 3);
+            assert.ok(regions.every(l => mode === 'fit' ? l.size <= step : l.size === step), mode + ': ' + regions.map(l => l.size));
+            const bin = leaves.find(l => l.branch.position?.id === 'bin')!;
+            assert.ok(bin.size > (transpose ? 120 : 400));
+            const all = marks(m);
+            const items = all.filter(p => p.selection!.predicates.some(v => v.field === 'bin'));
+            assert.equal(items.length, 20);
+            assert.ok(items.every(p => p.text === '37,035'));
+            const cells = all.filter(p => p.selection!.predicates.some(v => v.field === 'region'));
+            assert.equal(cells.length, 6);
+            assert.ok(cells.every(p => p.text === '123,450'), 'the neighbouring table lost its label');
+            assert.ok(regions.every(l => l.size >= (transpose ? metrics.fontSize * 1.2 : textWidth('123,450'))));
+            assert.ok(near(m[axis].size, bin.size + regions.reduce((v, l) => v + l.size, 0)));
+        }
+    });
+}
+
+for (const mode of ['fit', 'stretch'] as const) {
+    test(`two continuous branches can share spare space without forcing a scrollbar in ${mode}`, async () => {
+        const spec: WorksheetSpec = { ...table, [mode]: 'both', columns: concat(field('bin'), field('other')) };
+        const source = dense.slice(0, 10).map((d, i) => ({ ...d, other: i < 5 ? [0, 1] : [1, 2] }));
+        const plan = compileWorksheet(spec);
+        const result = await executePlan(plan, reference(source));
+        const target = { width: 790, height: 180 };
+        const m = buildModel(plan, result, target);
+        const [first, second] = m.columns.leaves;
+        assert.ok(first.size > 2 * second.size && second.size >= metrics.slotMinWidth);
+        assert.ok(near(m.width, target.width, 1e-6), `unexpected scroll for ${m.width}px in ${target.width}px`);
+        assert.equal(marks(m).filter(p => p.text === '12,345').length, 10);
+        assert.equal(marks(m).filter(p => p.text === '61,725').length, 2);
+    });
+}

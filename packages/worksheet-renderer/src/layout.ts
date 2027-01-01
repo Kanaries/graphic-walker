@@ -240,8 +240,24 @@ export function resizeAxis(layout: AxisLayout, sizeOf: (leaf: AxisLeaf) => numbe
 function gaps(layout: AxisLayout) {
     return Math.max(0, layout.groups.length - 1) * (layout.gap ?? 0);
 }
+// A binned branch can need more than its share. Reclaim only the spare
+// room from other leaves, proportionally, before introducing a scrollbar.
+function reserveSpace(layout: AxisLayout, size: (leaf: AxisLeaf) => number, minimum: (leaf: AxisLeaf) => number) {
+    let needed = 0, spare = 0;
+    for (const leaf of layout.leaves) {
+        const difference = minimum(leaf) - size(leaf);
+        if (difference > 0) needed += difference;
+        else spare -= difference;
+    }
+    const take = spare > 0 ? Math.min(1, needed / spare) : 0;
+    resizeAxis(layout, leaf => {
+        const min = minimum(leaf), wanted = size(leaf);
+        return min >= wanted ? min : wanted - (wanted - min) * take;
+    });
+}
+
 /** Fit the leaves proportionally, keeping the room for local tick labels fixed. */
-export function fitAxis(layout: AxisLayout, room: number, minimum = 0) {
+export function fitAxis(layout: AxisLayout, room: number, minimum?: readonly number[]) {
     const fixed = gaps(layout);
     const factor = Math.max(1, room - fixed) / (layout.size - fixed);
     // A row of independent axes can need more space for labels than the whole target.
@@ -249,23 +265,29 @@ export function fitAxis(layout: AxisLayout, room: number, minimum = 0) {
     const squeezed = fixed > 0 && layout.leaves.some(leaf =>
         leaf.size * factor < (leaf.kind === 'continuous' ? metrics.scalePadStart + metrics.scalePadEnd + 1 : 1));
     const floor = layout.axis === 'column' ? metrics.slotMinWidth : metrics.slotMinHeight;
-    resizeAxis(layout, leaf => Math.max(minimum, squeezed ? leaf.kind === 'continuous' ? floor : 12 : 0, leaf.size * factor));
+    const least = (leaf: AxisLeaf) => leaf.kind === 'continuous' ? floor : 12;
+    const size = (leaf: AxisLeaf) => Math.max(squeezed ? least(leaf) : 0, leaf.size * factor);
+    if (!minimum) return resizeAxis(layout, size);
+    reserveSpace(layout, size, leaf => Math.max(minimum[leaf.index], Math.min(size(leaf), least(leaf))));
 }
-/** What the axis measures with every continuous slot at `floor`: the least room it can be stretched into. */
-export function leastSize(layout: AxisLayout, floor: number): number {
-    return layout.leaves.reduce((sum, leaf) => sum + (leaf.kind === 'continuous' ? floor : leaf.size), gaps(layout));
+/** Minimum room for continuous slots, leaving discrete steps unchanged. */
+export function leastSize(layout: AxisLayout, floor: number, minimum?: readonly number[]): number {
+    return layout.leaves.reduce((sum, leaf) =>
+        sum + (leaf.kind === 'continuous' ? Math.max(floor, minimum?.[leaf.index] ?? 0) : leaf.size), gaps(layout));
 }
 /**
  * Shares `room` among the continuous slots, after the member steps have taken theirs. The steps
- * keep their size whatever the room is. No slot gets less than `floor`, so an axis that does not
- * fit comes out longer than the room.
+ * keep their size whatever the room is. No slot gets less than its minimum, so an axis that does
+ * not fit comes out longer than the room.
  */
-export function stretchAxis(layout: AxisLayout, room: number, floor: number) {
+export function stretchAxis(layout: AxisLayout, room: number, floor: number, minimum?: readonly number[]) {
     let fixed = gaps(layout), slots = 0;
     for (const leaf of layout.leaves) { if (leaf.kind === 'continuous') slots++; else fixed += leaf.size; }
     if (!slots) return;
     const size = Math.max(floor, (room - fixed) / slots);
-    resizeAxis(layout, leaf => leaf.kind === 'continuous' ? size : leaf.size);
+    const step = (leaf: AxisLeaf) => leaf.kind === 'continuous' ? size : leaf.size;
+    if (!minimum) return resizeAxis(layout, step);
+    reserveSpace(layout, step, leaf => leaf.kind === 'continuous' ? Math.max(floor, minimum[leaf.index]) : leaf.size);
 }
 
 // When the legend is taller than the chart, scrolling through its last

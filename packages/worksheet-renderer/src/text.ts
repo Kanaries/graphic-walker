@@ -1,9 +1,9 @@
 import { inRange, level, paneChannel, type ChannelScale } from './channels';
 import type { Format } from './formats';
 import { isBin } from './keys';
-import { imageLimits, metrics, textWidth } from './layout';
+import { imageLimits, metrics, scaleInsets, textWidth } from './layout';
 import { memberLabel, numberValue, positionValue } from './time';
-import { resultKey, type AxisLayout, type AxisScale, type FieldInstance, type Pane, type Row, type Value, type WorksheetSpec } from './types';
+import { resultKey, type AxisLayout, type AxisLeaf, type FieldInstance, type Pane, type Row, type Value, type WorksheetSpec } from './types';
 import { position } from './warp';
 
 /** Text tables keep full numbers. Text on a value axis follows its ticks. */
@@ -30,37 +30,43 @@ function add(lines: Lines, index: number, at: number, size: number) {
     line.set(at, Math.max(size, line.get(at) ?? 0));
 }
 
+const maxSide = imageLimits.side / imageLimits.minScale;
+
 // Project before measuring the gaps. Missing bins and non-linear scales both
 // change how much room a pair of neighbouring labels needs in the full slot.
-function spanForText(lines: Lines, scale: AxisScale, horizontal: boolean) {
-    const pad = metrics.scalePadStart + metrics.scalePadEnd;
+function spanForText(lines: Lines, leaf: AxisLeaf, horizontal: boolean) {
+    const scale = leaf.scale!;
+    const { start, end } = scaleInsets(leaf);
     let span = 1;
     for (const line of lines.values()) {
-        const positions: number[] = [];
-        let extent = 0, required = 0;
+        const positions: { at: number; size: number }[] = [];
         for (const [value, size] of line) {
             const t = position(scale.full ?? scale.domain, value, scale.type);
             if (!(t >= 0 && t <= 1)) continue;
-            positions.push(t);
-            extent = Math.max(extent, size);
+            positions.push({ at: t, size });
             // A lone value can be part-way across a shared scale. Leave room
             // for its best alignment without changing the anchor.
             const available = horizontal ? Math.max(t, 1 - t, 2 * Math.min(t, 1 - t)) : 1;
-            required = Math.max(required, size / available + 4);
+            span = Math.max(span, size / available + 4);
         }
-        positions.sort((a, b) => a - b);
+        positions.sort((a, b) => a.at - b.at);
         for (let i = 1; i < positions.length; i++) {
-            // An end label aligned into its pane needs all its width on one side.
-            const edges = Number(i === 1) + Number(i === positions.length - 1);
-            const extra = horizontal ? extent / 2 : Math.max(0, (extent - pad) / 2);
-            const gap = positions[i] - positions[i - 1];
-            if (gap > 0) required = Math.max(required, (extent + extra * edges + 3) / gap);
+            const a = positions[i - 1], b = positions[i];
+            const gap = b.at - a.at;
+            // Even the largest export cannot separate these positions by one
+            // pixel. Do not let a rounding error enlarge the entire sheet.
+            if (gap * maxSide < 1) continue;
+            const extent = Math.max(a.size, b.size);
+            const centered = (extent + 3) / gap;
+            // A sparse row can begin and end in the middle of a shared axis.
+            // Only charge for alignment where the centered text hits the edge.
+            const extra = (margin: number) => margin >= extent / 2 ? 0 : horizontal ? extent / 2 : extent / 2 - margin;
+            const left = extra(start + a.at * centered);
+            const right = extra(end + (1 - b.at) * centered);
+            span = Math.max(span, (extent + left + right + 3) / gap);
         }
-        // Bound the effect of nearly coincident bins. The scene additionally
-        // checks the actual gaps in the current zoom or fixed pixel range.
-        span = Math.max(span, Math.min(required, 4 * positions.length * (extent + 4)));
     }
-    return Math.ceil(span + pad);
+    return Math.ceil(span + start + end);
 }
 
 /** Least usable slot sizes for a text table with continuous bin positions. */
@@ -68,12 +74,15 @@ export function binTextMinimum(
     spec: WorksheetSpec, panes: Pane[], columns: AxisLayout, rows: AxisLayout, format: Format, size: ChannelScale | undefined,
     frame: { x: number; y: number; legendHeight: number; target?: { width: number; height: number } },
 ) {
-    let column = 0, row = 0;
+    // Facets of the same branch share a step. A concatenated branch has
+    // its own layout and must not inherit a neighbouring bin's minimum.
+    const widths = new Map<string, number>(), heights = new Map<string, number>();
     for (const pane of panes) {
         const x = pane.column.branch.position, y = pane.row.branch.position;
         const binX = x?.scale === 'bin' && x.display === 'continuous', binY = y?.scale === 'bin' && y.display === 'continuous';
-        if (!binX && !binY) continue;
         const cell = (!x || x.display === 'discrete' || binX) && (!y || y.display === 'discrete' || binY);
+        const sibling = !binX && !binY;
+        if (sibling && (!cell || !spec.fit)) continue;
         const field = spec.text ? spec.instances[spec.text] : x?.aggregate ? x : y?.aggregate ? y : undefined;
         const local = paneChannel('size', size, pane);
         const xs: Lines = new Map(), ys: Lines = new Map();
@@ -92,25 +101,30 @@ export function binTextMinimum(
             if (binY) add(ys, mark.column, v, font * 1.2);
             else height = Math.max(height, font * 1.2);
         }
-        if (binX) column = Math.max(column, spanForText(xs, (pane.xAxis ?? columns.leaves[pane.column.start]).scale!, true));
-        else column = Math.max(column, Math.ceil(width) + (cell ? 6 : 16));
-        if (binY) row = Math.max(row, spanForText(ys, (pane.yAxis ?? rows.leaves[pane.row.start]).scale!, false));
-        else row = Math.max(row, Math.ceil(height) + (cell ? 3 : 16));
+        const column = pane.xAxis ?? columns.leaves[pane.column.start], row = pane.yAxis ?? rows.leaves[pane.row.start];
+        // A fitted discrete sibling can give up blank space, but must not
+        // shrink past its own labels or grow beyond its original step.
+        const w = binX ? spanForText(xs, column, true) : Math.min(sibling ? column.size : Infinity, Math.ceil(width) + (cell ? 6 : 16));
+        const h = binY ? spanForText(ys, row, false) : Math.min(sibling ? row.size : Infinity, Math.ceil(height) + (cell ? 3 : 16));
+        widths.set(pane.column.branch.id, Math.max(w, widths.get(pane.column.branch.id) ?? 0));
+        heights.set(pane.row.branch.id, Math.max(h, heights.get(pane.row.branch.id) ?? 0));
     }
-    // Grow only as far as the export limits allow. Include existing slots,
-    // gaps, headings and the other axis, even if it does not contain bins.
-    const side = imageLimits.side / imageLimits.minScale;
+    // Share the remaining export budget only among leaves that need to grow.
     const area = Math.min(imageLimits.vectorArea, imageLimits.area / imageLimits.minScale ** 2);
-    const cap = (axis: AxisLayout, wanted: number, frameSize: number, other: number) => {
-        if (!axis.leaves.length) return 0;
-        const smallest = axis.leaves.reduce((min, leaf) => Math.min(min, leaf.size), Infinity);
-        const spare = Math.min(side, area / other) - frameSize - axis.size;
-        return Math.min(wanted, Math.floor(smallest + Math.max(0, spare) / axis.leaves.length));
+    const cap = (axis: AxisLayout, wanted: Map<string, number>, frameSize: number, other: number) => {
+        const minimum = axis.leaves.map(leaf => Math.min(maxSide, wanted.get(leaf.branch.id) ?? 0));
+        const growth = axis.leaves.reduce((sum, leaf) => sum + Math.max(0, minimum[leaf.index] - leaf.size), 0);
+        const spare = Math.max(0, Math.min(maxSide, area / other) - frameSize - axis.size);
+        if (growth > spare) for (const leaf of axis.leaves) {
+            const increase = minimum[leaf.index] - leaf.size;
+            if (increase > 0) minimum[leaf.index] = leaf.size + Math.floor(increase * spare / growth);
+        }
+        return minimum;
     };
     const h = Math.max(rows.size + frame.y, frame.legendHeight, frame.target?.height ?? 0);
-    column = cap(columns, column, frame.x, h);
-    const width = columns.leaves.reduce((n, leaf) => n + Math.max(0, column - leaf.size), columns.size);
-    row = cap(rows, row, frame.y, Math.max(frame.x + width, frame.target?.width ?? 0));
+    const column = cap(columns, widths, frame.x, h);
+    const width = columns.leaves.reduce((n, leaf) => n + Math.max(0, column[leaf.index] - leaf.size), columns.size);
+    const row = cap(rows, heights, frame.y, Math.max(frame.x + width, frame.target?.width ?? 0));
     return { column, row };
 }
 
@@ -142,11 +156,15 @@ export function binTextRoom(
         for (let i = 1; i < positions.length; i++) {
             const a = positions[i - 1], b = positions[i];
             const gap = b - a - 2;
-            // A centered label occupies half its extent on each side. Aligned
-            // labels at the two edges can put all of it on their inner side.
-            const first = i === 1, last = i === positions.length - 1;
-            const margin = horizontal ? 0 : (first ? a - low : 0) + (last ? high - b : 0);
-            const limit = Math.max(0, Math.min(gap, (gap + margin) / (1 + (Number(first) + Number(last)) / 2)));
+            // A horizontal label stays centered until half its width
+            // reaches the edge. The pair may have zero, one or two inward
+            // alignments, consuming one, 1.5 or two widths respectively.
+            const near = Math.min(a - low, high - b), far = Math.max(a - low, high - b);
+            const centered = Math.min(gap, 2 * near), oneAligned = Math.min(gap / 1.5, 2 * far);
+            // Vertically, only the overflowing part moves into the gap.
+            const limit = Math.max(0, horizontal
+                ? Math.max(centered, oneAligned, gap / 2)
+                : Math.min(gap, (gap + near) / 1.5, (gap + near + far) / 2));
             room.set(a, Math.min(room.get(a)!, limit));
             room.set(b, Math.min(room.get(b)!, limit));
         }

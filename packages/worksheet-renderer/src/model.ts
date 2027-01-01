@@ -1061,15 +1061,13 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         return next;
     };
     let frame = measure();
-    const textMinimum = spec.mark === 'text' && binned ? binTextMinimum(spec, panes, columns, rows, format, channels.size, {
+    const textMinimum = spec.mark === 'text' && binned && !imageSteps ? binTextMinimum(spec, panes, columns, rows, format, channels.size, {
         x: frame.left + fullWidth, y: frame.top + frame.bottom, legendHeight, target,
     }) : undefined;
     if (textMinimum) {
         // Filled and stretched sheets can scroll once neighbouring text stops fitting.
-        floors.column = Math.max(floors.column, textMinimum.column);
-        floors.row = Math.max(floors.row, textMinimum.row);
-        resizeAxis(columns, leaf => Math.max(leaf.size, textMinimum.column));
-        resizeAxis(rows, leaf => Math.max(leaf.size, textMinimum.row));
+        resizeAxis(columns, leaf => Math.max(leaf.size, textMinimum.column[leaf.index]));
+        resizeAxis(rows, leaf => Math.max(leaf.size, textMinimum.row[leaf.index]));
         scales();
         frame = measure();
     }
@@ -1099,8 +1097,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         const bars = () => {
             // Tick widths and therefore all gaps between facets can change after a resize.
             const least = {
-                width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : wide ? leastSize(columns, floors.column) : columns.size,
-                height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : tall ? leastSize(rows, floors.row) : rows.size,
+                width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : wide ? leastSize(columns, floors.column, textMinimum?.column) : columns.size,
+                height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : tall ? leastSize(rows, floors.row, textMinimum?.row) : rows.size,
             };
             let changed = false;
             for (let pass = 0; pass < 2; pass++) {
@@ -1117,8 +1115,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
                 resizeAxis(columns, () => side);
                 resizeAxis(rows, () => side);
             } else {
-                if (wide) stretchAxis(columns, roomX, floors.column);
-                if (tall) stretchAxis(rows, roomY, floors.row);
+                if (wide) stretchAxis(columns, roomX, floors.column, textMinimum?.column);
+                if (tall) stretchAxis(rows, roomY, floors.row, textMinimum?.row);
             }
             scales();
         };
