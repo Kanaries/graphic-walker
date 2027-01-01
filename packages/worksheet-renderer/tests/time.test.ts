@@ -221,3 +221,15 @@ test('unlabelled daily bars fit within the smallest gap on a dense time axis', a
     assert.equal(bars.length, 365);
     assert.ok(bars.slice(1).every((bar, i) => bar.x >= bars[i].x + bars[i].width!));
 });
+
+test('nearly coincident timestamps cannot collapse other aggregate bars on a long time axis', async () => {
+    for (const horizontal of [false, true]) {
+        const spec: WorksheetSpec = {
+            ...base, mark: 'bar', rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date'),
+        };
+        const m = await model(spec, [0, 1000, 182 * day].map((date, i) => ({ date, value: i + 1 })));
+        const bars = fullScene(m).items.filter(item => item.selection);
+        assert.equal(bars.length, 3);
+        for (const bar of bars) assert.ok((horizontal ? bar.height! : bar.width!) >= 1);
+    }
+});

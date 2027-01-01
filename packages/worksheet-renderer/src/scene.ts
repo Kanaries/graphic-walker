@@ -122,7 +122,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const room = step / Math.abs(to(domain[1]) - to(domain[0])) * pixels * metrics.barFill / slots;
         // Narrow timestamps must still fit between their neighbours. A label can use
         // more of the available width, as on a numeric interval.
-        if (exactDate && !spec.text) return Math.min(metrics.aggregateBarWidth, room);
+        if (exactDate && !spec.text) return Math.min(metrics.aggregateBarWidth, Math.max(1, room));
         return Math.min(28, Math.max(1, room));
     };
 
