@@ -137,6 +137,16 @@ describe('field statistics', () => {
         expect(await getRange(serviceOf(rowsOf([100, null, 120])), 'x')).toEqual([100, 120]);
         expect(await getRange(serviceOf(rowsOf([null])), 'x')).toEqual([0, 0]);
     });
+    test('time ranges and filters compare instants, preserving the original offset strings', async () => {
+        const rows = rowsOf(['2024-03-01T00:15:00+02:00', '2024-02-29T18:45:00-0330', '2024-02-29T22:15:00.001Z', null]);
+        const instant = Date.UTC(2024, 1, 29, 22, 15);
+        for (const offset of [120, -345]) {
+            const [min, max] = await getTemporalRange(serviceOf(rows), 'x', offset);
+            expect([min, max]).toEqual([instant, instant + 1]);
+            const matches = filter(rows, [{ fid: 'x', rule: { type: 'temporal range', offset, value: [instant, instant] } }]);
+            expect(matches).toEqual(rows.slice(0, 2));
+        }
+    });
     test('the profile of a number field describes its values only', async () => {
         const profile = await profileQuantitativeField(serviceOf(rowsOf([100, 110, null, 120, null])), 'x');
         expect(profile).toMatchObject({ min: 100, max: 120, total: 3, mean: 110 });

@@ -135,15 +135,22 @@ if (params.has('dateOnly')) {
     data.forEach((row, index) => { row[date.fid] = index < 2 ? '2024-01-05' : '2024-01-06'; });
 }
 const boardDates = params.get('board-dates');
+const isoDates = params.has('iso-offsets') ? [
+    // Four explicit offsets, UTC and the field's own UTC-2 wall time name the same instant.
+    '2024-03-01T00:15:00+02:00', '2024-02-29T18:45:00-0330', '2024-02-29T18:45:00-03:30',
+    '2024-03-01T04:00:00+0545', '2024-02-29T22:15:00Z', '2024-02-29T20:15:00',
+    '2024-03-01T00:15:00.001+02:00', '2024-02-29T18:44:59.999-0330', '2024-02-29',
+] : undefined;
+const isoInstant = Date.UTC(2024, 1, 29, 22, 15);
 if (boardDates) {
-    const recorded = dimension('Recorded', { semanticType: 'temporal', offset: 0 });
+    const recorded = dimension('Recorded', { semanticType: 'temporal', offset: isoDates ? 120 : 0 });
     dimensions.unshift(recorded);
     byId.set(recorded.fid, recorded);
     // The two most frequent values appear both in the profile and in raw rows.
     const epochs = [BigInt('1704067200000'), '1704153600000'];
-    const dates = params.has('epoch-box')
+    const dates = isoDates ?? (params.has('epoch-box')
         ? [...epochs, '1704240000000', '2024-02-31']
-        : ['bad-date', 'bad-date', 'bad-date', 'bad-date', '', '', '', null, undefined, 0, ...epochs, '2024-02-29', '2024-02-31'];
+        : ['bad-date', 'bad-date', 'bad-date', 'bad-date', '', '', '', null, undefined, 0, ...epochs, '2024-02-29', '2024-02-31']);
     data.splice(0, data.length, ...dates.map((value, index) => ({
         Region: 'East', Category: 'A', Sales: 1, Cost: index, ...(value === undefined ? {} : { Recorded: value }),
     })), { Region: 'West', Category: 'B', Sales: 1, Cost: 20, Recorded: '2024-01-05' });
@@ -165,7 +172,9 @@ function chartOf(request: ChartRequest, index: number): IChart {
         encodings: {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
             ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns),
-            filters: params.has('nested-members') ? [{ ...dimensions[0], rule: null }] : [],
+            filters: params.get('iso-offsets') === 'filter'
+                ? [{ ...byId.get('Recorded')!, rule: { type: 'temporal range', offset: 120, value: [isoInstant, isoInstant] } }]
+                : params.has('nested-members') ? [{ ...dimensions[0], rule: null }] : [],
             color: pick(request.color), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, ...(boardDates && { timezoneDisplayOffset: 480 }), defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },

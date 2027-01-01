@@ -49,8 +49,9 @@ export function newOffsetDate(offset = new Date().getTimezoneOffset()) {
                     const utcDate = new Date(v).getTime();
                     return getOffsetDate(new Date(utcDate + offset * 60000), offset);
                 }
-                if (/(Z|[\+\-][0-2][0-9])$/.test(v)) {
-                    // the timezone information is included in string
+                // Date already applies an explicit zone. Require a clock for numeric
+                // suffixes so that a date ending in a day or a year is not a zone.
+                if (/Z$/i.test(v) || (v.includes(':') && /[+-]\d{2}(?::?\d{2})?$/.test(v))) {
                     return getOffsetDate(new Date(v), offset);
                 }
                 const currentDate = new Date(v);
