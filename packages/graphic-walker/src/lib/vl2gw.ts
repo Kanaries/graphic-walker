@@ -233,7 +233,8 @@ export function VegaliteMapper(vl: any, allFields: IViewField[], visId: string, 
         value: any;
     }[] = [];
     if (vl.facet) {
-        encodings.push(...entries(vl.facet));
+        // Both {field, type} and {row, column} are valid top-level facet specs.
+        encodings.push(...entries(typeof vl.facet.field === 'string' ? { facet: vl.facet } : vl.facet));
     }
     if (vl.encoding) {
         encodings.push(...entries(vl.encoding));
@@ -426,6 +427,9 @@ export function VegaliteMapper(vl: any, allFields: IViewField[], visId: string, 
         },
         layout: {
             stack,
+            // Saved GW pies may contain old x/y shelves. Only an explicit facet
+            // in the imported spec is evidence that the pie should be split.
+            ...(geom === 'arc' && (resultFields.some(is('facetX')) || resultFields.some(is('facetY'))) && { pieFacets: true }),
         },
         config: {
             defaultAggregated,
