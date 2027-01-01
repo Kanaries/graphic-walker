@@ -154,11 +154,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         ? f.id === spec.color || f.id === spec.opacity || (f.display === 'discrete' && spec.detail?.includes(f.id))
         : f.display === 'discrete' && f !== textField);
     const trailWidth = (t: number, scale = sizeScale) => {
-        if (!Number.isFinite(t)) return 2;
+        if (!Number.isFinite(t)) return spec.size ? 1 : 2;
         const count = scale?.members?.length;
         // Nominal sizes have an ordinal range from 1 to 4. Measures scale from zero.
         const ratio = count && !scale?.range ? count === 1 ? .5 : (t * count - 1) / (count - 1) : t;
-        return Math.max(0, inRange(sizeRange ?? [count || scale?.type === 'log' || scale?.field.scale === 'time' ? 1 : 0, 4], ratio));
+        // Vega's trail falls back to one pixel at zero. Keep positive subpixel widths.
+        return Math.max(0, inRange(sizeRange ?? [count || scale?.type === 'log' || scale?.field.scale === 'time' ? 1 : 0, 4], ratio)) || 1;
     };
     // Label boxes already written, so that a later label does not run into them.
     const written: [number, number, number, number][] = [];
@@ -636,10 +637,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             if (!segments.length) continue;
             if (isTrail) {
+                const visible = {
+                    x0: Math.max(box.x0, left), x1: Math.min(box.x1, bodyRight),
+                    y0: Math.max(box.y0, top), y1: Math.min(box.y1, axisY),
+                };
+                if (visible.x0 >= visible.x1 || visible.y0 >= visible.y1) continue;
                 const first = segments[0][0];
                 const path = segments.map(segment => trailPath(segment.map(p => ({
                     x: p.x, y: p.y, width: trailWidth(p.size, paneSize),
-                })), box)).join('');
+                })), visible)).join('');
                 if (path) items.push({ kind: 'shape', layer: 'body', x: 0, y: 0, path, fill: first.color,
                     opacity: first.alpha * (selecting && !selected ? dimmed : 1) });
                 continue;

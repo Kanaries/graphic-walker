@@ -146,3 +146,18 @@ test('a date used for both axes retains its raw value for grouping and predicate
     const first = objects(m).find(p => p.selection!.values.time === data[0].time)!;
     assert.deepEqual(first.selection!.predicates, [{ field: 'time', value: data[0].time }]);
 });
+
+test('explicit pane width survives dense numeric groups and the end group stays inside the pane', async () => {
+    const data = Array.from({ length: 20 }, (_, i) => observations([5]).map(row => ({ ...row, region: String(i) }))).flat();
+    for (const zero of [false, true]) {
+        const m = await model({
+            ...base, color: 'region', pane: { width: 80 },
+            instances: { ...base.instances, group: { ...base.instances.group, zero } },
+        }, data);
+        assert.equal(m.columns.size, 80);
+        // Each box has one median across its full width. Whiskers can be taller than the body.
+        const boxes = objects(m).filter(p => p.kind === 'rect' && p.height === 2);
+        assert.equal(boxes.length, 20);
+        assert.ok(boxes.every(b => b.x >= m.frame.left && b.x + b.width! <= m.frame.left + m.columns.size));
+    }
+});
