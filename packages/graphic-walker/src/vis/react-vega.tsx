@@ -9,7 +9,7 @@ import { IViewField, IRow, IStackMode, VegaGlobalConfig, IVegaChartRef, IChannel
 import { getVegaTimeFormatRules } from './temporalFormat';
 import canvasSize from 'canvas-size';
 import { Errors, useReporter } from '../utils/reportError';
-import { imputedPathMember, restoreSelection } from './spec/selection';
+import { isPath, pathSelection, restoreSelection, type SelectedPath } from './spec/selection';
 import { toVegaSpec } from '../lib/vega';
 import { addMissingTooltipFormat, formatNumberOrNull, formatTimeOrNull } from './spec/tooltip';
 import { useResizeDetector } from 'react-resize-detector';
@@ -95,7 +95,7 @@ interface ReactVegaProps {
     layoutMode: string;
     width: number;
     height: number;
-    onGeomClick?: (values: any, e: any, member?: IRow) => void;
+    onGeomClick?: (values: any, e: any, path?: SelectedPath) => void;
     vegaConfig: VegaGlobalConfig;
     /** @default "en-US" */
     locale?: string;
@@ -154,7 +154,9 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
     const [viewPlaceholders, setViewPlaceholders] = useState<React.RefObject<HTMLDivElement>[]>([]);
     const mediaTheme = useContext(themeContext);
     const scales = useMemo(() => {
-        const cs = channelScaleRaw ?? {};
+        // A host may share this object (and its callbacks) across saved
+        // charts and renderer switches. Keep this chart's overrides local.
+        const cs: IChannelScales = { ...channelScaleRaw };
         if (scale) {
             for (const key of Object.keys(scale)) {
                 cs[key] = {
@@ -303,6 +305,8 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
         renderTaskRefs.current = [];
         function listenForClicks(view: View, index: number) {
             if (geomType === 'boxplot') return; // No geom parameter on composite box plots.
+            const aliases = specs[index].usermeta?.gwSelection;
+            const selectedPath = pathSelection(specs[index].params[0].select.fields, aliases);
             view.addEventListener('click', (event, item) => {
                 if (!clickHandler.current || item?.mark?.role !== 'mark' || item.mark.marktype === 'group' || !item.datum) return;
                 // SVG and Canvas notify signal and click listeners in different orders.
@@ -311,12 +315,10 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
                     if (vegaRefs.current[index]?.view !== view) return;
                     const values = view.signal(SELECTION_NAME);
                     if (!values || !Object.keys(values).length) return;
-                    const aliases = specs[index].usermeta?.gwSelection;
-                    // A newly clicked path cannot supply keys for a previous Shift selection.
-                    const member = values.vlPoint?.or?.length === 1
-                        ? imputedPathMember(item.mark.items, specs[index].params[0].select.fields, aliases)
+                    const path = isPath(item.mark.marktype)
+                        ? selectedPath(view.data(SELECTION_NAME + '_store'), item.datum, item.mark.items)
                         : undefined;
-                    clickHandler.current?.(restoreSelection(values, aliases), event, member);
+                    clickHandler.current?.(restoreSelection(values, aliases), event, path);
                 }).catch(error => console.warn(error));
             });
         }

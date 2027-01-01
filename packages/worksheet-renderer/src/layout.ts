@@ -187,6 +187,7 @@ export function buildAxis(axis: 'row' | 'column', drafts: Iterable<LeafDraft>, c
         if (!group || group.id !== draft.groupId) {
             group = { id: draft.groupId, index: groups.length, branch: draft.branch, path: draft.path.slice(0, draft.branch.facets.length), start: leaves.length, end: leaves.length, offset, size: 0 };
             groups.push(group);
+            group.layoutStep = size;
         }
         leaves.push({ id: draft.id, index: leaves.length, branch: draft.branch, path: draft.path, kind: draft.kind, group: group.index, offset, size });
         group.end = leaves.length;
@@ -227,6 +228,7 @@ export function resizeAxis(layout: AxisLayout, sizeOf: (leaf: AxisLeaf) => numbe
             offset += leaf.size;
         }
         group.size = offset - group.offset;
+        group.layoutStep = layout.leaves[group.start].size;
     }
     layout.size = offset;
 }

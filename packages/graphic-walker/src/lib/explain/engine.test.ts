@@ -1,4 +1,6 @@
-import type { IDataQueryPayload, IRow } from '../../interfaces';
+import { isMarkRow, markFilters } from './queries';
+import { baseFeatures, markKeyOf } from './explainers/modelCommon';
+import type { IDataQueryPayload, IRow, IViewField } from '../../interfaces';
 import { explainMarkAll, explainMark } from './engine';
 import type { IExplainContext, IExplainer } from './types';
 
@@ -55,6 +57,32 @@ describe('explain engine', () => {
         }, [makeExplainer('unique-mark', [...values, ...values].map(make))]);
         expect(results[0].status).toBe('ok');
         expect(calls).toEqual(values.map(make));
+    });
+
+    it('matches marks consistently across queries without conflating milliseconds, typed IDs or bins with text', () => {
+        const viewDimensions = [{ fid: 'id' } as IViewField];
+        for (const [id, different] of [
+            [new Date(1), new Date(2)],
+            [BigInt('9007199254740993'), '9007199254740993'],
+            [[10, 20], '10,20'],
+            [null, 'null'],
+        ] as const) {
+            const ctx = { ...CTX, viewDimensions, selectedMark: { id } };
+            expect(markFilters(ctx)[0].rule).toEqual({ type: 'one of', value: [id] });
+            expect(isMarkRow({ id: different }, ctx)).toBe(false);
+            expect(markKeyOf({ id }, ctx)).not.toEqual(markKeyOf({ id: different }, ctx));
+        }
+        const ctx = { ...CTX, viewDimensions, selectedMark: { id: new Date(1) } };
+        expect(isMarkRow({ id: new Date(1) }, ctx)).toBe(true);
+        expect(isMarkRow({ id: '10' }, { ...ctx, selectedMark: { id: 10 } })).toBe(true);
+        expect(markKeyOf({ id: 10 }, ctx)).toEqual(markKeyOf({ id: '10' }, ctx));
+    });
+
+    it('does not invent per-second categories for distinct millisecond marks in the base model', () => {
+        const ctx = { ...CTX, viewDimensions: [{ fid: 'id' } as IViewField] };
+        const rows = Array.from({ length: 12 }, (_, i) => ({ id: new Date(Math.floor(i / 3) * 1000 + i % 3) }));
+        const features = baseFeatures(ctx, { rows, selectedIndex: 0, y: rows.map((_, i) => i) });
+        expect(features).toEqual(rows.map(() => []));
     });
 
     it('respects the concurrency cap', async () => {

@@ -1,7 +1,7 @@
 import type { IDataQueryPayload, IRow, IViewField } from '../../../interfaces';
 import { COUNT_FIELD_ID } from '../../../constants';
 import { getMeaAggKey, isNotEmpty } from '../../../utils';
-import { EXPLAIN_COUNT_KEY, isMarkRow, marksWithMeasuresQuery, numberOrNull } from '../queries';
+import { EXPLAIN_COUNT_KEY, isMarkRow, markMemberKey, marksWithMeasuresQuery, numberOrNull } from '../queries';
 import { fitRidge, looCvR2, mulberry32, permutationPValue, predictRidge, selectLambda, shuffled, standardize } from '../stats/ridge';
 import { GROUP_COLOR_SCALE, GROUP_CONTEXT, GROUP_SELECTED, LEGEND_BOTTOM } from '../vizTheme';
 import type { IExplainContext, IExplanationStrength } from '../types';
@@ -53,7 +53,7 @@ export interface IMarksTable {
 
 /** identifies a mark across the result sets of different queries */
 export function markKeyOf(row: IRow, ctx: IExplainContext): string {
-    return JSON.stringify(ctx.viewDimensions.map((d) => (isNotEmpty(row[d.fid]) ? String(row[d.fid]) : null)));
+    return JSON.stringify(ctx.viewDimensions.map((d) => (isNotEmpty(row[d.fid]) ? markMemberKey(row[d.fid]) : null)));
 }
 
 /**
@@ -89,13 +89,14 @@ export function baseFeatures(ctx: IExplainContext, table: IMarksTable): number[]
     const n = table.rows.length;
     const cols: number[][] = [];
     for (const dim of ctx.viewDimensions) {
-        const values = table.rows.map((row) => String(row[dim.fid]));
+        const values = table.rows.map((row) => markMemberKey(row[dim.fid]));
         const distinct = [...new Set(values)];
+        // Fall back before allocating one column per distinct timestamp.
+        if (cols.length + distinct.length - 1 > n / 2) return table.rows.map(() => []);
         for (const v of distinct.slice(1)) {
             cols.push(values.map((x) => (x === v ? 1 : 0)));
         }
     }
-    if (cols.length > n / 2) return table.rows.map(() => []);
     // transpose to row-major
     return table.rows.map((_, r) => cols.map((col) => col[r]));
 }

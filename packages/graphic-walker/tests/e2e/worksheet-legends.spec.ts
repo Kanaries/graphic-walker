@@ -89,10 +89,48 @@ test('a dark host palette and pane labels survive scrolling and mark selection',
     await expect.poll(() => page.evaluate(() => window.gw.selection())).toMatchObject({ Region: 'East', Category: 'group-2' });
 });
 
-test('the full legend counts toward the image limits even when the marks fit', async ({ page }) => {
+test('15,000 host colors and 18 real marks survive PNG and SVG export', async ({ page }) => {
     await open(page, 500);
     await page.evaluate(() => window.gw.setColorScale({ range: ['red', 'blue'], domain: Array.from({ length: 15000 }, (_, i) => 'group-' + i) }));
     await expect.poll(() => page.getByTestId('worksheet-scroll').evaluate(el => el.scrollHeight)).toBeGreaterThan(250000);
+    const output = await page.evaluate(async () => {
+        const { data, width, height } = (await window.gw.host.exportResult('svg')).charts[0];
+        const root = new DOMParser().parseFromString(data, 'image/svg+xml');
+        const text = [...root.querySelectorAll('g.mark-text')].filter(g => g.childElementCount).pop()!;
+        const labels = [...text.querySelectorAll('text')];
+        const entries = labels.filter(t => t.textContent?.startsWith('group-'));
+        const image = new Image();
+        image.src = (await window.gw.host.exportResult('data-url')).charts[0].data;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = 22;
+        canvas.height = 11;
+        const ctx = canvas.getContext('2d')!;
+        const sx = image.width / width, sy = image.height / height;
+        const ink = [0, 7500, 14999].map(i => {
+            const [, x, y] = /translate\(([-.\d]+),([-.\d]+)/.exec(entries[i].getAttribute('transform')!)!.map(Number);
+            ctx.drawImage(image, x * sx, (y - 10) * sy, 22 * sx, 11 * sy, 0, 0, 22, 11);
+            return ctx.getImageData(0, 0, 22, 11).data.some((v, i, bytes) => v !== bytes[i % 4]);
+        });
+        return {
+            width, height, count: entries.length, ordered: entries.every((entry, i) => entry.textContent === 'group-' + i),
+            points: root.querySelector('g.mark-symbol')!.childElementCount, tail: labels.slice(-7).map(t => t.textContent),
+            pngWidth: image.width, pngHeight: image.height, ink,
+        };
+    });
+    expect(output).toMatchObject({
+        count: 15000, ordered: true, points: 18, tail: ['Lat', '34.1', '40.9', '47.6', 'Region', 'East', 'West'], ink: [true, true, true],
+    });
+    expect(output.width * output.height).toBeLessThanOrEqual(100_000_000);
+    expect(output.pngWidth * output.pngHeight).toBeLessThanOrEqual(64_000_000);
+    expect(Math.max(output.pngWidth, output.pngHeight)).toBeLessThanOrEqual(16_000);
+    await expect(page.getByTestId('worksheet-status')).toContainText('18 marks');
+});
+
+test('a truly oversized independent legend still blocks PNG and SVG without affecting the viewport', async ({ page }) => {
+    await open(page, 500, { columns: ['Category', 'Sales'], resolve: { color: true } });
+    await page.evaluate(() => window.gw.setColorScale({ range: ['red', 'blue'], domain: Array.from({ length: 34_000 }, (_, i) => 'group-' + i) }));
+    await expect.poll(() => page.getByTestId('worksheet-scroll').evaluate(el => el.scrollHeight)).toBeGreaterThan(10_000_000);
     for (const mode of ['svg', 'data-url'] as const) {
         expect(await page.evaluate(async mode => (await window.gw.host.exportResult(mode)).charts.length, mode)).toBe(0);
     }
@@ -129,4 +167,19 @@ test('a long host domain entry keeps the plot wide and survives the exported SVG
     await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
     const svg = await page.evaluate(async () => (await window.gw.host.exportChart()).data);
     expect(svg).toContain('>' + label + '</text>');
+});
+
+test('an extreme free-text category is abbreviated in both exports without changing mark count', async ({ page }) => {
+    await open(page, 800, { useSvg: true });
+    await page.evaluate(() => window.gw.setColorScale({
+        range: ['red', 'blue'], domain: ['Long answer ' + '例'.repeat(10_000), ...Array.from({ length: 18 }, (_, i) => 'group-' + i)],
+    }));
+    await expect(page.getByTestId('worksheet-scroll').locator('svg text').filter({ hasText: 'Long answer' })).toHaveText(/…$/);
+    const { width, labels, pngHeight } = await exported(page);
+    const answer = labels.find(l => l.text?.startsWith('Long answer'))!;
+    expect(answer.text).toMatch(/…$/);
+    expect(answer.ink).toBeGreaterThan(0);
+    expect(width).toBeLessThan(2_000);
+    expect(pngHeight).toBeGreaterThan(0);
+    await expect(page.getByTestId('worksheet-status')).toContainText('18 marks');
 });

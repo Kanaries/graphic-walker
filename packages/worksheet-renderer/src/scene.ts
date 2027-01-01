@@ -1,4 +1,4 @@
-import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
+import { continuousColor, fillOf, labelInk, lightTheme, type Theme } from './color';
 import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
 import { position, warp } from './warp';
@@ -216,8 +216,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     // Label boxes already written, so that a later label does not run into them.
     const written: [number, number, number, number][] = [];
-    // White on a dark fill, dark on a light one.
-    const inkOn = (fill: string) => { const [r, g, b] = rgb(fill); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55 ? '#ffffff' : '#1f2937'; };
+    const inkOn = (fill: string) => labelInk(fill, ink);
     const selecting = Boolean(state.selected?.size);
     // Labels of members squeezed below one line of text are thinned out, the members themselves stay.
     const stride = (size: number, room: number) => Math.max(1, Math.ceil(room / size));
@@ -1048,13 +1047,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const legendX = roomy ? bodyRight : left + columns.size - viewport.x;
     const visible = frame.right > 0 && legendX < viewport.width && legendX + frame.right > 0;
     if (visible) {
-        const x = legendX, inner = frame.right - 24;
         const scroll = Math.min(viewport.y, Math.max(0, model.legendHeight - viewport.height));
-        rect('legend', x, 0, Math.max(frame.right, viewport.width - x), viewport.height, ink.paper);
-        rect('legend', x, 0, 1, Math.min(viewport.height, model.height), ink.line);
-        const first = lowerBound(model.legends.length, i => model.legends[i].offset + model.legends[i].height <= scroll);
+        rect('legend', legendX, 0, Math.max(frame.right, viewport.width - legendX), viewport.height, ink.paper);
+        rect('legend', legendX, 0, 1, Math.min(viewport.height, model.height), ink.line);
+        // The viewport scrolls through one sorted column. Exports visit every
+        // block, with vertical offsets restarting in each new column.
+        const first = scroll ? lowerBound(model.legends.length, i => model.legends[i].offset + model.legends[i].height <= scroll) : 0;
         for (let b = first; b < model.legends.length; b++) {
             const block = model.legends[b];
+            const x = legendX + (block.column?.left ?? 0), inner = (block.column?.width ?? frame.right) - 24;
             const y = block.offset - scroll;
             if (y >= viewport.height) break;
             const facetHeight = block.facets.length * legendFacetHeight;

@@ -54,11 +54,11 @@ const DataBoard = observer(function DataBoardModal({ hideProfiling }: { hideProf
                 </Button>
             </div>
         );
-        if (!groups.length) return <p>{t('data_table.no_matching_rows')}</p>;
+        if (!groups.length) return <p>{t(details.path ? 'data_table.incomplete_group' : 'data_table.no_matching_rows')}</p>;
         return <>
             {groups.length > 1 && (
                 <div className="mb-3 space-y-2 text-sm">
-                    <p>{t('data_table.group_hint')}</p>
+                    <p>{t(details.path ? 'data_table.series_hint' : 'data_table.group_hint')}</p>
                     <label className="flex items-center gap-2">
                         {t('data_table.matching_group')}
                         <select className="min-w-0 rounded border bg-background px-2 py-1" value={index} title={groups[index].label}

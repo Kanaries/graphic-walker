@@ -11,7 +11,7 @@ import { getHeaderKey, getHeaders } from './headers';
 import { PureFilterEditDialog } from '../../fields/filterField/filterEditDialog';
 import { ComputationContext } from '../../store';
 import { parsedOffsetDate } from '../../lib/op/offset';
-import { _unstable_encodeRuleValue, cn, formatDate, isNotEmpty } from '../../utils';
+import { _unstable_encodeRuleValue, cn, formatDate, isNotEmpty, stringifyMember } from '../../utils';
 import { FieldProfiling, formatNumber } from './profiling';
 import { ColumnHeader, type ISortDirection } from './columnHeader';
 import { addFilterForQuery, createFilter } from '../../utils/workflow';
@@ -379,7 +379,7 @@ const DataTable = forwardRef(
             const next = new Map<string, { key: string; base: IComputationFunction; fn: IComputationFunction }>();
             for (const meta of metas) {
                 const rules = filterRules.filter((x) => x.fid !== meta.fid);
-                const key = JSON.stringify(rules);
+                const key = stringifyMember(rules);
                 const prev = profileCache.current.get(meta.fid);
                 if (prev && prev.key === key && prev.base === computation) {
                     next.set(meta.fid, prev);
