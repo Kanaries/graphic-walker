@@ -217,3 +217,17 @@ test('one close pair of ages, dates or floating-point observations does not flat
         assert.ok(centers[centers.length - 1] - centers[centers.length - 2] > centers[1] - centers[0]);
     }
 });
+
+test('facets use the combined count of dates only when the date range is shared', async () => {
+    const data = ['A', 'B', 'C'].flatMap((region, i) =>
+        observations(Array.from({ length: 90 }, (_, day) => i * 90 + day + 1)).map(r => ({ ...r, region })));
+    for (const scaleScope of ['shared', 'independent', 'pane'] as const) {
+        const plan = compileWorksheet({
+            ...base, scaleScope, columns: nest(field('region'), field('time')), stretch: 'both',
+        });
+        const m = buildModel(plan, await executePlan(plan, reference(data)), { width: 600, height: 360 });
+        assert.equal(bodies(m).length, 270);
+        assert.ok(bodies(m).every(b => b.width! >= 2.99));
+        assert.equal(m.columns.size > 3000, scaleScope === 'shared');
+    }
+});
