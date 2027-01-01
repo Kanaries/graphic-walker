@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client';
 // Use the published entry point, without manually importing or registering a renderer.
 import { GraphicRenderer, GraphicWalker, PureRenderer, getComputation, type VizSpecStore } from '@kanaries/graphic-walker';
 import type { IReactVegaHandler } from '../../src/vis/react-vega';
-import { emptyEncodings, emptyVisualConfig, emptyVisualLayout } from '../../src/utils/save';
-import type { IChart, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
+import { emptyEncodings, emptyVisualConfig, emptyVisualLayout, initVisualConfig } from '../../src/utils/save';
+import type { IChart, IVisSpec, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
 
 /** Production-package editor with a controlled data source. */
 export interface ChartRequest {
@@ -18,6 +18,9 @@ export interface ChartRequest {
     geom?: string;
     scale?: IChart['layout']['scale'];
     map?: boolean;
+    useSvg?: boolean;
+    interactiveScale?: boolean;
+    showActions?: boolean;
 }
 export interface RendererFixture {
     load(charts: ChartRequest[]): void;
@@ -27,6 +30,8 @@ export interface RendererFixture {
     setRenderer(renderer: NonNullable<IChart['layout']['renderer']>): void;
     setScale(scale: IChart['layout']['scale']): void;
     setMap(on: boolean): void;
+    setDisplay(option: 'useSvg' | 'showActions', on: boolean): void;
+    selected(): Record<string, unknown>;
     setGeom(geom: string): void;
     /** Makes every query fail from now on, or work again. */
     failQueries(on: boolean): void;
@@ -38,7 +43,7 @@ export interface RendererFixture {
         chartIndex(): number;
         openChart(index: number): void;
         exportResult(mode: IChartExportResult['mode']): Promise<IChartExportResult>;
-        exportChart(): Promise<{ title: string; chartType?: string; images: number; data: string }>;
+        exportChart(): Promise<{ title: string; chartType?: string; images: number; data: string; surface?: string }>;
         exportChartList(): Promise<{ index: number; title: string; chartType?: string; images: number }[]>;
     };
 }
@@ -89,20 +94,22 @@ function chartOf(request: ChartRequest, index: number): IChart {
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...layout, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
+        layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
 
 const pure = params.has('pure');
-const local = getComputation(params.has('no-data') ? [] : data);
+const local = getComputation(params.has('no-data') ? [] : params.has('long')
+    ? Array.from({ length: 80 }, (_, i) => ({ ...data[i % data.length], Region: 'Member ' + (100 + i), Sales: i + 1 }))
+    : data);
 const queries: IDataQueryPayload[] = [];
 let failing = false;
 let releaseQueries = () => {};
-const gate = params.has('hold') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
+const gate = params.has('hold') || params.has('holdMap') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
 const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
     queries.push(JSON.parse(JSON.stringify(payload)));
-    if (gate) {
+    if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))) {
         const task = gate.then(() => local(payload));
         pending.push(task);
         return task;
@@ -110,6 +117,20 @@ const computation = async (payload: IDataQueryPayload) => {
     if (failing) throw new Error('The data source is offline.');
     return local(payload);
 };
+
+// A local response lets the real chat and history run without an external request.
+const chat = params.get('chat');
+function chatResponse(): IChart | IVisSpec {
+    const response = chartOf({
+        name: 'Sales by region', rows: ['Region'], columns: ['Sales'], geom: 'bar',
+        renderer: chat === 'native' || chat === 'vega-lite' || chat === 'observable-plot' ? chat : undefined,
+    }, 0);
+    const encodings = { ...response.encodings, latitude: [], longitude: [] };
+    if (chat === 'legacy') {
+        return { visId: response.visId, name: response.name, encodings, config: { ...initVisualConfig(), ...response.config } };
+    }
+    return { ...response, encodings };
+}
 
 const storeRef = React.createRef<VizSpecStore>();
 const hostRef = React.createRef<IGWHandler>();
@@ -128,6 +149,8 @@ window.gw = {
     remount: (defaultRenderer) => mount(defaultRenderer),
     saved: () => JSON.parse(JSON.stringify(store().exportCode())),
     setRenderer: (renderer) => store().setVisualLayout('renderer', renderer),
+    setDisplay: (option, on) => store().setVisualLayout(option, on),
+    selected: () => ({ ...store().selectedMarkObject }),
     setMap: (on) => store().setCoordSystem(on ? 'geographic' : 'generic'),
     setGeom: (geom) => store().setVisualConfig('geoms', [geom]),
     setScale: (scale) => store().setVisualLayout('scale', scale),
@@ -143,7 +166,10 @@ window.gw = {
         chartIndex: () => host().chartIndex,
         openChart: (index) => host().openChart(index),
         exportResult: (mode) => host().exportChart(mode),
-        exportChart: async () => told(await host().exportChart('svg')),
+        exportChart: async () => {
+            const result = await host().exportChart('svg');
+            return { ...told(result), surface: result.charts[0]?.canvas()?.tagName.toLowerCase() };
+        },
         exportChartList: async () => {
             const list: { index: number; title: string; chartType?: string; images: number }[] = [];
             for await (const item of host().exportChartList('svg')) {
@@ -176,6 +202,7 @@ function mount(defaultRenderer?: IChart['layout']['renderer']) {
                 storeRef={storeRef}
                 fields={params.has('empty') ? [] : [...dimensions, ...measures]}
                 computation={computation}
+                enhanceAPI={chat ? { features: { vlChat: chatResponse } } : undefined}
                 defaultRenderer={defaultRenderer}
                 chart={imported}
                 spec={params.has('spec') ? { position: ['Category', 'Sales'], geomType: ['bar'], aggregate: true } : undefined}
