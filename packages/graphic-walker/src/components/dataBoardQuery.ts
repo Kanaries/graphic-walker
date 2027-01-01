@@ -1,6 +1,6 @@
 import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../constants';
 import type { IChart, IComputationFunction, IRow, IViewField, IVisFilter } from '../interfaces';
-import { getAllFields, type MarkSource } from '../store/storeStateLib';
+import { getAllFields, getViewEncodingFields, type MarkSource } from '../store/storeStateLib';
 import { _unstable_encodeRuleValue, getMeaAggKey, isNotEmpty } from '../utils';
 import { projectedWorkflow, toWorkflow } from '../utils/workflow';
 
@@ -96,9 +96,13 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     // HAVING qualified the mark, never its source rows. A complete key already identifies
     // the contributing group, including the single, ungrouped aggregate.
     const having = encodings.filters.some(f => f.enableAgg && f.aggName && f.rule);
+    // Replacing the chart invalidates the private pane request. Missing group keys
+    // on a folded box can no longer be resolved from the public dimension filters.
+    const expiredFold = config.geoms[0] === 'boxplot' && !source?.box && chart.layout.renderer !== 'vega-lite'
+        && !!config.folds?.length && getViewEncodingFields(encodings, 'boxplot').some(f => f.fid === MEA_VAL_ID);
     const splitBox = config.geoms[0] === 'boxplot' && (source?.box
-        ? source.box.aggregates.length > 0 || !!source.request.limit
-        : [...encodings.color, ...encodings.size, ...encodings.opacity].some(f => f.analyticType === 'measure'));
+        ? source.box.aggregates.length > 0 || !!source.box.folded || !!source.request.limit
+        : expiredFold || [...encodings.color, ...encodings.size, ...encodings.opacity].some(f => f.analyticType === 'measure'));
     if (config.defaultAggregated === false || (!having && !splitBox)) return { kind: 'rows', computation: rowsFor() };
 
     // The worksheet may drop a channel, reinterpret an expression or rank by a parent.
@@ -110,15 +114,17 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     const missing = groupBy.filter(fid => !selected.has(fid));
     if (!missing.length) return { kind: 'rows', computation: rowsFor() };
 
-    if (config.geoms[0] !== 'boxplot') return { kind: 'missing' };
+    if (config.geoms[0] !== 'boxplot' || expiredFold) return { kind: 'missing' };
     const box = source ? source.box : classicBox(chart, missing);
-    if (!box || box.dimensions.some(fid => !selected.has(fid)) || box.aggregates.some(f => f.value === undefined)) {
+    if (!box || box.folded?.length === 0 || box.dimensions.some(fid => !selected.has(fid)) || box.aggregates.some(f => f.value === undefined)) {
         return { kind: 'missing' };
     }
-    const { valueKey, temporal, aggregates } = box;
+    const { temporal, aggregates } = box;
+    const sources = box.folded ?? [box];
     // Aggregate coordinates distinguish boxes in the grouped result only. They are
     // neither source fields nor part of the selection sent to external consumers.
-    const coordinates = new Map(Array.from(selected).filter(([fid]) => groupBy.includes(fid)));
+    const dimensions = Array.from(selected).filter(([fid]) => groupBy.includes(fid));
+    const coordinates = new Map(dimensions);
     for (const { key, value } of aggregates) coordinates.set(key, value);
 
     async function load(): Promise<DetailGroup[]> {
@@ -132,19 +138,32 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
             ...request, workflow: [...request.workflow, { type: 'filter', filters }],
         });
         const tuples = new Map<string, unknown[]>();
+        let wholeBox = !!box?.folded && !having && !request.limit && sources.every(source => !source.aggregates.length);
         for (const row of result) {
-            if (groupBy.some(fid => !Object.prototype.hasOwnProperty.call(row, fid)) || aggregates.some(({ key }) => row[key] === undefined)) {
+            if (groupBy.some(fid => !Object.prototype.hasOwnProperty.call(row, fid))
+                || sources.some(s => s.aggregates.some(({ key }) => row[key] === undefined))) {
                 throw new Error('Missing key in grouped result');
             }
-            if (keys.some(fid => memberKey(row[fid]) !== memberKey(coordinates.get(fid)))) continue;
-            // A hidden measure can pass HAVING even when the observation cannot enter the box.
-            const value = row[valueKey];
-            if (value === undefined && !groupBy.includes(valueKey)) throw new Error('Missing observation in grouped result');
-            if (value == null || !Number.isFinite(temporal ? new Date(value).getTime() : Number(value))) continue;
+            if (dimensions.some(([fid, value]) => memberKey(row[fid]) !== memberKey(value))) continue;
+            // Match all coordinates and the observation on the same source. A wide
+            // row can contribute several folded values but identifies one group.
+            if (!sources.some(({ valueKey, aggregates }) => {
+                if (aggregates.some(({ key, value }) => memberKey(row[key]) !== memberKey(value))) return false;
+                const value = row[valueKey];
+                if (value === undefined && !groupBy.includes(valueKey)) throw new Error('Missing observation in grouped result');
+                return value != null && Number.isFinite(temporal ? new Date(value).getTime() : Number(value));
+            })) {
+                wholeBox = false;
+                continue;
+            }
             const tuple = missing.map(fid => row[fid] ?? null);
             tuples.set(JSON.stringify(tuple.map(memberKey)), tuple);
         }
         if (!tuples.size) return [];
+        // If every group at these coordinates contributed to the folded
+        // observation, the source rows already match the public predicates.
+        // Avoid splitting one table into a picker for every sparse detail pair.
+        if (wholeBox) return [{ label: '', computation: rowsFor() }];
         const values = Array.from(tuples.values());
         const sets = missing.map((_, i) => new Map(values.map(tuple => [memberKey(tuple[i]), tuple[i]])));
         // Independent IN predicates are exact only if the entire Cartesian product passed.
