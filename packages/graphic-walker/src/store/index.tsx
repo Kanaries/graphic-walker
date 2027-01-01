@@ -1,4 +1,4 @@
-import React, { useContext, useMemo, useEffect, createContext } from 'react';
+import React, { useContext, useMemo, useEffect, useLayoutEffect, createContext } from 'react';
 import { VizSpecStore } from './visualSpecStore';
 import { computeWithin } from '../computation/engine/activity';
 import { DatasetClosedError } from '../computation/engine/client';
@@ -47,14 +47,13 @@ interface VizStoreWrapperProps {
 
 export const VizStoreWrapper = (props: VizStoreWrapperProps) => {
     const storeKey = props.keepAlive ? `${props.keepAlive}` : '';
+    const defaultConfig = useMemo(() => {
+        const { defaultConfig, defaultRenderer } = props;
+        if (!defaultRenderer || defaultConfig?.layout?.renderer) return defaultConfig;
+        return { ...defaultConfig, layout: { ...defaultConfig?.layout, renderer: defaultRenderer } };
+    }, [props.defaultConfig, props.defaultRenderer]);
     // UI defaults only apply to a new store; rerenders and keepAlive reuse preserve user state.
     const store = useMemo(() => {
-        const defaultConfig = props.defaultRenderer
-            ? {
-                  ...props.defaultConfig,
-                  layout: { renderer: props.defaultRenderer, ...(props.defaultConfig?.layout ?? {}) },
-              }
-            : props.defaultConfig;
         return getVizStore(storeKey, props.meta, {
             onMetaChange: props.onMetaChange,
             defaultConfig,
@@ -63,14 +62,11 @@ export const VizStoreWrapper = (props: VizStoreWrapperProps) => {
         });
     }, [storeKey]);
 
-    // Keep this effect before metadata sync: first hydration reads the current
-    // default config when rebuilding the untouched loading placeholder.
-    useEffect(() => {
-        const defaultConfig = props.defaultRenderer
-            ? { ...props.defaultConfig, layout: { renderer: props.defaultRenderer, ...(props.defaultConfig?.layout ?? {}) } }
-            : props.defaultConfig;
+    // Child effects import controlled charts before parent effects run. Install the
+    // latest defaults first, including when remounting a keepAlive store.
+    useLayoutEffect(() => {
         store.setDefaultConfig(defaultConfig);
-    }, [props.defaultConfig, props.defaultRenderer, store]);
+    }, [defaultConfig, store]);
 
     useEffect(() => {
         // Always sync once on mount so a keepAlive store cannot retain stale
