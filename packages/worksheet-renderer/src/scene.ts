@@ -142,11 +142,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
     };
     const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, angleField?.id, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
-    // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
     const isTrail = spec.mark === 'trail';
-    // A trail's size varies along the same series, even when it is a category.
-    const seriesFields = encodingFields.filter(f => (f.display === 'discrete' || (isTrail && f === colorField && !f.aggregate)) && f !== textField &&
-        (!isTrail || f.id !== spec.size || f.id === spec.color || f.id === spec.opacity || spec.detail?.includes(f.id)));
+    // A trail can vary in width, but a single filled path has one color and opacity.
+    // Group both channels by their returned values, including aggregate aliases.
+    const seriesFields = encodingFields.filter(f => isTrail
+        ? f.id === spec.color || f.id === spec.opacity || (f.display === 'discrete' && spec.detail?.includes(f.id))
+        : f.display === 'discrete' && f !== textField);
     const trailWidth = (t: number, scale = sizeScale) => {
         if (!Number.isFinite(t)) return 2;
         const count = scale?.members?.length;
@@ -330,7 +331,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (levels && !missing && !levels.has(order)) {
                         levels.set(order, endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
                     }
-                    const key = JSON.stringify(seriesFields.map(f => valueKey(record[f.field])));
+                    const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
                     const line = lines.get(key) ?? { selected: false, points: [] };
                     line.points.push({ order, x, y, bx, by, missing, color, size: sizeLevel, alpha });
                     line.selected ||= selected;
