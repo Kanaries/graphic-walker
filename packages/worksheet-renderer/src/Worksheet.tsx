@@ -264,8 +264,6 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             if (!model || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
             return { model, data: result.data };
         };
-        // Check size before materializing every offscreen legend entry.
-        const whole = () => buildScene(model!, { x: 0, y: 0, ...size() }, { theme });
         return {
             async exportSVG() {
                 return (await worksheetImage(ready().model, theme, 'svg')).data;
