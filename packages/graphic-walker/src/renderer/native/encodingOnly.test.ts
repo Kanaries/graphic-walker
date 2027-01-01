@@ -78,9 +78,14 @@ test('only inactive shelves leave the canvas blank, while active unsupported inp
     expect(chartToWorksheet(chart({ text: [mea('Sales')] }, { geoms: ['auto'] })).empty).toBe(true);
     expect(chartToWorksheet(chart({ size: [mea(MEA_VAL_ID)] }, { geoms: ['point'] })).error).toMatch(/Measure values/);
     expect(chartToWorksheet(chart({ radius: [mea(MEA_VAL_ID)] }, { geoms: ['point'] })).empty).toBe(true);
-    const invalid = chartToWorksheet(chart({ shape: [mea('Sales')] }, { geoms: ['point'] }));
-    expect(invalid.empty).toBeUndefined();
-    expect(invalid.error).toMatch(/Shape/);
+});
+
+test('a lone measure on Shape draws a symbol with its aggregate and one CSV column', async () => {
+    const result = await drawn(chart({ shape: [mea('Sales')] }, { geoms: ['point'] }), data);
+    expect(result.model.channels.shape?.members).toEqual([75]);
+    expect(body(result)).toHaveLength(1);
+    expect(body(result)[0].tooltip).toContain('sum(Sales): 75');
+    expect(result.csv).toEqual(['sum(Sales)\n75']);
 });
 
 const costDimension = { ...dim('Cost'), semanticType: 'quantitative' as const };

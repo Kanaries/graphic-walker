@@ -1,10 +1,10 @@
 import { valueKey } from './keys';
 import { positionValue } from './time';
-import type { ColorScale, FieldInstance, Pane, Row, Value } from './types';
+import { resultKey, type ColorScale, type FieldInstance, type Pane, type Row, type Value } from './types';
 import { position, type ScaleType } from './warp';
 
 /**
- * What a field on size or opacity spans. A discrete field has members, ranked in value order; a
+ * Shape has members. For size and opacity, a discrete field has members, ranked in value order; a
  * continuous field has a range. Both come from the complete result, like an axis range.
  */
 export interface ChannelScale {
@@ -61,7 +61,7 @@ export function paneColor(scale?: ColorScale, pane?: Pane): ColorScale | undefin
  */
 export function level(scale: ChannelScale, record: Row, fromZero = false): number {
     if (scale.members) {
-        const index = memberIndex(scale, record[scale.field.field]);
+        const index = memberIndex(scale, record[resultKey(scale.field)]);
         return index < 0 ? NaN : memberLevel(scale, index);
     }
     return levelOf(scale, positionValue(scale.field, record), fromZero);
@@ -97,7 +97,7 @@ export function memberIndex(scale: ChannelScale, value: Value): number {
 }
 
 /** Symbol outlines in the order members take them. They start over when the members outnumber them. */
-export const shapes = ['circle', 'square', 'triangle-up', 'diamond', 'cross', 'triangle-down', 'triangle-right', 'triangle-left'] as const;
+export const shapes = ['circle', 'square', 'triangle-up', 'cross', 'diamond', 'triangle-right', 'triangle-down', 'triangle-left'] as const;
 /** Area of a point mark at a size level, in square px. */
 export const pointArea = (t: number) => 12 + t * 244;
 /** Share of the default thickness a bar or the default length a tick takes at a size level. */

@@ -197,12 +197,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
     };
     const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, ...polarFields, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
+    const tooltipFields = (spec.tooltip ?? []).map(id => spec.instances[id]);
     const isTrail = spec.mark === 'trail';
     // A trail can vary in width, but a single filled path has one color and opacity.
     // Group both channels by their returned values, including aggregate aliases.
     const seriesFields = encodingFields.filter(f => isTrail
         ? f.id === spec.color || f.id === spec.opacity || (groupsMarks(f) && spec.detail?.includes(f.id))
-        : groupsMarks(f) && f !== textField);
+        : groupsMarks(f) && f !== textField && (spec.mark !== 'line' || f.id !== spec.shape ||
+            f.id === spec.color || f.id === spec.size || f.id === spec.opacity || spec.detail?.includes(f.id)));
+    const lineWidth = (level: number) => sizeRange ? Math.max(.5, inRange(sizeRange, level)) : 1 + 5 * level;
     const trailWidth = (t: number, scale = sizeScale) => {
         if (!Number.isFinite(t)) return spec.size ? 1 : 2;
         const count = scale?.members?.length;
@@ -268,7 +271,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     function drawMarks(pane: Pane) {
         const xField = pane.column.branch.position, yField = pane.row.branch.position;
         const xContinuous = xField?.display === 'continuous', yContinuous = yField?.display === 'continuous';
-        const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields];
+        const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields, ...tooltipFields];
         const dimensions = [...new Map(used.filter(f => !f.aggregate).map(f => [f.field, f])).values()];
         // A field that is on a shelf twice, such as a measure that is both the axis and the label, is described once.
         const distinct = (fields: FieldInstance[]) => fields.filter((f, i) => fields.findIndex(g => g.field === f.field && g.aggregate === f.aggregate) === i);
@@ -688,10 +691,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 bar(x - width / 2, y - height / 2, width, height, color, extra);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
             } else if (joined) {
-                // Keep each vertex selectable independently of the series outline.
-                const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
-                const hit: Primitive = isLine ? { kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra }
-                    : { kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined };
+                // A path width is a length, but a symbol size is an area. Keep a
+                // visible margin around the path and outline the symbol against it.
+                let hit: Primitive;
+                if (symbol && !isArea) {
+                    const width = isTrail ? trailWidth(sizeLevel, paneSize) : sized ? lineWidth(sizeLevel) : ink.lineWidth ?? 1.8;
+                    const diameter = 8 + Math.min(8, width);
+                    hit = { kind: 'symbol', layer: 'body', x, y, symbol, size: diameter ** 2, fill: color,
+                        stroke: ink.paper, strokeWidth: 1.25, ...extra };
+                } else if (isLine) hit = { kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra };
+                else {
+                    const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
+                    hit = { kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined };
+                }
                 if (alpha === 0 && vertex) {
                     hit.aria = false;
                     vertex.hit = hit;
@@ -892,7 +904,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             const strokes = segments.flatMap(segment => { const line = segment.map(p => [p.x, p.y] as [number, number]); return clip ? clipLine(clip, line) : [line]; });
             if (strokes.length) items.push({ kind: 'path', layer: 'body', x: 0, y: 0, path: strokes.map(line => `M${line.map(p => at(p[0], p[1])).join('L')}`).join(' '), stroke: color,
-                ...(isLine && Number.isFinite(sizeLevel) ? { strokeWidth: sizeRange ? Math.max(.5, inRange(sizeRange, sizeLevel)) : 1 + 5 * sizeLevel } : ink.lineWidth ? { strokeWidth: ink.lineWidth } : {}),
+                ...(isLine && Number.isFinite(sizeLevel) ? { strokeWidth: lineWidth(sizeLevel) } : ink.lineWidth ? { strokeWidth: ink.lineWidth } : {}),
                 ...(faded < 1 ? { opacity: faded } : {}) });
         }
     }

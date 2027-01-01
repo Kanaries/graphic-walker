@@ -1,0 +1,214 @@
+import { buildScene } from '../../../../worksheet-renderer/src/scene';
+import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
+import type { IRow } from '../../interfaces';
+import { chartToQuery } from '../../utils/workflow';
+import { chartToWorksheet, markFields } from './adapter';
+import { calc, chart, dim, drawn, local, mea } from './testing';
+
+const data = [
+    { Cat: 'A', Region: 'East', Sales: 10, Weight: 5 },
+    { Cat: 'A', Region: 'East', Sales: 20, Weight: 5 },
+    { Cat: 'B', Region: 'East', Sales: 8, Weight: 30 },
+    { Cat: 'C', Region: 'East', Sales: 9, Weight: 4 },
+    { Cat: 'A', Region: 'West', Sales: 6, Weight: 2 },
+    { Cat: 'B', Region: 'West', Sales: 15, Weight: 40 },
+    { Cat: 'C', Region: 'West', Sales: 7, Weight: 7 },
+];
+const axes = { rows: [mea('Sales')], columns: [dim('Cat')] };
+const point = { ...axes, shape: [mea('Weight')] };
+
+async function scene(c: ReturnType<typeof chart>, rows: IRow[] = data) {
+    const { model, plan, csv } = await drawn(c, rows);
+    const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+    return { model, plan, csv, marks: items.filter(p => p.selection), body: items.filter(p => p.layer === 'body'), legend: items.filter(p => p.layer === 'legend' && p.symbol) };
+}
+
+test('point shape uses the distinct measure results in ascending order for the symbols and legend', async () => {
+    const c = chart(point, { geoms: ['point'] });
+    expect(chartToWorksheet(c).notes).toEqual(['Weight on Shape uses a symbol per distinct value. Use Size to show magnitude.']);
+    const { model, marks, csv, legend } = await scene(c);
+    expect(model.channels.shape?.members).toEqual([11, 12, 70]);
+    expect(model.legends[0]).toMatchObject({ channel: 'shape', title: 'sum(Weight)', entries: [{ label: '11' }, { label: '12' }, { label: '70' }] });
+    expect(legend.map(p => p.symbol)).toEqual(['circle', 'square', 'triangle-up']);
+    expect(marks.map(p => [p.selection!.values.__ws_shape, p.symbol])).toEqual([[12, 'square'], [70, 'triangle-up'], [11, 'circle']]);
+    expect(marks[0].tooltip).toBe('sum(Sales): 36\nCat: A\nsum(Weight): 12');
+    expect(markFields(marks[0].selection!.predicates)).toEqual({ Cat: 'A' });
+    expect(csv).toEqual(['Cat,sum(Sales),sum(Weight)\nA,36,12\nB,23,70\nC,16,11']);
+});
+
+test('raw shape retains ties and the source value for selection, including zero and null, and cycles after eight symbols', async () => {
+    const c = chart(point, { geoms: ['point'], defaultAggregated: false });
+    const { marks } = await scene(c);
+    expect(marks.map(p => p.symbol)).toEqual(['triangle-up', 'triangle-up', 'diamond', 'square', 'circle', 'triangle-right', 'cross']);
+    expect(markFields(marks[0].selection!.predicates)).toEqual({ Cat: 'A', Sales: 10, Weight: 5 });
+    const values = [5, 3, -2, 0, null, 42, 51, -100, 8, 11, 14];
+    const more = await scene(c, values.map((Weight, i) => ({ Cat: 'C' + i, Sales: i, Weight })));
+    expect(more.model.channels.shape?.members).toEqual([null, -100, -2, 0, 3, 5, 8, 11, 14, 42, 51]);
+    expect(more.marks.map(p => p.symbol)).toEqual([
+        'triangle-right', 'diamond', 'triangle-up', 'cross', 'circle', 'square', 'triangle-up', 'square', 'triangle-down', 'triangle-left', 'circle',
+    ]);
+});
+
+test.each(['point', 'circle', 'rect'])('a repeated measure on %s Shape is exported once per aggregation', async (geom) => {
+    for (const agg of ['sum', 'mean']) {
+        const { marks, csv } = await scene(chart({ ...axes, shape: [mea('Sales', agg)] }, { geoms: [geom] }));
+        expect(csv[0].split('\n')[0]).toEqual(agg === 'sum' ? 'Cat,sum(Sales)' : 'Cat,sum(Sales),mean(Sales)');
+        expect(marks[0].tooltip?.split('\n')).toEqual(['sum(Sales): 36', 'Cat: A', ...(agg === 'mean' ? ['mean(Sales): 12'] : [])]);
+    }
+});
+
+for (const defaultAggregated of [true, false]) {
+    const mode = defaultAggregated ? 'aggregate' : 'raw';
+    test('circle keeps the ' + mode + ' shape groups as distinct filled symbols with a matching legend', async () => {
+        const c = chart({ ...axes, shape: [dim('Region')] }, { geoms: ['circle'], defaultAggregated });
+        const { plan, model, marks, csv, legend } = await scene(c);
+        expect(plan.spec.shape).toBe('shape');
+        expect(model.channels.shape?.members).toEqual(['East', 'West']);
+        expect(legend.map(p => p.symbol)).toEqual(['circle', 'square']);
+        expect(marks).toHaveLength(defaultAggregated ? 6 : 7);
+        for (const mark of marks) {
+            const { Region } = markFields(mark.selection!.predicates);
+            expect(mark.symbol).toBe(Region === 'East' ? 'circle' : 'square');
+            expect(mark.fill).not.toBe('transparent');
+            expect(mark.tooltip).toContain('Region: ' + Region);
+        }
+        expect(csv[0].split('\n')[0]).toBe(defaultAggregated ? 'Cat,Region,sum(Sales)' : 'Cat,Region,Sales');
+    });
+
+    test.each(['auto', 'area', 'arc', 'rect'])('an unused channel on %s retains the ' + mode + ' groups, selection and export without changing the mark', async (geom) => {
+        const channel = geom === 'area' || geom === 'arc' ? 'size' : 'shape';
+        const view = geom === 'arc' ? { theta: [mea('Sales')], color: [dim('Cat')] } : axes;
+        const c = chart({ ...view, [channel]: [dim('Region')] }, { geoms: [geom], defaultAggregated });
+        const { model, plan, marks, body, csv } = await scene(c);
+        const baseline = chartToQuery(c);
+        const rows = await local(data, baseline.workflow);
+        expect(plan.spec.tooltip).toEqual([channel]);
+        expect(plan.spec[channel]).toBeUndefined();
+        expect(model.legends.map(l => l.channel)).toEqual(geom === 'arc' ? ['color'] : []);
+        expect(marks.length).toBe(defaultAggregated ? 6 : 7);
+        expect(marks.every(p => !p.symbol && p.tooltip?.includes('Region: ' + p.selection!.values.Region))).toBe(true);
+        expect(markFields(marks[0].selection!.predicates)).toEqual({ Cat: 'A', Region: 'East', ...(!defaultAggregated ? { Sales: 10 } : {}) });
+        const header = defaultAggregated ? 'Cat,Region,sum(Sales)' : 'Cat,Region,Sales';
+        expect(csv).toEqual([[header, ...rows.map(r => [r.Cat, r.Region, r[defaultAggregated ? 'Sales_sum' : 'Sales']].join(','))].join('\n')]);
+        if (geom === 'area') expect(body.filter(p => p.kind === 'shape')).toHaveLength(1);
+        if (geom === 'arc') {
+            const radii = marks.map(p => Number(p.path?.match(/A([\d.]+),/)?.[1]));
+            expect(radii[0]).toBeGreaterThan(0);
+            expect(new Set(radii).size).toBe(1);
+            for (const m of model.panes[0].marks) {
+                expect(m.end - m.start).toBeCloseTo(m.record[defaultAggregated ? '__ws_angle' : 'Sales'] / 75);
+            }
+        }
+    });
+
+    test.each(['point', 'area', 'rect', 'circle'])('a measure on %s still breaks ties for the ' + mode + ' row limit', async (geom) => {
+        const channel = geom === 'area' ? 'size' : 'shape';
+        const c = chart({ columns: [{ ...dim('Cat'), sort: 'descending' }], rows: [mea('Sales')], [channel]: [mea('Weight')] },
+            { geoms: [geom], defaultAggregated, limit: 2 });
+        const tied = [3, 5, 4].map((Weight, i) => ({ Cat: 'ABC'[i], Sales: 1, Weight }));
+        const { workflow, limit } = chartToQuery(c);
+        const reference = await local(tied, workflow, limit);
+        const { csv, marks } = await scene(c, tied);
+        expect(reference.map(r => r.Cat)).toEqual(['B', 'C']);
+        expect(csv[0].split('\n').slice(1)).toEqual(['B,1,5', 'C,1,4']);
+        expect(marks.every(p => p.tooltip?.includes('Weight'))).toBe(true);
+    });
+}
+
+test.each(['auto', 'trail'])('Shape places symbols along one %s path, even when the members alternate', async geom => {
+    const columns = geom === 'auto' ? [{ ...dim('Date'), semanticType: 'temporal' as const }] : axes.columns;
+    const c = chart({ ...axes, columns, shape: [dim('Region')] }, { geoms: [geom] });
+    const { body, marks, plan } = await scene(c, data.map(r => ({ ...r, Date: '2025-01-0' + (r.Cat.charCodeAt(0) - 64) })));
+    expect(plan.spec.mark).toBe(geom === 'auto' ? 'line' : 'trail');
+    expect(body.filter(p => p.kind === (geom === 'auto' ? 'path' : 'shape') && !p.under)).toHaveLength(1);
+    expect(marks).toHaveLength(6);
+    expect(marks.every(p => p.fill !== 'transparent' && p.symbol === (p.selection!.values.Region === 'East' ? 'circle' : 'square'))).toBe(true);
+});
+
+test('shape and size share a trail with two varying encodings and a single path', async () => {
+    const { marks, body } = await scene(chart({ ...axes, shape: [mea('Weight')], size: [mea('Sales')] }, { geoms: ['trail'] }));
+    expect(body.filter(p => p.kind === 'shape')).toHaveLength(1);
+    expect(marks.map(p => p.symbol)).toEqual(['square', 'triangle-up', 'circle']);
+    // The width still scales with Sales. The overlay must remain legible above the trail.
+    expect(marks[0].size!).toBeGreaterThan(marks[1].size!);
+    expect(marks[1].size!).toBeGreaterThan(marks[2].size!);
+    expect(marks.every(p => p.size! >= 64 && p.stroke !== 'transparent' && p.stroke !== p.fill)).toBe(true);
+});
+
+test('a retained arc size measure follows the angle in the tooltip and CSV', async () => {
+    const c = chart({ theta: [mea('Sales')], color: [dim('Cat')], size: [mea('Weight')] }, { geoms: ['arc'] });
+    const { csv, marks } = await scene(c);
+    expect(csv).toEqual(['Cat,sum(Sales),sum(Weight)\nA,36,12\nB,23,70\nC,16,11']);
+    expect(marks[0].tooltip).toContain('sum(Sales): 36\nsum(Weight): 12');
+});
+
+test('an aggregate expression is evaluated under its actual alias when used for point symbols or retained just for the tooltip', async () => {
+    const expr = calc('twice', 'Doubled', 'sum(Weight) * 2', 'aggregate');
+    for (const geom of ['point', 'circle', 'rect']) {
+        const c = chart({ ...axes, measures: [mea('Sales'), mea('Weight'), expr], shape: [expr] }, { geoms: [geom] });
+        const { csv, marks } = await scene(c);
+        expect(csv).toEqual(['Cat,sum(Sales),Doubled\nA,36,24\nB,23,140\nC,16,22']);
+        expect(marks[0].tooltip).toContain('Doubled: 24');
+        expect(marks[0].symbol).toBe(geom === 'rect' ? undefined : 'square');
+    }
+});
+
+test('a second copy of Shape on Color still separates trails by the color channel', async () => {
+    const c = chart({ ...axes, shape: [dim('Region')], color: [dim('Region')] }, { geoms: ['trail'] });
+    const { body, marks, csv } = await scene(c);
+    expect(body.filter(p => p.kind === 'shape')).toHaveLength(2);
+    expect(marks.map(m => m.symbol)).toEqual(['circle', 'circle', 'circle', 'square', 'square', 'square']);
+    expect(csv[0].split('\n')[0]).toBe('Cat,Region,sum(Sales)');
+});
+
+test('an automatic line shows shape symbols above a thick path without changing the line width', async () => {
+    const c = chart({
+        ...axes, columns: [{ ...dim('Date'), semanticType: 'temporal' }], size: [mea('Sales')], shape: [dim('Region')],
+    }, { geoms: ['auto'] }, { scale: { size: { rangeMin: 6, rangeMax: 6 } } });
+    const { body, marks } = await scene(c, data.map(r => ({ ...r, Date: '2025-01-0' + (r.Cat.charCodeAt(0) - 64) })));
+    const lines = body.filter(p => p.kind === 'path' && !p.under);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].strokeWidth).toBe(6);
+    expect(new Set(marks.map(p => p.symbol))).toEqual(new Set(['circle', 'square']));
+    for (const mark of marks) {
+        expect(Math.sqrt(mark.size!)).toBeGreaterThan(6);
+        expect(mark.strokeWidth).toBeGreaterThanOrEqual(1);
+        expect(mark.stroke).not.toBe(mark.fill);
+    }
+});
+
+test('independent Shape domains and legends use the aggregate alias in every pane', async () => {
+    const c = chart({ ...point, columns: [dim('Region'), dim('Cat')] }, { geoms: ['point'] });
+    c.layout.resolve = { ...c.layout.resolve, shape: true };
+    const { model, marks } = await scene(c);
+    expect(model.panes.map(p => p.members?.shape)).toEqual([[4, 10, 30], [2, 7, 40]]);
+    expect(model.legends.map(block => block.entries.map(e => e.label))).toEqual([['4', '10', '30'], ['2', '7', '40']]);
+    const byValue = new Map(marks.map(p => [p.selection!.values.__ws_shape, p.symbol]));
+    for (const [i, pair] of [[4, 2], [10, 7], [30, 40]].entries()) {
+        for (const value of pair) expect(byValue.get(value)).toBe(['circle', 'square', 'triangle-up'][i]);
+    }
+});
+
+test.each([dim(MEA_KEY_ID), mea(MEA_VAL_ID)])('an unpaired $fid on an undrawn channel cannot block an otherwise complete chart', async orphan => {
+    for (const geom of ['rect', 'arc']) {
+        const partial = geom === 'rect' ? { ...axes, shape: [orphan] } : { theta: [mea('Sales')], color: [dim('Cat')], size: [orphan] };
+        const c = chart(partial, { geoms: [geom] });
+        const adapted = chartToWorksheet(c);
+        expect(adapted.error).toBeUndefined();
+        expect(adapted.notes.join(' ')).toMatch(/not drawn/);
+        expect(adapted.spec?.fold).toBeUndefined();
+        const { marks, csv } = await drawn(c, data);
+        expect(marks).toHaveLength(3);
+        expect(csv[0]).not.toContain(orphan.fid);
+    }
+});
+
+test('an unavailable aggregate on retained Shape leaves the chart and its real grouping key usable', async () => {
+    const missing = { ...mea('Missing'), aggName: 'expr' as const };
+    const c = chart({ ...axes, shape: [missing] }, { geoms: ['rect'] });
+    const { plan, marks } = await drawn(c, data);
+    expect(plan.tasks[0].groupBy).toEqual(['Cat']);
+    expect(marks).toHaveLength(3);
+    expect(chartToWorksheet(c).viewMeasures.map(f => f.fid)).toEqual(['Sales']);
+    expect(chartToWorksheet(chart({ ...axes, shape: [missing] }, { geoms: ['point'] })).error).toMatch(/no expression/);
+});

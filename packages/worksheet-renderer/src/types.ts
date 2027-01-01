@@ -107,6 +107,8 @@ export interface WorksheetSpec {
      * grain while color, size and opacity separate boxes.
      */
     detail?: string[];
+    /** Fields retained in the query, tooltip, selection and export that do not split paths or encode mark appearance. */
+    tooltip?: string[];
     /**
      * A number sizes a slice. A category gives one sector per distinct member,
      * a date sets the angle from the origin, and a bin sets both bounds.
@@ -131,7 +133,7 @@ export interface WorksheetSpec {
     size?: string;
     /** Makes marks more or less opaque by value on a continuous scale or by rank for discrete members. */
     opacity?: string;
-    /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
+    /** One symbol per distinct result value, including numeric measures. Applies to points, circles, line and trail vertices. */
     shape?: string;
     /** String order for inferred discrete channel domains. Axes and explicit palettes retain their own order. */
     categoryOrder?: 'natural' | 'lexical';
