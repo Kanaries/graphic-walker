@@ -139,8 +139,9 @@ export interface WorksheetSpec {
     /**
      * Keeps only the first `rows` records of each result, as a query limit does. With `by`
      * the records are first ordered by that field, which makes it a top or bottom N.
+     * Ties use each instance in `thenBy` in turn, in the same direction.
      */
-    limit?: { rows: number; by?: string; direction?: 'ascending' | 'descending' };
+    limit?: { rows: number; by?: string; thenBy?: string[]; direction?: 'ascending' | 'descending' };
     /** Where the innermost column headers go. By default at the bottom when rows carry a value axis, as in Tableau. */
     innerColumnHeader?: 'top' | 'bottom';
     filters?: { field: string; values: Value[] }[];
