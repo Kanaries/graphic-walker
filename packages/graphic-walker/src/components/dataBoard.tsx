@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCompututaion, useVizStore } from '../store';
 import { markSources } from '../store/storeStateLib';
+import { stringifyMember } from '../utils';
 import { datasetComputation, planDatasets } from '../utils/datasets';
 import { detailFields, detailPlan, type DetailGroup, type DetailPlan } from './dataBoardQuery';
 import DataTable from './dataTable';
@@ -34,10 +35,12 @@ const DataBoard = observer(function DataBoardModal({ hideProfiling }: { hideProf
         return () => { active = false; };
     }, [details, attempt]);
 
+    const markKey = stringifyMember(selectedMarkObject);
+
     function renderDetails() {
         if (details.kind === 'missing') return <p>{t('data_table.incomplete_group')}</p>;
         const table = (compute: typeof computation, index: number) => (
-            <DataTable key={JSON.stringify([selectedMarkObject, index])} hideProfiling={hideProfiling} size={100} computation={compute}
+            <DataTable key={markKey + ':' + index} hideProfiling={hideProfiling} size={100} computation={compute}
                 metas={metas} disableFilter displayOffset={plan.chart.config.timezoneDisplayOffset} />
         );
         if (details.kind === 'rows') return table(details.computation, 0);
