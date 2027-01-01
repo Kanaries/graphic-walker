@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ChartRequest } from './native-renderer.fixture';
-import type { IFieldInfos } from '@kanaries/graphic-walker';
+import type { IChannelScales, IFieldInfos } from '@kanaries/graphic-walker';
 
 async function open(page: Page, overrides: Partial<ChartRequest> = {}) {
     await page.goto('/tests/e2e/native-renderer.html');
@@ -146,7 +146,7 @@ for (const frozen of [false, true]) test('Vega overrides stay local when a host 
     page.on('pageerror', error => errors.push(error.message));
     await open(page, { scale: { row: { domainMax: 100 } } });
     await page.evaluate(freeze => {
-        const host = {
+        const host: IChannelScales = {
             row: () => {
                 document.body.dataset.hostAxis = 'called';
                 return { domain: [0, 50], range: [120, 20] };

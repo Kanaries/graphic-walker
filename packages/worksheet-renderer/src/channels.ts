@@ -18,7 +18,13 @@ export function withChannelScales(plan: Plan, results: ReadonlyMap<string, Row[]
         return [...ids].flatMap(id => (results.get(id) ?? []).map(row => row[key]));
     };
     const { axisScales, ...settings } = resolve(plan.spec, axes, values);
-    return { ...plan, axisScales, spec: { ...plan.spec, ...settings } };
+    // The saved measure sort still selects which records pass the query
+    // limit. An explicit host order replaces only their display ranking.
+    const rankings = settings.order ? plan.rankings.filter(({ instanceId }) => {
+        const order = settings.order?.[instanceId];
+        return typeof order !== 'string' && !Array.isArray(order);
+    }) : plan.rankings;
+    return { ...plan, rankings, axisScales, spec: { ...plan.spec, ...settings } };
 }
 
 /**
