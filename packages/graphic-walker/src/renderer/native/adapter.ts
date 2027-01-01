@@ -243,7 +243,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const channels: { size?: string; opacity?: string; shape?: string } = {};
     // Vega drops unsupported visual channels after the view query has already
     // grouped and ranked by them. Keep those values without starting new series.
-    const tooltip: string[] = [];
+    // Graphic Walker sends Details to the tooltip. Observation IDs set query grain,
+    // while only visual channels divide an area, line or trail into separate paths.
+    const path = mark === 'area' || mark === 'line' || mark === 'trail';
+    const tooltip = path ? [...detail] : [];
     const unsized = (mark === 'area' && !noAxes) || mark === 'arc';
     // Worksheet circles have always supported filled Shape symbols, including
     // saved charts whose legacy Vega-Lite counterpart only draws circles.
@@ -408,7 +411,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         rows: rows.expr, columns: columns.expr,
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
-        mark, color, detail, text, angle, radius, ...channels,
+        mark, color, detail: path ? undefined : detail, text, angle, radius, ...channels,
         ...(tooltip.length ? { tooltip } : {}),
         categoryOrder: 'lexical',
         ...(fold ? { fold } : {}),
