@@ -79,14 +79,20 @@ export function useChartRenderer(
     const { encodings, config } = chart;
     const facets = config.geoms[0] === 'arc' && pieFacetsEnabled(chart.layout);
     const shape = useMemo(() => filterCacheKey([encodings, config, facets]), [encodings, config, facets]);
-    const [failed, setFailed] = useState<{ shape: string; reason: string }>();
-    const onError = useCallback((reason: string) => setFailed({ shape, reason }), [shape]);
+    const [failed, setFailed] = useState<{ shape: string; source: IComputationFunction; reason: string }>();
+    const onError = useCallback((reason: string) => setFailed({ shape, source: computationFunction, reason }), [shape, computationFunction]);
     const retry = useCallback(() => setFailed(undefined), []);
-    useEffect(() => setFailed(undefined), [computationFunction, shape]);
+    useEffect(() => {
+        // A child can report a synchronous model error on cached rows before this effect runs.
+        // Discard only a previous chart's failure so revisiting that chart starts a fresh attempt.
+        setFailed(previous => previous?.shape === shape && previous.source === computationFunction ? previous : undefined);
+    }, [computationFunction, shape]);
     const planned = useMemo<ChartRoute>(() => plan.error
         ? { to: 'notice', notice: { state: 'unsupported', reason: plan.error } }
         : routeChart(chart, worksheetRenderer), [chart, plan.error]);
-    const route: ChartRoute = planned.to === 'native' && failed?.shape === shape ? { to: 'notice', notice: { state: 'failed', reason: failed.reason } } : planned;
+    const route: ChartRoute = planned.to === 'native' && failed?.shape === shape && failed.source === computationFunction
+        ? { to: 'notice', notice: { state: 'failed', reason: failed.reason } }
+        : planned;
 
     // Who answers the export buttons and the host: the worksheet renderer, the editor's own renderers,
     // or nobody while a notice or a blank area stands where the chart would be.

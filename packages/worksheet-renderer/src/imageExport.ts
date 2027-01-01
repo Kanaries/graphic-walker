@@ -2,8 +2,8 @@ import type { LegendBlock } from './channels';
 import type { Theme } from './color';
 import { viewSpec } from './compiler';
 import type { Formats } from './formats';
-import { metrics, setFont, textWidth } from './layout';
-import { buildModel, legendWidth, type Zoom } from './model';
+import { imageLimits, metrics, setFont, textWidth } from './layout';
+import { buildModel, imageModel, legendWidth, type Zoom } from './model';
 import { buildScene } from './scene';
 import type { Row, WorksheetModel } from './types';
 import { sceneToPNG, sceneToSVG } from './vegaBackend';
@@ -22,7 +22,7 @@ export interface WorksheetImageGrid {
 }
 
 // The canvas limits that hold across current browsers.
-const maxCanvasSide = 16_000, maxCanvasArea = 64_000_000, minScale = .25, vectorArea = 100_000_000;
+const { side: maxCanvasSide, area: maxCanvasArea, minScale, vectorArea } = imageLimits;
 const abbreviatedWidth = 1024, minLegendScale = .5;
 
 interface ImageLayout { width: number; height: number; legends?: LegendBlock[] }
@@ -134,12 +134,13 @@ function imageLayout(model: WorksheetModel, theme: Theme): ImageLayout {
 }
 
 export function worksheetImageSize(model: WorksheetModel, theme: Theme): { width: number; height: number } {
-    const { width, height } = imageLayout(model, theme);
+    const { width, height } = imageLayout(imageModel(model), theme);
     return { width, height };
 }
 
 /** Render a complete sheet or one repeated view, including all its offscreen members. */
 export async function worksheetImage(model: WorksheetModel, theme: Theme, mode: Mode, scale = 2, extent: 'sheet' | 'cell' = 'sheet'): Promise<Image> {
+    model = imageModel(model);
     const layout = imageLayout(model, theme);
     // Keep the exact fractional plot and legend positions. Only the outer
     // image gets the extra fraction of a pixel when splitting a fitted sheet.
@@ -155,6 +156,7 @@ export async function worksheetImage(model: WorksheetModel, theme: Theme, mode: 
 
 /** SVG and portable Vega exports share the full scene, its empty-state handling and its size limit. */
 export function worksheetImageScene(model: WorksheetModel, theme: Theme, vector = true) {
+    model = imageModel(model);
     return imageScene(model, theme, vector, imageLayout(model, theme));
 }
 
@@ -180,6 +182,7 @@ function imageScene(model: WorksheetModel, theme: Theme, vector: boolean, { widt
 export async function worksheetImageGrid(
     model: WorksheetModel, results: Map<string, Row[]>, theme: Theme, mode: Mode, formats?: Formats, zoom?: Zoom,
 ): Promise<WorksheetImageGrid> {
+    model = imageModel(model);
     const { plan, frame } = model;
     const nRows = plan.rows.length, nCols = plan.columns.length;
     const whole = await worksheetImage(model, theme, mode);

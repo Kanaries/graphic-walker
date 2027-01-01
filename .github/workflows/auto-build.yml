@@ -4,12 +4,60 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+permissions:
+  contents: read
+
+# Each PR and main keep their own latest run.
+concurrency:
+  group: auto-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  proof:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      build20: ${{ steps.build20.outcome == 'success' && steps.build20.outputs.skip == 'true' }}
+      build22: ${{ steps.build22.outcome == 'success' && steps.build22.outputs.skip == 'true' }}
+      e2e: ${{ steps.e2e.outcome == 'success' && steps.e2e.outputs.skip == 'true' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify Node 20 build and consumer test
+        id: build20
+        uses: ObservedObserver/proof-ci@b501d49d9417c76ddba5c5cc4c1040bc62126ae6 # v0.3.0
+        continue-on-error: true
+        with:
+          check: build20
+      - name: Verify Node 22 build
+        id: build22
+        uses: ObservedObserver/proof-ci@b501d49d9417c76ddba5c5cc4c1040bc62126ae6 # v0.3.0
+        continue-on-error: true
+        with:
+          check: build22
+      - name: Verify browser regression tests
+        id: e2e
+        uses: ObservedObserver/proof-ci@b501d49d9417c76ddba5c5cc4c1040bc62126ae6 # v0.3.0
+        continue-on-error: true
+        with:
+          check: e2e
+
   auto-build:
+    needs: proof
+    # Run the full matrix on pushes, forks, and verifier job failures.
+    if: >-
+      !cancelled() && (needs.proof.result != 'success' ||
+      needs.proof.outputs.build20 != 'true' || needs.proof.outputs.build22 != 'true')
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [20.x, 22.x]
+        node-version: >-
+          ${{ fromJSON(
+            needs.proof.result == 'success' && needs.proof.outputs.build20 == 'true' && '["22.x"]' ||
+            needs.proof.result == 'success' && needs.proof.outputs.build22 == 'true' && '["20.x"]' ||
+            '["20.x","22.x"]') }}
     steps:
       - uses: actions/checkout@v3
       - name: Use Node.js ${{ matrix.node-version }}
@@ -27,6 +75,8 @@ jobs:
       - name: Web app (playground) build
         run: yarn workspace playground build
   e2e:
+    needs: proof
+    if: ${{ !cancelled() && (needs.proof.result != 'success' || needs.proof.outputs.e2e != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
