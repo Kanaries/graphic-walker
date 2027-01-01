@@ -163,3 +163,45 @@ test('a fractional aggregate stays local when looking up eligible detail groups'
         expect(rows).toEqual(box!.aggregates[0].value === 30 ? data.slice(3) : data.slice(0, 3));
     }
 });
+
+test.each([false, true])('a sparse outlier identifies its own group, columnar = %s', async columnar => {
+    const c = chart({ ...base, details: [region] }, { geoms: ['boxplot'] });
+    const data = [
+        ...[10, 11, 12, 13].map((sales, i) => ({ category: 'A', sales, region: 'R' + i })),
+        { category: 'A', sales: 100 },
+    ];
+    const marks = await selections(c, data, columnar);
+    const outlier = marks.find(({ fields }) => 'region' in fields)!;
+    expect(outlier.plan.kind).toBe('rows');
+    if (outlier.plan.kind !== 'rows') throw Error(outlier.plan.kind);
+    expect(await outlier.plan.computation({ workflow: [] })).toEqual([data.at(-1)]);
+});
+
+test.each([false, true])('a selected null group includes absent and explicit null contributors, columnar = %s', async columnar => {
+    const c = chart({ ...base, details: [region] }, { geoms: ['boxplot'] });
+    const rows = [{ region: 'East', sales: 10 }, { category: null, region: 'East', sales: 14 }];
+    for (const pair of [rows, rows.slice().reverse()]) {
+        const data = [...pair, { category: 'A', region: 'East', sales: 30 }];
+        const marks = await selections(c, data, columnar);
+        const { plan } = marks.find(({ fields }) => fields.category == null)!;
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const [group] = await plan.load();
+        expect(await group.computation({ workflow: [] })).toEqual(pair);
+    }
+});
+
+test('non-finite and big integer coordinates identify distinct groups without leaking aliases', async () => {
+    const c = chart({ ...base, filters: [], details: [region], color: [mea('sales', 'mean')] }, { geoms: ['boxplot'] });
+    const [{ request, box }] = await selections(c, orders);
+    const series = [null, NaN, Infinity, -Infinity, BigInt('9007199254740993'), '9007199254740993'];
+    const result = series.map((value, i) => ({ category: 'A', region: 'R' + i, [box!.aggregates[0].key]: value, [box!.valueKey]: 12 }));
+    const data = series.map((_, i) => ({ category: 'A', region: 'R' + i, sales: 12 }));
+    for (const [i, value] of series.entries()) {
+        const host = jest.fn(async (q: IDataQueryPayload) => local(data, q.workflow, q.limit)).mockResolvedValueOnce(result);
+        const selected = { ...box!, aggregates: [{ ...box!.aggregates[0], value }] };
+        const plan = detailPlan(c, { category: 'A' }, host, { request, box: selected });
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const [group] = await plan.load();
+        expect(await group.computation({ workflow: [] })).toEqual([data[i]]);
+    }
+});

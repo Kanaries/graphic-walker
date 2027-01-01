@@ -1,7 +1,7 @@
 import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../constants';
 import type { IChart, IComputationFunction, IRow, IViewField, IVisFilter } from '../interfaces';
 import { getAllFields, type MarkSource } from '../store/storeStateLib';
-import { getMeaAggKey, isNotEmpty } from '../utils';
+import { _unstable_encodeRuleValue, getMeaAggKey, isNotEmpty } from '../utils';
 import { projectedWorkflow, toWorkflow } from '../utils/workflow';
 
 const virtual = new Set([MEA_KEY_ID, MEA_VAL_ID, COUNT_FIELD_ID]);
@@ -12,6 +12,17 @@ const oneOf = (fid: string, value: unknown[]): IVisFilter => ({ fid, rule: { typ
 const groupMembers = (fid: string, values: unknown[]) => oneOf(fid,
     values.some(value => value == null) ? [...values.filter(value => value != null), null, undefined] : values
 );
+
+// Match bins by value, preserving distinct NaN, infinities, bigint and string
+// coordinates. JSON alone collapses non-finite numbers to null and rejects bigint.
+function memberKey(value: unknown) {
+    const member = _unstable_encodeRuleValue(value ?? null);
+    return JSON.stringify([typeof member, String(member)]);
+}
+
+function memberLabel(value: unknown) {
+    return typeof value === 'bigint' || (typeof value === 'number' && !Number.isFinite(value)) ? String(value) : JSON.stringify(value);
+}
 
 export function detailFields(chart: IChart) {
     return getAllFields(chart.encodings).filter(f => f.aggName !== 'expr' && !virtual.has(f.fid));
@@ -58,7 +69,12 @@ function classicBox(chart: IChart, missing: string[]): MarkSource['box'] {
 export function detailPlan(chart: IChart, mark: IRow, computation: IComputationFunction, source?: MarkSource): DetailPlan {
     const { config, encodings } = chart;
     const fields = detailFields(chart);
-    const selected = new Map(Object.entries(mark).filter(([fid, value]) => !virtual.has(fid) && value !== undefined));
+    // A worksheet tuple explicitly carries its group keys, including a
+    // selected sparse outlier. Absent predicates still mean the whole box.
+    const pane = source?.request.workflow.find(step => step.type === 'view');
+    const drawn = pane?.type === 'view' ? pane.query[0] : undefined;
+    const grouped = new Set(drawn?.op === 'aggregate' ? drawn.groupBy : []);
+    const selected = new Map(Object.entries(mark).filter(([fid, value]) => !virtual.has(fid) && (value !== undefined || grouped.has(fid))));
     if (isNotEmpty(mark[MEA_KEY_ID]) && isNotEmpty(mark[MEA_VAL_ID])) {
         selected.set(mark[MEA_KEY_ID], mark[MEA_VAL_ID]);
     }
@@ -70,7 +86,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         fields.filter(f => f.analyticType === 'dimension'), fields.filter(f => f.analyticType === 'measure'),
         false, 'none', [], undefined, config.timezoneDisplayOffset
     ).filter(step => step.type !== 'view');
-    const selection = Array.from(selected, ([fid, value]) => oneOf(fid, [value]));
+    const selection = Array.from(selected, ([fid, value]) => grouped.has(fid) ? groupMembers(fid, [value]) : oneOf(fid, [value]));
     function rowsFor(extra: IVisFilter[] = []): IComputationFunction {
         const filters = selection.concat(extra);
         const steps = filters.length ? [...before, { type: 'filter' as const, filters }] : before;
@@ -120,17 +136,17 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
             if (groupBy.some(fid => !Object.prototype.hasOwnProperty.call(row, fid)) || aggregates.some(({ key }) => row[key] === undefined)) {
                 throw new Error('Missing key in grouped result');
             }
-            if (keys.some(fid => JSON.stringify(row[fid] ?? null) !== JSON.stringify(coordinates.get(fid) ?? null))) continue;
+            if (keys.some(fid => memberKey(row[fid]) !== memberKey(coordinates.get(fid)))) continue;
             // A hidden measure can pass HAVING even when the observation cannot enter the box.
             const value = row[valueKey];
             if (value === undefined) throw new Error('Missing observation in grouped result');
             if (value === null || !Number.isFinite(temporal ? new Date(value).getTime() : Number(value))) continue;
             const tuple = missing.map(fid => row[fid] ?? null);
-            tuples.set(JSON.stringify(tuple), tuple);
+            tuples.set(JSON.stringify(tuple.map(memberKey)), tuple);
         }
         if (!tuples.size) return [];
         const values = Array.from(tuples.values());
-        const sets = missing.map((_, i) => new Map(values.map(tuple => [JSON.stringify(tuple[i]), tuple[i]])));
+        const sets = missing.map((_, i) => new Map(values.map(tuple => [memberKey(tuple[i]), tuple[i]])));
         // Independent IN predicates are exact only if the entire Cartesian product passed.
         if (sets.reduce((count, set) => count * set.size, 1) === tuples.size) {
             return [{ label: '', computation: rowsFor(missing.map((fid, i) => groupMembers(fid, Array.from(sets[i].values())))) }];
@@ -143,7 +159,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         });
         const fixed = Array.from(coordinates.values());
         return values.map(tuple => ({
-            label: [...fixed, ...tuple].map((value, i) => labels[i] + ' = ' + JSON.stringify(value)).join(' · '),
+            label: [...fixed, ...tuple].map((value, i) => labels[i] + ' = ' + memberLabel(value)).join(' · '),
             computation: rowsFor(missing.map((fid, i) => groupMembers(fid, [tuple[i]]))),
         }));
     }
