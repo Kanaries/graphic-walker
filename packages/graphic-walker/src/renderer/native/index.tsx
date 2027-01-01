@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
-import { Worksheet, WorksheetValidationError, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Computation, type Theme, type WorksheetHandle } from '@kanaries/worksheet-renderer';
+import { Worksheet, WorksheetValidationError, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Computation, type QueryPayload, type Theme, type WorksheetHandle } from '@kanaries/worksheet-renderer';
 import type { IChart } from '../../interfaces';
 import type { NativeRendererProps, NativeUnsupported } from '../nativeTypes';
 import { toWorkflow } from '../../utils/workflow';
@@ -74,12 +74,14 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, local
     );
     // `around` is compared as text so that an unrelated store update does not restart the queries.
     // Every query goes to the computation the host gave the editor, expressions included. Nothing is worked out here.
-    const run = useMemo<Computation>(() => {
+    const { run, requestFor } = useMemo(() => {
         const parsed: Around = JSON.parse(around);
-        return async (payload) => {
-            const workflow = composeWorkflow(parsed, aggregated, payload);
-            return workflow.length ? computation({ workflow, limit: payload.limit }) : [];
+        const requestFor = (payload: QueryPayload) => ({ workflow: composeWorkflow(parsed, aggregated, payload), limit: payload.limit });
+        const run: Computation = async payload => {
+            const request = requestFor(payload);
+            return request.workflow.length ? computation(request) : [];
         };
+        return { run, requestFor };
     }, [around, aggregated, computation]);
 
     // Exports are of the whole sheet, not only the part scrolled into view. The CSV holds the query
@@ -154,7 +156,9 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, local
                 // The worksheet's own words for where it stands, in the editor's.
                 onStatusChange={(status) => onStatusChange?.(status === 'querying' ? 'computing' : status === 'drawing' ? 'rendering' : status)}
                 // What identifies the mark: its dimension values, as stored. Measures are left out, as an aggregated value is not a filter on rows.
-                onMarkClick={(selection, event) => onMarkClick?.(markFields(selection.predicates, spec.fold), event)}
+                onMarkClick={(selection, event, query) => onMarkClick?.(
+                    markFields(selection.predicates, spec.fold), event, query && { request: requestFor(query.payload), box: query.box }
+                )}
             /> : null}
         </div>
     );
