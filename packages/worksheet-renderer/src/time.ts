@@ -26,6 +26,14 @@ export function numberValue(raw: unknown): number {
     return Number.isFinite(value) ? value : NaN;
 }
 
+/** Integer totals from SQL adapters can differ even when their pixel positions round to the same double. */
+export function rankingValue(raw: unknown, value = numberValue(raw)): number | bigint | undefined {
+    if (!Number.isFinite(value)) return undefined;
+    if (typeof raw === 'bigint') return raw;
+    if (typeof raw === 'string' && !Number.isSafeInteger(value) && /^[+-]?\d+$/.test(raw.trim())) return BigInt(raw);
+    return value;
+}
+
 /** The number a continuous field places a record at. NaN when the record has no value. */
 export function positionValue(field: FieldInstance, record: Row): number {
     const raw = record[resultKey(field)];
