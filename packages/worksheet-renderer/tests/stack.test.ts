@@ -208,3 +208,31 @@ test('a gap in a normalized line adds a zero contribution to the path without cr
     assert.ok(near(paths[0][1][1], m.frame.top + m.rows.size - metrics.scalePadStart));
     assert.ok(near(paths[1][1][1], m.frame.top + metrics.scalePadEnd));
 });
+
+test('normalized line order is stable across shuffled Details and independent facets', async () => {
+    const spec: WorksheetSpec = { ...area, columns: nest(field('region'), field('month')), color: undefined,
+        detail: ['segment'], mark: 'line', stack: 'normalize', scaleScope: { rows: 'pane' } };
+    const data = ['East', 'West'].flatMap(region => months.flatMap((month, i) => {
+        const pair = ['a', 'b'].map(segment => ({ month, segment, region, value: segment === 'b' ? 10 : region === 'East' ? 30 : 10 }));
+        return i % 2 ? pair : pair.reverse();
+    }));
+    const m = await model(spec, data);
+    assert.equal(m.panes.length, 2);
+    for (const pane of m.panes) {
+        assert.deepEqual(pane.yDomain, [0, 1]);
+        for (const mark of pane.marks) {
+            assert.equal(mark.end, mark.record.segment === 'a' ? 1 : mark.record.region === 'East' ? .25 : .5);
+        }
+    }
+    assert.notEqual(m.panes[0].yAxis!.scale!.key, m.panes[1].yAxis!.scale!.key);
+});
+
+test('a zoom on raw values cannot hide the shares when switching to normalize', async () => {
+    for (const mark of ['bar', 'point', 'line', 'area'] as const) {
+        const plain = await model({ ...area, mark, stack: false }, series);
+        const shares = await model({ ...area, mark, stack: 'normalize' }, series);
+        assert.notEqual(plain.rows.leaves[0].scale!.key, shares.rows.leaves[0].scale!.key);
+        assert.equal(plain.columns.leaves[0].scale!.key, shares.columns.leaves[0].scale!.key);
+        assert.deepEqual(shares.panes[0].yDomain, [0, 1]);
+    }
+});

@@ -61,6 +61,9 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // visual channels can order endpoints without splitting the line itself.
     const order = endpoint ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
         .filter((id): id is string => Boolean(id)).map(id => resultKey(plan.spec.instances[id])) : series.map(f => f.field);
+    // Details can distinguish two lines with otherwise identical encodings.
+    // Use those series fields to break ties consistently at each position.
+    if (endpoint) for (const f of series) if (!order.includes(f.field)) order.push(f.field);
     const sorted = [...items].sort((a, b) => {
         for (const key of order) {
             const cmp = compareValue(a.record[key], b.record[key]);
@@ -291,7 +294,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const at = (scale: { domain: [number, number] }, tick: number) => position(scale.domain, tick, type) * pixels;
         let gap = axis === 'x' ? (time ? 62 : 46) : 30;
         // The range the data asks for, and in its place the one the viewer zoomed or panned to.
-        const id = `${axis}|${key}`;
+        // A zoom in values such as [10, 20] cannot be reused for shares in [0, 1].
+        const id = shared.has(key) ? `${axis}|share|${key}` : `${axis}|${key}`;
         const full = make(gap).domain;
         const zoomed = zoom?.[id];
         if (zoomed && acceptsRange(zoomed, full, type)) [min, max] = zoomed;
