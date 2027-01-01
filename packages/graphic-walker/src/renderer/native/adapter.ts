@@ -1,6 +1,7 @@
-import type { Aggregate, AxisExpr, FieldInstance, ScaleOptions, WorksheetSpec } from '@kanaries/worksheet-renderer';
+import type { Aggregate, AxisExpr, FieldInstance, ScaleOptions, Selection, WorksheetSpec } from '@kanaries/worksheet-renderer';
 import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IChart, IViewField } from '../../interfaces';
+import { getMeaAggName } from '../../utils';
 import { viewEncodingKeys } from '../../models/visSpec';
 
 export interface AdaptedChart {
@@ -14,6 +15,22 @@ export interface AdaptedChart {
     /** The fields the worksheet queries, split the way the editor's workflow builder takes them. */
     viewDimensions: IViewField[];
     viewMeasures: IViewField[];
+}
+
+/** Predicates for the host's data inspector always name source fields.
+ * Aggregate marks retain only their grouping keys. A raw folded value belongs
+ * to one of the original measures, whose name can differ from its field id.
+ */
+export function markFields(predicates: Selection['predicates'], fold?: WorksheetSpec['fold']) {
+    const fields = Object.fromEntries(predicates.map(p => [p.field, p.value]));
+    if (!fold) return fields;
+    const source = fold.fields.find(f => f.label === fields[fold.key]);
+    if (source && !source.aggregate && Object.prototype.hasOwnProperty.call(fields, fold.value)) {
+        fields[source.field] = fields[fold.value];
+    }
+    delete fields[fold.key];
+    delete fields[fold.value];
+    return fields;
 }
 
 const aggregates = new Set<string>(['sum', 'mean', 'median', 'min', 'max', 'count', 'distinctCount', 'variance', 'stdev']);
@@ -60,10 +77,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.' });
     const geom = config.geoms[0] ?? 'auto';
     const headersOnly = geom === 'arc' || geom === 'boxplot';
-    const all = [...encodings.rows, ...encodings.columns, ...encodings.color, ...encodings.details, ...encodings.text, ...(geom === 'arc' ? encodings.theta : [])];
-    if (all.some((f) => f.fid === MEA_KEY_ID || f.fid === MEA_VAL_ID)) {
-        return result({ error: 'Measure names and Measure values are not supported yet. Put the measures on the shelf one by one.' });
-    }
     // A box shows where the records lie, so its axis does not reach back to zero.
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
 
@@ -201,6 +214,24 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         angle = made.id;
     }
 
+    // Use active instances, including Size and Angle. A stale virtual field on
+    // a hidden shelf cannot turn a normal chart into a folded one.
+    const names = used.some(f => f.fid === MEA_KEY_ID);
+    const value = used.find(f => f.fid === MEA_VAL_ID);
+    let fold: WorksheetSpec['fold'];
+    if (names || value) {
+        if (!names || !value) return result({ error: 'Measure names and Measure values must be used together.' });
+        const fields: NonNullable<WorksheetSpec['fold']>['fields'] = [];
+        for (const id of config.folds ?? []) {
+            const f = defined.get(id);
+            if (!f || id === MEA_KEY_ID || id === MEA_VAL_ID || (!aggregated && f.aggName === 'expr')) continue;
+            const aggregate = aggregated ? (f.aggName === 'expr' ? 'expr' : value.aggName ?? 'sum') as Aggregate : undefined;
+            fields.push({ field: id, label: getMeaAggName(f.name || f.fid, aggregate), aggregate });
+        }
+        if (!fields.length) return result({ error: 'Choose at least one measure for Measure values.' });
+        fold = { key: MEA_KEY_ID, value: MEA_VAL_ID, fields };
+    }
+
     // A chart with nothing on its shelves is not at fault. The editor leaves the chart area blank for it.
     const empty = rows.expr.kind === 'empty' && columns.expr.kind === 'empty';
     if (empty && !(mark === 'arc' && (angle || color))) return result({ error: 'There is nothing on rows or columns to draw yet.', empty: true });
@@ -256,6 +287,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
         mark, color, detail, text, angle, ...channels,
+        ...(fold ? { fold } : {}),
         // 'zero' is the editor's older name for a plain stack. Only bars and areas pile up.
         stack: layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
         order,

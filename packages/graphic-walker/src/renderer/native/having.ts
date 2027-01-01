@@ -56,7 +56,12 @@ const sameFields = (a: string[], b: string[]) => {
  */
 export function drawnAtGrain(plan: Plan, groupBy: string[]): boolean {
     const drawn = new Set(plan.bindings.map((binding) => binding.taskId));
-    return plan.tasks.filter((task) => drawn.has(task.id)).every((task) => !task.raw && sameFields(task.groupBy, groupBy));
+    return plan.tasks.filter((task) => drawn.has(task.id)).every((task) => {
+        // HAVING is applied by the host before folded measures become series.
+        const view = task.payload.workflow.find((step) => step.type === 'view');
+        const query = view?.type === 'view' ? view.query[0] : undefined;
+        return query?.op === 'aggregate' && sameFields(query.groupBy, groupBy);
+    });
 }
 
 /**

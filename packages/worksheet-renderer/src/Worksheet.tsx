@@ -141,7 +141,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
         try { return { plan: compileWorksheet(spec), error: '' }; }
         catch (error) { return { plan: undefined, error: message(error) }; }
     }, [spec]);
-    const queryKey = compiled.plan ? JSON.stringify(compiled.plan.tasks.map(t => t.payload)) : '';
+    const queryKey = compiled.plan ? JSON.stringify(compiled.plan.tasks.map(t => [t.payload, t.fold])) : '';
     const latestPlan = useRef(compiled.plan);
     latestPlan.current = compiled.plan;
     const [result, setResult] = useState<{ key: string; data?: Map<string, Row[]>; error?: string }>();

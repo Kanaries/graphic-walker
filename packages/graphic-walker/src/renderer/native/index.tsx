@@ -3,7 +3,7 @@ import { Worksheet, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Co
 import type { IChart } from '../../interfaces';
 import type { NativeRendererProps, NativeUnsupported } from '../nativeTypes';
 import { toWorkflow } from '../../utils/workflow';
-import { chartToWorksheet } from './adapter';
+import { chartToWorksheet, markFields } from './adapter';
 import { composeWorkflow, drawnAtGrain, splitWorkflow, type Around } from './having';
 import { chartFormats } from './formats';
 
@@ -135,7 +135,7 @@ function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onE
                 // The worksheet's own words for where it stands, in the editor's.
                 onStatusChange={(status) => onStatusChange?.(status === 'querying' ? 'computing' : status === 'drawing' ? 'rendering' : status)}
                 // What identifies the mark: its dimension values, as stored. Measures are left out, as an aggregated value is not a filter on rows.
-                onMarkClick={(selection, event) => onMarkClick?.(Object.fromEntries(selection.predicates.map((p) => [p.field, p.value])), event)}
+                onMarkClick={(selection, event) => onMarkClick?.(markFields(selection.predicates, spec.fold), event)}
             /> : null}
         </div>
     );
