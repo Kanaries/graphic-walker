@@ -123,7 +123,7 @@ export interface WorksheetSpec {
     opacity?: string;
     /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
     shape?: string;
-    /** `rows` and `columns` apply to every value axis on that shelf, time axes excepted. */
+    /** `rows` and `columns` set bounds for each continuous axis on the shelf. Time bounds are display timestamps in ms. A time axis ignores the scale type. */
     scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions };
     /**
      * How bars and areas that share a position pile up. They stack end to end unless this is
