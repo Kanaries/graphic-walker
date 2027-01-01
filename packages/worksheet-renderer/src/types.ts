@@ -390,6 +390,8 @@ export interface WorksheetModel {
     colorScale?: ColorScale;
     /** Largest number of side-by-side boxes at a member. Size uses one width scale across members. */
     boxSlotCount?: number;
+    /** Categorical box positions shared by the full sheet and each exported view. */
+    boxSlots?: { fields: FieldInstance[]; positions: Map<string, number> };
 }
 export const field = (instanceId: string): AxisExpr => ({ kind: 'field', instanceId });
 export const nest = (...items: AxisExpr[]): AxisExpr => ({ kind: 'nest', items });

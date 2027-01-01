@@ -340,3 +340,15 @@ test('a categorical member with no finite observation has no summary, header or 
     assert.equal(m.columns.leaves.length, 1);
     assert.deepEqual(m.panes.flatMap(p => p.marks.map(k => k.record.category)), ['a']);
 });
+
+test('a size range wider than the slot still distinguishes box widths in either direction', async () => {
+    const data = ['A', 'B'].flatMap(segment => [1, 2, 3].map(value => ({ category: 'x', segment, value })));
+    for (const range of [[10, 40], [40, 10]] as [number, number][]) {
+        const m = await model({ ...boxes, columns: field('category'), band: { width: 40 }, size: 'segment', scales: { size: { range } } }, data);
+        const medians = fullScene(m).items.filter(p => p.selection && p.height === 2).sort((a, b) => a.x - b.x);
+        assert.equal(medians.length, 2);
+        const [a, b] = medians;
+        assert.equal(Math.sign(a.width! - b.width!), Math.sign(range[0] - range[1]));
+        assert.ok(a.x + a.width! <= b.x);
+    }
+});

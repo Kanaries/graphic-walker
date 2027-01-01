@@ -39,7 +39,6 @@ export function stackMode(plan: Plan, x?: AxisBranch['position'], y?: AxisBranch
 }
 
 interface CellItem { record: Row; row: string; column: string }
-interface BoxSlots { fields: FieldInstance[]; positions: Map<string, number> }
 /** Value at share p of an ascending list, interpolated between neighbours. */
 const quantile = (sorted: number[], p: number) => {
     const at = (sorted.length - 1) * p, i = Math.floor(at);
@@ -74,7 +73,7 @@ function compareSeries(fields: FieldInstance[], a: Row, b: Row) {
 // Orders the records of one pane by series and gives each its interval on the measure axis.
 // Stacking accumulates per member, positive and negative values apart.
 // A shared slot map keeps categorical boxes in the same position across members.
-function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: BoxSlots, angleAt?: AnglePosition): PaneMark[] {
+function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: WorksheetModel['boxSlots'], angleAt?: AnglePosition): PaneMark[] {
     if (angleAt) return items.map(({ record, row, column }) => ({ record, row: rowIndex.get(row)!, column: columnIndex.get(column)!, ...angleAt(record) }));
     const x = columnBranch.position;
     const y = rowBranch.position;
@@ -97,7 +96,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // the query order rather than sorting those records by their names.
     const order = endpoint || stackedBar ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
         .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id])
-        .filter(f => !stackedBar || !f.aggregate).map(resultKey) : series.map(f => f.field);
+        .filter(f => !stackedBar || !f.aggregate).map(resultKey) : [];
     // Details can distinguish two lines with otherwise identical encodings.
     // Use those series fields to break ties consistently at each position.
     if (endpoint) for (const f of series) if (!order.includes(f.field)) order.push(f.field);
@@ -510,7 +509,7 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
 /** Ranges that replace what the data asks for, by the key of the axis scale. */
 export type Zoom = Readonly<Record<string, readonly [number, number]>>;
 
-export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number }, formats?: Formats, zoom?: Zoom): WorksheetModel {
+export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel }, formats?: Formats, zoom?: Zoom): WorksheetModel {
     const { spec } = plan;
     setFont(target?.font);
     const format = resolveFormats(formats);
@@ -581,6 +580,9 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const angles = angle && positionedAngle(angle) ? angleDomain(angle) : undefined;
     const extent: [number, number] = [Infinity, -Infinity];
     // Size, opacity and shape span the complete result too, so a mark keeps its look when the window moves.
+    // In a repeated box plot an entire category can be missing for just one measure.
+    // A cell export must use the same visual scales and slot positions as the full sheet.
+    const source = target?.boxSource;
     const channels: WorksheetModel['channels'] = {};
     const spans = (['size', 'opacity', 'shape'] as const).flatMap(channel => {
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
@@ -612,7 +614,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const angleOrder = angleAt && angle && angle.field === color?.field
         ? angle.scale === 'time' ? (a: Value, b: Value) => fieldTime(angle, a) - fieldTime(angle, b) || compareAngle(a, b) : compareAngle
         : compareValue;
-    const palette = [...colors.values()].sort(angleOrder);
+    const palette = source?.colors ?? [...colors.values()].sort(angleOrder);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
@@ -620,11 +622,12 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
-    const slots = shared ? {
+    if (source) Object.assign(channels, source.channels);
+    const slots = source?.boxSlots ?? (shared ? {
         fields: groups,
         positions: new Map([...shared].sort((a, b) => compareSeries(groups, a[1], b[1])).map(([key], index) => [key, index])),
-    } : undefined;
-    let boxSlotCount = 0;
+    } : undefined);
+    let boxSlotCount = source?.boxSlotCount ?? 0;
     for (const [id, cell] of cells) {
         const row = rowGroups.get(cell.row)!;
         const column = columnGroups.get(cell.column)!;
@@ -650,7 +653,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     // A color range comes from the complete result, like an axis range.
     const colorRange = continuousRange(extent, spec.scales?.color);
     // A range across zero diverges from it, unless its ends or its spread were set by hand.
-    const colorScale: ColorScale | undefined = color?.display === 'continuous'
+    const colorScale: ColorScale | undefined = source ? source.colorScale : color?.display === 'continuous'
         ? { field: color, domain: colorRange.domain ?? [0, 1], type: colorRange.type, diverging: !colorRange.fixed && !colorRange.type && extent[0] < 0 && extent[1] > 0 } : undefined;
     // Channels set to range independently: every pane gets the extent of its own records.
     for (const channel of ['color', 'size', 'opacity'] as const) {
@@ -758,5 +761,5 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
     }
     return { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
-        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format, boxSlotCount, ...(warnings.length ? { warnings } : {}) };
+        height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format, boxSlotCount, boxSlots: slots, ...(warnings.length ? { warnings } : {}) };
 }
