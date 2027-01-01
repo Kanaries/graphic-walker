@@ -9,9 +9,9 @@ const validTime = (ms: number) => Math.abs(ms) <= dateLimit ? ms : NaN;
 
 // SQL clients can return epoch milliseconds as bigint or decimal text.
 // Leave short strings (including years and YYYYMMDD) to the calendar parser.
-function timeInput(raw: unknown) {
+export function timeInput(raw: unknown) {
     if (typeof raw === 'bigint') return Number(raw);
-    if (typeof raw !== 'string') return raw;
+    if (typeof raw !== 'string') return typeof raw === 'number' || raw instanceof Date ? raw : null;
     const text = raw.trim();
     return /^[+-]?\d{9,}$/.test(text) ? Number(text) : text;
 }
@@ -36,8 +36,13 @@ export function timeValue(raw: unknown, offset: FieldInstance['timeOffset'] = 0)
     else if (input instanceof Date) ms = input.getTime();
     else return NaN;
     if (offset === 0) return ms;
-    const shift = typeof offset === 'number' ? offset : offset === 'local' ? -new Date(ms).getTimezoneOffset() * 60000
-        : typeof input !== 'string' ? offset.epoch : /^\d{4}(-\d{2}(-\d{2})?)?$/.test(input) ? offset.date : offset.dateTime;
+    let shift: number;
+    if (typeof offset === 'number') shift = offset;
+    else if (offset === 'local') shift = -new Date(ms).getTimezoneOffset() * 60000;
+    else if (typeof input !== 'string') shift = offset.epoch;
+    else if (/^\d{4}(-\d{2}(-\d{2})?)?$/.test(input)) shift = offset.date;
+    else if (offset.zoned !== undefined && (/Z$/i.test(input) || (input.includes(':') && /[+-]\d{2}(?::?\d{2})?$/.test(input)))) shift = offset.zoned;
+    else shift = offset.dateTime - (offset.adjustLocalDateTime ? new Date(ms).getTimezoneOffset() * 60000 : 0);
     return validTime(ms + shift);
 }
 

@@ -74,6 +74,15 @@ test('time domains accept date strings while a missing channel never invokes the
     expect(model.panes[0].xDomain).toEqual(domain.map(Date.parse));
 });
 
+test('a host category domain overrides measure ranking for display without changing the sorted query', async () => {
+    const c = chart({ ...fields, columns: [{ ...category, sort: 'descending' }], rows: [sales] }, { geoms: ['bar'] });
+    const sorted = await resolve(c, {});
+    const ordered = await resolve(c, { column: { domain: ['B', 'A'] } });
+    expect(sorted.model.columns.leaves.map(l => l.path[0].value)).toEqual(['A', 'B']);
+    expect(ordered.model.columns.leaves.map(l => l.path[0].value)).toEqual(['B', 'A']);
+    expect(ordered.sent).toEqual(sorted.sent);
+});
+
 test('discrete domains order both axis and size members, retaining data absent from the specified order', async () => {
     const c = chart({ ...fields, columns: [category], rows: [sales], size: [category] }, { geoms: ['circle'] });
     const { model } = await resolve(c, {

@@ -98,6 +98,8 @@ test('points outside a zoomed range are left out, lines are cut at the pane edge
     const leaf = cut.m.columns.leaves[0], x0 = cut.m.frame.left + leaf.offset, x1 = x0 + leaf.size;
     const paths = cut.scene.items.filter(p => p.kind === 'path');
     assert.equal(paths.length, 2);
+    assert.deepEqual(paths.map(p => p.seriesSelection!.values), [{ region: 'E' }, { region: 'W' }]);
+    assert.deepEqual(paths.map(p => p.seriesSelection!.id), whole.scene.items.filter(p => p.seriesSelection).map(p => p.seriesSelection!.id));
     for (const path of paths) {
         const xs = path.path!.replace(/M/g, '').split(/[L ]/).map(p => Number(p.split(',')[0]));
         assert.ok(xs.every(x => x >= x0 - .1 && x <= x1 + .1), `a line leaves its pane: ${xs}`);

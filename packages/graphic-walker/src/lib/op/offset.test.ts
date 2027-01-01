@@ -1,5 +1,5 @@
 import { formatDate } from '../../utils';
-import { newOffsetDate } from './offset';
+import { newOffsetDate, parsedOffsetDate } from './offset';
 
 describe('getOffsetDate', () => {
     const offsetDate = newOffsetDate(-480);
@@ -94,5 +94,29 @@ describe('getOffsetDate', () => {
         const date = utcOffsetDate(0);
         expect(date).not.toBeNull();
         expect(date!.getTime()).toBe(0);
+    });
+});
+
+describe('explicit time zone offsets', () => {
+    test.each([
+        '2024-03-01T00:15:00.123+02:00',
+        '2024-02-29T18:45:00.123-0330',
+        '2024-02-29T18:45:00.123-03:30',
+        '2024-03-01T04:00:00.123+0545',
+        '2024-02-29T22:15:00.123Z',
+    ])('keeps the absolute time and applies only the display offset for %s', value => {
+        for (const source of [0, -480, 120]) {
+            const date = parsedOffsetDate(-345, source)(value);
+            expect(date.getTime()).toBe(Date.UTC(2024, 1, 29, 22, 15, 0, 123));
+            expect(formatDate(date)).toBe('2024-03-01 04:00:00');
+        }
+    });
+
+    test('date components cannot be mistaken for an offset', () => {
+        const parse = newOffsetDate(120);
+        expect(parse('2024').getTime()).toBe(Date.UTC(2024, 0, 1, 2));
+        expect(parse('2024-02').getTime()).toBe(Date.UTC(2024, 1, 1, 2));
+        expect(parse('2024-02-29').getTime()).toBe(Date.UTC(2024, 1, 29, 2));
+        expect(parse('2024-02-29T20:15:00').getTime()).toBe(Date.UTC(2024, 1, 29, 22, 15));
     });
 });

@@ -27,13 +27,13 @@ export interface FieldInstance {
     /**
      * Milliseconds added to every time of this field before it is placed or labelled. Labels are
      * written in UTC, so a host that wants another zone passes that zone's offset here.
-     * Stored times come in three kinds that a host may need to shift differently: `epoch` for
-     * numbers, bigints, Dates and integer text with at least nine digits, `date` for text
-     * naming a day, month or year only (read as UTC), and `dateTime` for any other text,
-     * which is read in the machine's own zone unless it names one. 'local' uses the
-     * machine's offset at the given instant.
+     * Use `epoch` for numbers, bigints, Dates and integer text with at least nine digits,
+     * `date` for text naming a day, month or year only (read as UTC), and `dateTime` for
+     * other text. An optional `zoned` overrides `dateTime` for timestamps ending in Z or
+     * a numeric zone offset. Set `adjustLocalDateTime` to undo the machine's offset at
+     * the parsed date before applying `dateTime`. 'local' uses the machine's offset at the given instant.
      */
-    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number };
+    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number; zoned?: number; adjustLocalDateTime?: boolean };
     /** Whether a linear axis for this field starts from zero. Defaults to true; a time axis never does. */
     zero?: boolean;
     aggregate?: Aggregate;
@@ -193,6 +193,8 @@ export interface WorksheetSpec {
      * Ties use each instance in `thenBy` in turn, in the same direction.
      */
     limit?: { rows: number; by?: string; thenBy?: string[]; direction?: 'ascending' | 'descending' };
+    /** The host filters grouped results before drawing. Line clicks need the surviving group keys. */
+    hasAggregateFilter?: boolean;
     /** Where the innermost column headers go. By default at the bottom when rows carry a value axis, as in Tableau. */
     innerColumnHeader?: 'top' | 'bottom';
     filters?: { field: string; values: Value[] }[];
@@ -363,8 +365,12 @@ export interface AxisLayout {
 /** The task that supplied a clicked pane, kept separate from the public selection. */
 export interface MarkQuery {
     payload: QueryPayload;
+    /** Members of a line after aggregate filters and row limits, never a vertex selection. */
+    path?: readonly Row[];
     box?: BoxCoordinates & {
         temporal: boolean;
+        /** Validate dates after the same shift used to compute the box. */
+        timeOffset?: FieldInstance['timeOffset'];
         dimensions: string[];
         /** Columns in the wide grouped result for each measure contributing to this box. */
         folded?: BoxCoordinates[];
@@ -446,6 +452,8 @@ export interface ColorMapping {
     max?: number;
     /** Interior values of a numeric domain, such as the center of a diverging scale. */
     stops?: number[];
+    /** Interior samples for a time interpolator that already positions its own stops. */
+    legendFractions?: number[];
     interpolate?: (fraction: number) => string;
 }
 export type ColorSource = ColorMapping | ((values: Value[]) => ColorMapping | undefined);

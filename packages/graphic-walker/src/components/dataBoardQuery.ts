@@ -1,3 +1,4 @@
+import { timeValue } from '@kanaries/worksheet-renderer';
 import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../constants';
 import type { IChart, IComputationFunction, IRow, IViewField, IVisFilter } from '../interfaces';
 import { getAllFields, getViewEncodingFields, type MarkSource } from '../store/storeStateLib';
@@ -80,10 +81,12 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     const pane = source?.request.workflow.find(step => step.type === 'view');
     const drawn = pane?.type === 'view' ? pane.query[0] : undefined;
     const grouped = new Set(!source?.markType && drawn?.op === 'aggregate' ? drawn.groupBy : []);
-    // A path supplies its own complete, pre-Vega keys. The public selection
-    // can omit observations or contain a display-adjusted series coordinate.
-    const selected = new Map(Object.entries(path ? {} : mark).filter(([fid, value]) =>
-        !virtual.has(fid) && (value !== undefined || grouped.has(fid))));
+    // Worksheet series predicates are raw keys, even when a projected property is absent.
+    // A Vega path instead supplies complete pre-transform keys in its members.
+    const worksheet = chart.layout.renderer !== 'vega-lite';
+    const projected = worksheet && drawn?.op === 'raw' ? new Set(drawn.fields) : undefined;
+    const selected = new Map(Object.entries(path && !worksheet ? {} : mark).filter(([fid, value]) =>
+        !virtual.has(fid) && (value !== undefined || grouped.has(fid) || projected?.has(fid))));
     const foldName = mark[MEA_KEY_ID];
     const foldValue = mark[MEA_VAL_ID];
     const rawVega = chart.layout.renderer === 'vega-lite' && config.defaultAggregated === false;
@@ -119,7 +122,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     // An Auto tick or point is an individual observation, even with a limit.
     const aggregated = config.defaultAggregated !== false;
     const geom = config.geoms[0];
-    const series = chart.layout.renderer === 'vega-lite' ? pathFields(source?.markType ?? geom, encodings, aggregated) : undefined;
+    const series = worksheet ? undefined : pathFields(source?.markType ?? geom, encodings, aggregated);
     const splitSeries = series && (config.limit > 0 || series.some(f =>
         (aggregated && f.analyticType === 'measure') || (!virtual.has(f.fid) && !selected.has(f.fid))
     ));
@@ -142,7 +145,9 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     const raw = query?.op === 'raw';
     const groupBy = query?.op === 'aggregate' ? query.groupBy : raw && (path || splitSeries) ? query.fields.filter(fid => !virtual.has(fid)) : [];
     if (raw && (path || splitSeries) && !groupBy.length) return { kind: 'missing' };
-    if (path && (!path.length || !series || (!raw && query?.op !== 'aggregate'))) return { kind: 'missing' };
+    // Worksheet strokes carry their plotted members when limits or aggregate
+    // filters can remove groups. Vertices retain their own predicates.
+    if (path && (!path.length || (worksheet ? !request.limit && !having : !series) || (!raw && query?.op !== 'aggregate'))) return { kind: 'missing' };
     const missing = groupBy.filter(fid => !selected.has(fid));
     if (!missing.length) return { kind: 'rows', computation: rowsFor() };
 
@@ -172,7 +177,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     if (!box || box.folded?.length === 0 || box.dimensions.some(fid => !selected.has(fid)) || box.aggregates.some(f => f.value === undefined)) {
         return { kind: 'missing' };
     }
-    const { temporal, aggregates } = box;
+    const { temporal, timeOffset, aggregates } = box;
     const sources = box.folded ?? [box];
     // Aggregate coordinates distinguish boxes in the grouped result only. They are
     // neither source fields nor part of the selection sent to external consumers.
@@ -204,7 +209,13 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
                 if (aggregates.some(({ key, value }) => memberKey(row[key]) !== memberKey(value))) return false;
                 const value = row[valueKey];
                 if (value === undefined && !groupBy.includes(valueKey)) throw new Error('Missing observation in grouped result');
-                return value != null && Number.isFinite(temporal ? new Date(value).getTime() : Number(value));
+                if (value == null) return false;
+                if (!temporal) return Number.isFinite(Number(value));
+                // Vega accepts dates normalized by the browser. Worksheet
+                // checks the calendar and applies the observation's offset.
+                // Either way the source filter keeps the original typed key.
+                if (!source && typeof value === 'string') return Number.isFinite(Date.parse(value));
+                return Number.isFinite(timeValue(value, timeOffset));
             })) {
                 wholeBox = false;
                 continue;
