@@ -132,6 +132,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // Labels of members squeezed below one line of text are thinned out, the members themselves stay.
     const stride = (size: number, room: number) => Math.max(1, Math.ceil(room / size));
 
+    const stackPositions = spec.mark === 'bar' && stackMode(model.plan) ? model.plan.columns.map(column => column.position) : undefined;
+    const paneAt = (row: AxisGroup, column: AxisGroup) => model.paneIndex.get(JSON.stringify([row.id, column.id]));
+    // Keep the axes of partially scrolled facets readable in the fixed strips.
+    const firstColumn = c0 < c1 ? columns.groups[columns.leaves[c0].group] : undefined;
+    const lastRow = r0 < r1 ? rows.groups[rows.leaves[r1 - 1].group] : undefined;
+
     // ---- body
     rect('body', left, top, bodyRight - left, axisY - top, ink.paper, { under: true });
     let visiblePanes = 0;
@@ -148,10 +154,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     function drawPane(row: AxisGroup, column: AxisGroup) {
         const x0 = Math.max(sx(column.offset), left), x1 = Math.min(sx(column.offset + column.size), bodyRight);
         const y0 = Math.max(sy(row.offset), top), y1 = Math.min(sy(row.offset + row.size), axisY);
-        const xLeaf = columns.leaves[column.start], yLeaf = rows.leaves[row.start];
+        const pane = paneAt(row, column);
+        const xLeaf = pane?.xAxis ?? columns.leaves[column.start], yLeaf = pane?.yAxis ?? rows.leaves[row.start];
         // Zero on a date axis is the start of 1970, which is a date like any other and gets no zero line.
         const xTime = xLeaf.branch.position?.scale === 'time', yTime = yLeaf.branch.position?.scale === 'time';
-        // Grid lines belong to the row or column, so they are drawn for empty intersections too.
+        // Empty intersections inherit shared grid lines, but have no local axes.
         if (xLeaf.scale) for (const tick of xLeaf.scale.ticks) {
             const x = Math.round(px(xLeaf, tick));
             if (x >= left && x < bodyRight) gridLine(x, y0, x, y1, tick === 0 && !xTime);
@@ -162,7 +169,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         }
         if (sx(column.offset) >= left && column.offset > 0) rect('body', sx(column.offset), y0, 1, y1 - y0, ink.line);
         if (sy(row.offset) >= top && row.offset > 0) rect('body', x0, sy(row.offset), x1 - x0, 1, ink.line);
-        const pane = model.paneIndex.get(JSON.stringify([row.id, column.id]));
+        if (pane?.yAxis && column !== firstColumn) drawYAxis(pane.yAxis, 'body', x0);
+        if (pane?.xAxis && row !== lastRow) {
+            rect('body', x0, y1, x1 - x0, 1, ink.line);
+            drawXAxis(pane.xAxis, 'body', y1);
+        }
         if (!pane) return;
         visiblePanes++;
         drawMarks(pane);
@@ -195,7 +206,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
         const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
-        const clip: Box | undefined = cut(columns.leaves[pane.column.start]) || cut(rows.leaves[pane.row.start]) ? box : undefined;
+        const clip: Box | undefined = cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
         // A pane that ranges over its own values on a channel reads its marks against that range.
         const own = pane.domains;
         const paneFill = own?.color && model.colorScale ? fillOf(colorField, model.colors, { ...model.colorScale, domain: own.color }, ink, cells) : fill;
@@ -241,7 +252,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
             const { record } = mark;
-            const rowLeaf = rows.leaves[mark.row], columnLeaf = columns.leaves[mark.column];
+            const rowLeaf = pane.yAxis ?? rows.leaves[mark.row], columnLeaf = pane.xAxis ?? columns.leaves[mark.column];
             const xValue = xContinuous ? positionValue(xField!, record) : 0;
             const yValue = yContinuous ? positionValue(yField!, record) : 0;
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue)) || (yContinuous && !placed(rowLeaf, yValue));
@@ -452,22 +463,24 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         }
         headerX += width;
     });
-    // Each row has one axis title shared by all its column branches.
-    const stackPositions = spec.mark === 'bar' && stackMode(model.plan) ? model.plan.columns.map(column => column.position) : undefined;
     for (let i = r0; i < r1; i++) {
         const leaf = rows.leaves[i];
-        if (!leaf.scale) continue;
+        const local = !leaf.scale && leaf.kind === 'continuous' && firstColumn ? paneAt(rows.groups[leaf.group], firstColumn)?.yAxis : undefined;
+        drawYAxis(local ?? leaf, 'rowHeader', left);
+    }
+    function drawYAxis(leaf: AxisLeaf, layer: Layer, edge: number) {
+        if (!leaf.scale) return;
         leaf.scale.ticks.forEach((tick, index) => {
             const y = Math.round(py(leaf, tick));
             if (y < top || y > axisY) return;
-            rect('rowHeader', left - 4, y, 4, 1, ink.line);
-            text('rowHeader', left - 7, y + 3.5, tickLabel(leaf, index), { align: 'right', fontSize: 10, fill: ink.muted });
+            rect(layer, edge - 4, y, 4, 1, ink.line);
+            text(layer, edge - 7, y + 3.5, tickLabel(leaf, index), { align: 'right', fontSize: 10, fill: ink.muted });
         });
         const y0 = Math.max(sy(leaf.offset), top), y1 = Math.min(sy(leaf.offset + leaf.size), axisY);
         const yField = leaf.branch.position!;
         const title = stackPositions?.every(x => isRawNumericBar(spec.mark, x, yField))
             ? words.stackedBy(yField.label, [...new Set(stackPositions.map(x => x!.label))].join(', ')) : yField.label;
-        if (y1 - y0 > 40) text('rowHeader', left - frame.yAxisWidth + 11, (y0 + y1) / 2, fitText(title, y1 - y0 - 8, 10, 600), { angle: 270, align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
+        if (y1 - y0 > 40) text(layer, edge - frame.yAxisWidth + 11, (y0 + y1) / 2, fitText(title, y1 - y0 - 8, 10, 600), { angle: 270, align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
     }
     rect('rowHeader', left - 1, top, 1, axisY - top, ink.line);
 
@@ -526,21 +539,25 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         }
         for (let i = c0; i < c1; i++) {
             const leaf = columns.leaves[i];
-            if (!leaf.scale) continue;
-            const s0 = sx(leaf.offset), s1 = s0 + leaf.size;
-            if (s0 >= left && leaf.offset > 0) rect('xAxis', s0, axisY, 1, frame.bottom, ink.line);
-            leaf.scale.ticks.forEach((tick, index) => {
-                const x = Math.round(px(leaf, tick));
-                if (x < left || x > bodyRight) return;
-                const label = tickLabel(leaf, index);
-                const half = textWidth(label, 10) / 2;
-                rect('xAxis', x, axisY, 1, 4, ink.line);
-                text('xAxis', x, axisY + 15, label, { align: x - half < s0 + 2 ? 'left' : x + half > s1 - 2 ? 'right' : 'center', fontSize: 10, fill: ink.muted });
-            });
-            const v0 = Math.max(s0, left), v1 = Math.min(s1, bodyRight);
-            const title = leaf.branch.position!.label;
-            if (v1 - v0 > 40) text('xAxis', (v0 + v1) / 2, axisY + 31, fitText(title, v1 - v0 - 8, 10, 600), { align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
+            const local = !leaf.scale && leaf.kind === 'continuous' && lastRow ? paneAt(lastRow, columns.groups[leaf.group])?.xAxis : undefined;
+            drawXAxis(local ?? leaf, 'xAxis', axisY);
         }
+    }
+    function drawXAxis(leaf: AxisLeaf, layer: Layer, edge: number) {
+        if (!leaf.scale) return;
+        const s0 = sx(leaf.offset), s1 = s0 + leaf.size;
+        if (s0 >= left && leaf.offset > 0) rect(layer, s0, edge, 1, frame.bottom, ink.line);
+        leaf.scale.ticks.forEach((tick, index) => {
+            const x = Math.round(px(leaf, tick));
+            if (x < left || x > bodyRight) return;
+            const label = tickLabel(leaf, index);
+            const half = textWidth(label, 10) / 2;
+            rect(layer, x, edge, 1, 4, ink.line);
+            text(layer, x, edge + 15, label, { align: x - half < s0 + 2 ? 'left' : x + half > s1 - 2 ? 'right' : 'center', fontSize: 10, fill: ink.muted });
+        });
+        const v0 = Math.max(s0, left), v1 = Math.min(s1, bodyRight);
+        const title = leaf.branch.position!.label;
+        if (v1 - v0 > 40) text(layer, (v0 + v1) / 2, edge + 31, fitText(title, v1 - v0 - 8, 10, 600), { align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
     }
 
     // ---- corners
