@@ -2,14 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lightTheme } from '../src/color';
 import { compileWorksheet, executePlan } from '../src/compiler';
-import { metrics } from '../src/layout';
+import { metrics, scaleInsets } from '../src/layout';
 import { buildModel } from '../src/model';
 import { buildScene } from '../src/scene';
-import { field, nest, type Row, type WorksheetSpec } from '../src/types';
+import { concat, field, nest, type Row, type WorksheetSpec } from '../src/types';
 import { logTicks, position, valueAt } from '../src/warp';
-import { panned, zoomed } from '../src/zoom';
+import { axesAt, panned, zoomed } from '../src/zoom';
 import { sceneToSVG } from '../src/vegaBackend';
-import { fields, near, reference } from './helpers';
+import { fields, fullScene, near, reference } from './helpers';
 
 const instances = fields(['region', 'product'], { sum: ['value', 'sum'], qty: ['qty', 'sum'] });
 const base = { kind: 'worksheet' as const, specVersion: 2 as const, instances };
@@ -25,6 +25,12 @@ test('scale types place values and give them back', () => {
     assert.equal(position([1, 1000], 10, 'log'), 1 / 3);
     assert.ok(near(valueAt([1, 1000], 2 / 3, 'log'), 100, 1e-9));
     assert.ok(Number.isNaN(position([1, 1000], 0, 'log')));
+    assert.equal(position([-1000, -1], -100, 'log'), 1 / 3);
+    assert.equal(valueAt([-1000, -1], 2 / 3, 'log'), -10);
+    assert.ok(Number.isNaN(position([-1000, -1], 0, 'log')));
+    assert.ok(Number.isNaN(position([-1000, -1], 10, 'log')));
+    assert.deepEqual(logTicks(-100, -1, 12), [-100, -50, -20, -10, -5, -2, -1]);
+    assert.equal(logTicks(-60, -20, 5), undefined);
     assert.equal(position([0, 100], 25, 'sqrt'), .5);
     assert.equal(position([-100, 100], 0, 'symlog'), .5);
     assert.equal(position([0, 100], 25), .25);
@@ -49,6 +55,130 @@ test('a log axis gives every power of ten the same room and leaves out what has 
     assert.ok(marks(bars.items).every(p => near(p.x, start, .01)));
     assert.deepEqual(marks(bars.items).map(p => Math.round(p.width!)), [1, 62, 124, 186].map((w, i) => i === 0 ? 1 : w));
 });
+const logPoints: WorksheetSpec = { ...base, rows: field('product'), columns: field('sum'), mark: 'point', scales: { columns: { type: 'log' } } };
+const losses = decades.map(row => ({ ...row, value: -row.value }));
+
+test('negative log ticks ascend, and bars start at the end closest to zero', async () => {
+    const { m, items } = await build({ ...logPoints, mark: 'bar' }, losses);
+    const leaf = m.columns.leaves[0];
+    assert.deepEqual(leaf.scale!.domain, [-1000, -1]);
+    assert.deepEqual(leaf.scale!.ticks, [-1000, -100, -10, -1]);
+    assert.deepEqual(leaf.scale!.labels, ['-1K', '-100', '-10', '-1']);
+    const edge = m.frame.left + leaf.size - scaleInsets(leaf).end;
+    assert.ok(marks(items).every(bar => near(bar.x + bar.width!, edge, .5)));
+    assert.deepEqual(marks(items).map(bar => Math.round(bar.width!)), [1, 62, 124, 186]);
+    assert.equal(m.warnings, undefined, 'the zero baseline is not an omitted value');
+    const svg = await sceneToSVG(fullScene(m));
+    assert.ok(svg.includes('>-100<') && !/NaN|Infinity/.test(svg));
+});
+
+test('bars at the near-zero edge of a fixed or moved log range grow inward, while bars beyond it stay out', async () => {
+    for (const horizontal of [true, false]) for (const negative of [true, false]) {
+        const shelf = horizontal ? 'columns' : 'rows';
+        const spec: WorksheetSpec = {
+            ...base, mark: 'bar', columns: field(horizontal ? 'sum' : 'product'), rows: field(horizontal ? 'product' : 'sum'),
+            scales: { [shelf]: { type: 'log' } },
+        };
+        const data = (negative ? losses : decades).slice(0, 3);
+        const fixed = await build({ ...spec, scales: { [shelf]: { type: 'log', ...(negative ? { min: -1000 } : { max: 1000 }) } } }, data);
+        const plan = compileWorksheet(spec);
+        // Even a value less than half a pixel outside the domain must not acquire a hit target.
+        const results = await executePlan(plan, reference([...data, { product: 'outside', value: negative ? -.99999 : .99999 }]));
+        const key = buildModel(plan, results)[shelf].leaves[0].scale!.key!;
+        const moved = buildModel(plan, results, undefined, undefined, { [key]: negative ? [-1000, -1] : [1, 1000] });
+        for (const m of [fixed.m, moved]) {
+            const leaf = m[shelf].leaves[0];
+            const { start, end } = scaleInsets(leaf);
+            const bars = marks(fullScene(m).items);
+            assert.deepEqual(bars.map(bar => bar.selection!.values.product), ['a', 'b', 'c']);
+            const first = bars[0];
+            const length = horizontal ? first.width! : first.height!;
+            const offset = horizontal ? first.x - m.frame.left : first.y - m.frame.top;
+            assert.equal(length, .5);
+            const nearStart = horizontal ? start : end;
+            const nearEnd = leaf.size - (horizontal ? end : start);
+            assert.ok(near(offset, horizontal === negative ? nearEnd - length : nearStart, 1e-8));
+        }
+    }
+});
+
+test('log axes skip zeros, prefer positive values across zero and respect a fixed negative domain', async () => {
+    const zero = { product: 'zero', value: 0 };
+    const alone = await build(logPoints, [zero]);
+    assert.deepEqual(alone.m.panes[0].xDomain, [.001, 1]);
+    assert.equal(marks(alone.items).length, 0);
+    assert.deepEqual(alone.m.warnings, [{ code: 'log-axis-omitted', axis: 'x', field: 'value', label: 'SUM', reason: 'zero', count: 1 }]);
+    const single = await build(logPoints, [zero, losses[1]]);
+    assert.deepEqual(single.m.panes[0].xDomain, [-10, -1]);
+    assert.equal(marks(single.items).length, 1);
+    assert.deepEqual(single.m.warnings, alone.m.warnings);
+    const both = [...losses, zero, { product: 'e', value: 2 }, { product: 'f', value: 50 }];
+    const mixed = await build(logPoints, both);
+    assert.deepEqual(mixed.m.panes[0].xDomain, [2, 50]);
+    assert.deepEqual(marks(mixed.items).map(p => p.selection!.values.product), ['e', 'f']);
+    assert.deepEqual(mixed.m.warnings!.map(w => [w.reason, w.count]), [['zero', 1], ['negative', 4]]);
+    const fixed = await build({ ...logPoints, scales: { columns: { type: 'log', min: -100, max: -10 } } }, both);
+    assert.deepEqual(fixed.m.panes[0].xDomain, [-100, -10]);
+    assert.deepEqual(marks(fixed.items).map(p => p.selection!.values.product), ['b', 'c']);
+    assert.deepEqual(fixed.m.warnings!.map(w => [w.reason, w.count]), [['zero', 1], ['positive', 2]]);
+});
+
+test('one-sided log bounds only exclude values on the side they rule out', async () => {
+    const both = [{ product: 'a', value: -10, qty: 2 }, { product: 'b', value: -20, qty: 50 }];
+    const lower = await build({ ...logPoints, columns: concat(field('sum'), field('qty')), scales: { columns: { type: 'log', min: -100 } } }, both);
+    assert.deepEqual(lower.m.columns.leaves.map(leaf => leaf.scale!.domain), [[-100, -10], [.05, 50]]);
+    assert.equal(marks(lower.items).length, 4);
+    assert.equal(lower.m.warnings, undefined);
+    const mixed = [...both, { product: 'c', value: 2 }, { product: 'd', value: 50 }];
+    for (const max of [-1, 0]) {
+        const upper = await build({ ...logPoints, scales: { columns: { type: 'log', max } } }, mixed);
+        assert.deepEqual(upper.m.panes[0].xDomain, [-20, max || -.02]);
+        assert.deepEqual(marks(upper.items).map(p => p.selection!.values.product), ['a', 'b']);
+        assert.deepEqual(upper.m.warnings!.map(w => [w.reason, w.count]), [['positive', 2]]);
+    }
+    const wide = await build({ ...logPoints, scales: { columns: { type: 'log', max: 0 } } }, [...both, { product: 'c', value: -.001 }]);
+    assert.deepEqual(wide.m.panes[0].xDomain, [-20, -.001]);
+    assert.equal(marks(wide.items).length, 3);
+});
+
+test('the log sign is selected per shared or independent scale, across all panes', async () => {
+    const spec: WorksheetSpec = { ...logPoints, columns: nest(field('region'), field('sum')) };
+    const rows = [...losses.map(row => ({ ...row, region: 'E' })), ...decades.map(row => ({ ...row, region: 'W' }))];
+    const shared = await build(spec, rows);
+    assert.deepEqual(shared.m.panes.map(pane => pane.xDomain), [[1, 1000], [1, 1000]]);
+    assert.equal(marks(shared.items).length, 4);
+    const own = await build({ ...spec, scaleScope: 'independent' }, rows);
+    assert.deepEqual(own.m.panes.map(pane => pane.xDomain), [[-1000, -1], [1, 1000]]);
+    assert.equal(marks(own.items).length, 8);
+    assert.equal(own.m.warnings, undefined);
+});
+
+test('negative log zoom keeps the pointer anchored and panning stays on the same side of zero', async () => {
+    const plan = compileWorksheet(logPoints);
+    const results = await executePlan(plan, reference(losses));
+    const m = buildModel(plan, results);
+    const leaf = m.columns.leaves[0];
+    const { domain, key } = leaf.scale!;
+    const scene = fullScene(m);
+    const point = marks(scene.items)[2];
+    const axes = axesAt(m, scene.body, { x: 0, y: 0, width: m.width, height: m.height }, point.x, point.y);
+    assert.ok(near(axes.x!.t, 1 / 3, 1e-9));
+    const closer = zoomed(leaf, domain, 1 / 3, .5);
+    assert.ok(near(position(closer, -100, 'log'), 1 / 3, 1e-9));
+    assert.ok(closer[0] > -1000 && closer[1] < -1);
+    const pan = panned(leaf, domain, (leaf.size - metrics.scalePadStart - metrics.scalePadEnd) / 3);
+    assert.deepEqual(pan, [-10000, -10]);
+    const moved = (range: [number, number]) => buildModel(plan, results, undefined, undefined, { [key!]: range });
+    assert.deepEqual(marks(fullScene(moved(closer)).items).map(p => p.selection!.values.product), ['b', 'c']);
+    assert.deepEqual(moved([-100, 0]).panes[0].xDomain, domain);
+    assert.deepEqual(moved([1, 100]).panes[0].xDomain, domain);
+    // A linear range can still be in the wheel handler after a switch to log.
+    for (const stale of [[-40, 2], [1, 100], [NaN, NaN]] as [number, number][]) {
+        const current = moved(stale).columns.leaves[0];
+        assert.deepEqual(zoomed(current, stale, 1 / 3, .5), closer);
+    }
+});
+
 test('a square root axis keeps zero and thins the labels that crowd near it', async () => {
     const { m, items } = await build({ ...base, columns: field('product'), rows: field('sum'), mark: 'circle', scales: { rows: { type: 'sqrt' } } }, decades);
     const scale = m.rows.leaves[0].scale!;
@@ -154,4 +284,25 @@ test('the theme sets font, grid dashes, line and point strokes, filled points an
     // Without these the scene is what it was.
     const plain = await build({ ...base, rows: field('product'), columns: field('sum'), mark: 'bar' }, decades);
     assert.ok(plain.items.every(p => !p.font && !p.radius && !p.dash));
+});
+
+test('one negative log facet can share the sheet with a positive log facet and still zoom independently', async () => {
+    const spec: WorksheetSpec = { ...base, mark: 'point', columns: nest(field('region'), field('product')), rows: field('sum'),
+        scales: { rows: { type: 'log' } }, scaleScope: { rows: 'pane' } };
+    const data = ['E', 'W'].flatMap(region => decades.map(d => ({ ...d, region, value: region === 'E' ? -d.value : d.value })));
+    const plan = compileWorksheet(spec), results = await executePlan(plan, reference(data));
+    const m = buildModel(plan, results);
+    assert.deepEqual(m.panes.map(p => p.yDomain), [[-1000, -1], [1, 1000]]);
+    assert.equal(m.warnings, undefined);
+    const scene = fullScene(m);
+    const hits = marks(scene.items);
+    assert.equal(hits.length, 8);
+    for (const p of hits) {
+        const axis = axesAt(m, scene.body, { x: 0, y: 0, width: m.width, height: m.height }, p.x, p.y).y!;
+        assert.equal(axis.leaf.scale!.domain[0] < 0, p.selection!.values.region === 'E');
+    }
+    const zoom = { [m.panes[0].yAxis!.scale!.key!]: [-100, -10] as const };
+    const zoomed = buildModel(plan, results, undefined, undefined, zoom);
+    assert.equal(marks(fullScene(zoomed).items).length, 6);
+    assert.deepEqual(zoomed.panes[1].yDomain, [1, 1000]);
 });
