@@ -116,10 +116,10 @@ if (params.has('typed-members')) {
     data.forEach((row, index) => { row.Region = members[index]; });
 }
 if (params.has('dateOnly')) {
-    const date = dimension('Recorded', { semanticType: 'temporal' });
+    const date = dimension(params.has('dottedDate') ? 'orders.date' : 'Recorded', { semanticType: 'temporal' });
     dimensions.push(date);
     byId.set(date.fid, date);
-    data.forEach((row, index) => { row.Recorded = index < 2 ? '2024-01-05' : '2024-01-06'; });
+    data.forEach((row, index) => { row[date.fid] = index < 2 ? '2024-01-05' : '2024-01-06'; });
 }
 if (params.has('dates')) {
     const date = dimension('Date', { semanticType: 'temporal' });
