@@ -26,7 +26,11 @@ export function resultTables(plan: Plan, results: Map<string, Row[]>): ResultTab
         return {
             columns: [
                 ...dimensions.map(field => ({ key: field, label: instances.find(f => f.field === field && !f.aggregate)?.label ?? field })),
-                ...task.measures.map(f => ({ key: resultKey(f), label: f.label })),
+                // A measure repeated on Details may have its own query alias. Export it once,
+                // retaining distinct aggregations and user-provided display names.
+                ...task.measures.filter((f, i, all) => i === all.findIndex(other =>
+                    other.field === f.field && other.aggregate === f.aggregate && other.label === f.label
+                )).map(f => ({ key: resultKey(f), label: f.label })),
             ],
             rows: results.get(id) ?? [],
         };

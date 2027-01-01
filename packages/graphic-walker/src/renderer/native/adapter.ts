@@ -161,7 +161,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // aggregate always describes the group, even when its result is a name or date.
         const made = instance(`detail${index}`, f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f, 'encoding');
         if (typeof made === 'string') return result({ error: made });
-        if (made.display === 'continuous' && f.semanticType === 'temporal') {
+        const dateValue = !made.aggregate || ['expr', 'min', 'max', 'mean', 'median'].includes(made.aggregate);
+        if (made.display === 'continuous' && f.semanticType === 'temporal' && dateValue) {
             // The editor formats aggregated date measures in local time. Raw values and
             // date expressions stored as dimensions follow the chart's display offset.
             made.scale = 'time';

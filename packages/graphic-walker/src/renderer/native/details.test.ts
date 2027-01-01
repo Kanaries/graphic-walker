@@ -137,3 +137,11 @@ test('a raw measure repeated on Details does not erase the box header from toolt
         expect(tooltip).toContain(`Cat: ${selection!.values.Cat}\n`);
     }
 });
+
+test('a count of dates is numeric and a measure repeated on Details has one CSV column', async () => {
+    const date = { ...mea('Date', 'count'), semanticType: 'temporal' as const };
+    const data = orders.map((row) => ({ ...row, Date: '2024-01-01' }));
+    const { model, csv } = await drawn(chart({ ...bars, details: [date, mea('Sales'), mea('Sales', 'mean')] }), data);
+    expect(marks(model).map(({ tooltip }) => tooltip)).toContainEqual(expect.stringContaining('count(Date): 3'));
+    expect(csv).toEqual(['Cat,sum(Sales),count(Date),mean(Sales)\nA,36,3,12\nB,8,1,8']);
+});
