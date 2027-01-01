@@ -658,7 +658,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const f = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
                 const raw = f ? record[resultKey(f)] : undefined;
                 const cell = !xContinuous && !yContinuous;
-                const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
+                const shown = !f ? '•' : raw == null ? '' : read(f, raw, n =>
+                    cell || (n !== 0 && Math.abs(n) < 1) ? format.number(n) : format.tick(n));
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
                 const list = noAxes && (f?.display === 'discrete' || columnLeaf.size > bodyRight - left);
                 text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown,
