@@ -1,5 +1,5 @@
 import type { ComponentType, Ref } from 'react';
-import type { IChart, IComputationFunction, IRenderStatus, IViewField } from '../interfaces';
+import type { IChart, IChartExportResult, IComputationFunction, IRenderStatus, IViewField } from '../interfaces';
 
 /**
  * What the editor hands to the native worksheet renderer: the chart as stored, every
@@ -48,6 +48,13 @@ export interface NativeRendererHandle {
     exportSVG(): Promise<string>;
     /** The whole chart as a PNG data URL. */
     exportPNG(): Promise<string>;
+    /** Repeated views and the complete sheet. Custom renderers may provide just the whole chart. */
+    exportGrid?(mode: IChartExportResult['mode']): Promise<{
+        nRows: number;
+        nCols: number;
+        combinedData: string;
+        charts: Pick<IChartExportResult['charts'][number], 'rowIndex' | 'colIndex' | 'width' | 'height' | 'data'>[];
+    }>;
     /** The records behind the marks as comma-separated text with a header line. */
     exportCSV(): string;
     /** Size of the whole chart in CSS px. */

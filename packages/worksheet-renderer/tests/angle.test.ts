@@ -79,3 +79,11 @@ test('the angle domain starts at the first bin, including a filtered single bin'
     assert.deepEqual(one.panes[0].marks.map(k => [k.start, k.end]), [[0, 1]]);
     assert.equal(fullScene(one).items.filter(p => p.selection).length, 1);
 });
+
+test('a later date sliver does not hide the label in the visible part of a full disc', async () => {
+    const m = await model({ ...pie, angle: 'date', text: 'category' }, [
+        { category: 'start', date: 0 }, { category: 'full', date: 100 }, { category: 'sliver', date: 2 },
+    ]);
+    const labels = fullScene(m).items.filter(p => p.layer === 'body' && p.kind === 'text');
+    assert.deepEqual(labels.map(p => p.text), ['full']);
+});

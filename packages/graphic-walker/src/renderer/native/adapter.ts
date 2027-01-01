@@ -310,7 +310,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     for (const [own, other] of [[rows, columns], [columns, rows]] as const) {
         if (!own.sorted.length) continue;
         const measure = (id?: string) => id && instances[id].display === 'continuous' && !instances[id].dimension ? instances[id] : undefined;
-        const candidates = [other.values[0], own.values[0], measure(angle), measure(radius), measure(text), measure(color)];
+        const candidates = [other.values[0], own.values[0], measure(angle), measure(radius), text && isMeasure(encodings.text[0]) ? measure(text) : undefined, measure(color)];
         let by = candidates.find((f): f is FieldInstance => Boolean(f)) ?? (ranked?.by ? instances[ranked.by] : undefined);
         if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };
