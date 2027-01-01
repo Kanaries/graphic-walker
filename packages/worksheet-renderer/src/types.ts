@@ -42,7 +42,7 @@ export interface ScaleOptions {
     max?: number;
     /**
      * Channels only: what the lowest and the highest value turn into. For opacity, two numbers
-     * between 0 and 1. For size, px: the area of a point in square px, the thickness of a bar,
+     * between 0 and 1. For size, px: the area of a point in square px, the thickness of a bar or box,
      * the length of a tick, the width of a line, the font size of text.
      */
     range?: [number, number];
@@ -79,19 +79,20 @@ export interface WorksheetSpec {
     color?: string;
     /**
      * Dimensions that split marks without coloring them. For a box plot they only set the
-     * grain of the records a box summarises; boxes are split by color alone.
+     * grain of the records a box summarises; color, size and opacity separate the boxes.
      */
     detail?: string[];
     /** The measure that sizes the slices of arc marks. Without it every slice gets the same share. */
     angle?: string;
     /**
      * The value written by text marks; without it a text mark shows the measure it is positioned
-     * by. On any other mark it is a label written next to the mark, or inside it where it fits.
+     * by. On a box plot it sets the observation grain like detail. On other marks it is a label
+     * written next to the mark, or inside it where it fits.
      * Labels that would run into each other are left out.
      */
     text?: string;
     /**
-     * Sizes marks by a field: the area of points, the thickness of bars, the length of ticks, the
+     * Sizes marks by a field: the area of points, the thickness of bars and boxes, the length of ticks, the
      * width of lines, the font size of text, the side of heat map cells. A measure sizes from
      * zero; a dimension gives each member its own step.
      */
@@ -288,7 +289,7 @@ export interface PaneMark {
     stackTotal?: number;
     /** Under a normalized stack: the mark's share of its pile, between 0 and 1. */
     share?: number;
-    /** Set on the one mark that stands for a whole box. Its record holds the dimensions and the median. */
+    /** Set on the one mark that stands for a whole box. Its record holds the grouping values and the median. */
     box?: BoxSummary;
     /** A record outside the whiskers of its box, drawn on its own. */
     outlier?: boolean;

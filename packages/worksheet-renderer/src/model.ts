@@ -5,7 +5,7 @@ import { logTicks, position } from './warp';
 import { memberLabel, positionValue, timeScale } from './time';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
-import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec } from './types';
+import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
     const facets = branch.facets.map(f => ({ instanceId: f.id, value: record[f.field] as Value }));
@@ -29,9 +29,30 @@ const quantile = (sorted: number[], p: number) => {
     return sorted[i] + (sorted[Math.min(i + 1, sorted.length - 1)] - sorted[i]) * (at - i);
 };
 
+// A visual channel separates boxes even when its values are continuous. Detail and
+// text affect the observations returned by the query, not the grouping of those observations.
+function boxChannels(spec: WorksheetSpec) {
+    return [spec.color, spec.size, spec.opacity].filter((id): id is string => Boolean(id)).map(id => spec.instances[id]);
+}
+
+export function boxFields(spec: WorksheetSpec, row: AxisBranch, column: AxisBranch) {
+    const members = [...branchFields(row), ...branchFields(column)].filter(f => f.display === 'discrete');
+    return [...members, ...boxChannels(spec)];
+}
+
+const boxKey = (fields: FieldInstance[], record: Row) => JSON.stringify(fields.map(f => typed(record[resultKey(f)])));
+
+function compareSeries(fields: FieldInstance[], a: Row, b: Row) {
+    for (const f of fields) {
+        const key = resultKey(f), cmp = compareValue(a[key], b[key]);
+        if (cmp) return cmp;
+    }
+    return 0;
+}
+
 // Orders the records of one pane by series and gives each its interval on the measure axis.
 // Stacking accumulates per member, positive and negative values apart.
-// slots places the members of the color field side by side inside a member step; box plots use it.
+// A shared slot map keeps categorical boxes in the same position across members.
 function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisBranch, plan: Plan, rowIndex: Map<string, number>, columnIndex: Map<string, number>, slots?: Map<string, number>): PaneMark[] {
     const x = columnBranch.position;
     const y = rowBranch.position;
@@ -40,16 +61,10 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Bars placed along a continuous field stack per position, not per pane.
     const other = axis === 'x' ? y : x;
     const along = other?.display === 'continuous' ? other : undefined;
-    // Only dimensions split a pane into series. A measure on color tints the marks without dividing them.
-    const series = [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
-        .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
-    const sorted = [...items].sort((a, b) => {
-        for (const f of series) {
-            const cmp = compareValue(a.record[f.field], b.record[f.field]);
-            if (cmp) return cmp;
-        }
-        return 0;
-    });
+    const series = plan.spec.mark === 'boxplot' ? boxChannels(plan.spec)
+        : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
+            .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
+    const sorted = [...items].sort((a, b) => compareSeries(series, a.record, b.record));
     // The tooltip reports the sum of the original values even when the stack is normalized or centered.
     const mode = stackMode(plan);
     const rawBar = isRawNumericBar(plan.spec.mark, x, y);
@@ -81,29 +96,34 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         });
     }
     if (plan.spec.mark === 'boxplot') {
-        // One box per member and color. Detail fields only decide what one record is.
-        const color = series.find(f => f.id === plan.spec.color);
-        const kept = [...branchFields(rowBranch), ...branchFields(columnBranch), ...(color ? [color] : [])].filter(f => f.display === 'discrete');
-        const boxes = new Map<string, CellItem[]>();
+        const kept = boxFields(plan.spec, rowBranch, columnBranch).map(resultKey);
+        const members = new Map<string, Map<string, CellItem[]>>();
         for (const item of sorted) {
-            const key = JSON.stringify([item.row, item.column, color ? valueKey(item.record[color.field]) : '']);
-            const box = boxes.get(key) ?? [];
+            const member = JSON.stringify([item.row, item.column]), key = boxKey(series, item.record);
+            let groups = members.get(member);
+            if (!groups) members.set(member, groups = new Map());
+            let box = groups.get(key);
+            if (!box) groups.set(key, box = []);
             box.push(item);
-            boxes.set(key, box);
         }
         const marks: PaneMark[] = [];
-        for (const box of boxes.values()) {
-            const values = box.map(item => positionValue(measure!, item.record));
-            const finite = values.filter(Number.isFinite).sort((a, b) => a - b);
-            if (!finite.length) continue;
-            const q1 = quantile(finite, .25), median = quantile(finite, .5), q3 = quantile(finite, .75), reach = 1.5 * (q3 - q1);
-            const low = finite.find(v => v >= q1 - reach)!, high = finite.filter(v => v <= q3 + reach).pop()!;
-            const slot: [number, number] | undefined = color && slots ? [slots.get(valueKey(box[0].record[color.field])) ?? 0, slots.size] : undefined;
-            const record = { ...Object.fromEntries(kept.map(f => [f.field, box[0].record[f.field]])), [resultKey(measure!)]: median };
-            marks.push({ ...place(box[0]), record, start: low, end: high, box: { low, q1, median, q3, high, count: finite.length }, slot });
-            box.forEach((item, index) => {
-                if (values[index] < low || values[index] > high) marks.push({ ...place(item), start: values[index], end: values[index], outlier: true, slot });
-            });
+        for (const groups of members.values()) {
+            // Continuous channel values may differ for every observation. Share the available
+            // space between the groups of this member instead of reserving unused slots.
+            let index = 0;
+            for (const [key, box] of groups) {
+                const values = box.map(item => positionValue(measure!, item.record));
+                const finite = values.filter(Number.isFinite).sort((a, b) => a - b);
+                if (!finite.length) continue;
+                const q1 = quantile(finite, .25), median = quantile(finite, .5), q3 = quantile(finite, .75), reach = 1.5 * (q3 - q1);
+                const low = finite.find(v => v >= q1 - reach)!, high = finite.filter(v => v <= q3 + reach).pop()!;
+                const slot: [number, number] | undefined = slots ? [slots.get(key)!, slots.size] : groups.size > 1 ? [index++, groups.size] : undefined;
+                const record = { ...Object.fromEntries(kept.map(k => [k, box[0].record[k]])), [resultKey(measure!)]: median };
+                marks.push({ ...place(box[0]), record, start: low, end: high, box: { low, q1, median, q3, high, count: finite.length }, slot });
+                box.forEach((item, i) => {
+                    if (values[i] < low || values[i] > high) marks.push({ ...place(item), start: values[i], end: values[i], outlier: true, slot });
+                });
+            }
         }
         return marks;
     }
@@ -425,7 +445,14 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
         return field ? [{ channel, field, members: new Map<string, Value>(), domain: [Infinity, -Infinity] as [number, number] }] : [];
     });
+    // Keep categorical groups aligned in legend order across sparse panes. When a
+    // channel already heads the members it must not reserve extra width in each step.
+    const groups = spec.mark === 'boxplot' ? boxChannels(spec) : [];
+    const shared = groups.length && groups.every(f => f.display === 'discrete'
+        && ![...plan.rows, ...plan.columns].some(branch => branchFields(branch).some(axis => axis.field === f.field)))
+        ? new Map<string, Row>() : undefined;
     for (const cell of cells.values()) for (const { record } of cell.items) {
+        if (shared) shared.set(boxKey(groups, record), record);
         for (const span of spans) {
             if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
             else {
@@ -447,10 +474,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
-    // Boxes of different colors stand side by side in a member step, in legend order and in the same
-    // place in every pane. A color field that already heads the members has one box per step anyway.
-    const onAxis = color && [...plan.rows, ...plan.columns].some(branch => branchFields(branch).some(f => f.field === color.field));
-    const slots = spec.mark === 'boxplot' && color && !onAxis ? new Map(palette.map((value, index) => [valueKey(value), index])) : undefined;
+    const slots = shared ? new Map([...shared].sort((a, b) => compareSeries(groups, a[1], b[1])).map(([key], index) => [key, index])) : undefined;
     for (const [id, cell] of cells) {
         const row = rowGroups.get(cell.row)!;
         const column = columnGroups.get(cell.column)!;

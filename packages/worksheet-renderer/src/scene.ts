@@ -4,7 +4,7 @@ import { position } from './warp';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
-import { stackMode } from './model';
+import { boxFields, stackMode } from './model';
 import { fitText, leafRange, metrics, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, positionValue } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
@@ -173,7 +173,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const used = [...branchFields(pane.row.branch), ...branchFields(pane.column.branch), ...encodingFields];
         const dimensions = [...new Map(used.filter(f => !f.aggregate).map(f => [f.field, f])).values()];
         // A field that is on a shelf twice, such as a measure that is both the axis and the label, is described once.
-        const described = used.filter((f, i) => used.findIndex(g => g.field === f.field && g.aggregate === f.aggregate) === i);
+        const distinct = (fields: FieldInstance[]) => fields.filter((f, i) => fields.findIndex(g => g.field === f.field && g.aggregate === f.aggregate) === i);
+        const described = distinct(used);
+        const groups = spec.mark === 'boxplot' ? distinct(boxFields(spec, pane.row.branch, pane.column.branch)) : [];
+        // A computed channel value distinguishes boxes without being a predicate on the source rows.
+        const boxPredicates = groups.filter(f => !f.aggregate);
+        const outlierKeys = spec.mark === 'boxplot' ? [...dimensions, ...groups.filter(f => f.aggregate)] : dimensions;
         // What a value of a field reads as: a moment or a period for a time field, a number for a continuous one, the member's name otherwise.
         const read = (f: FieldInstance, value: unknown): string => f.display === 'continuous' && f.scale === 'time' ? format.time(fieldTime(f, value))
             : f.display === 'continuous' && typeof value === 'number' ? format.number(value) : memberLabel(f, value as Value);
@@ -257,9 +262,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const symbol = shapeIndex < 0 ? undefined : shapes[shapeIndex % shapes.length];
             const label = labelField && !mark.outlier ? labelOf(record) : '';
             const labelWidth = label ? textWidth(label, 10) : 0;
-            // A box stands for all its records, so only its dimensions identify it.
-            const keys = mark.box ? dimensions.filter(f => f.display === 'discrete') : dimensions;
-            const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[f.field]))]);
+            const keys = mark.box ? groups : mark.outlier ? outlierKeys : dimensions;
+            const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
             const selected = selecting && state.selected!.has(id);
             if (joined) {
                 const order = alongY ? (yContinuous ? y : mark.row) : (xContinuous ? x : mark.column);
@@ -274,7 +278,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (missing) continue;
             if (range && pointLike && !inside(range, x, y)) continue;
             const selection: Selection = { id, paneId: pane.id, rowPath: rowLeaf.path, columnPath: columnLeaf.path,
-                predicates: keys.map(f => ({ field: f.field, value: record[f.field] as Value })), values: mark.box ? { ...record, ...mark.box } : record };
+                predicates: (mark.box ? boxPredicates : dimensions).map(f => ({ field: f.field, value: record[f.field] as Value })), values: mark.box ? { ...record, ...mark.box } : record };
             const extra: Partial<Primitive> = { selection, tooltip: described.map(f => {
                 const value = record[resultKey(f)];
                 return mark.stackTotal !== undefined && f.field === yField!.field && !f.aggregate
@@ -293,12 +297,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const middle = (mark.start + mark.end) * Math.PI;
                 if (label && mark.end - mark.start >= 0.05) write(label, labelWidth, [{ x: x + Math.sin(middle) * radius * 0.62, y: y - Math.cos(middle) * radius * 0.62 + 4, align: 'center', fill: inkOn(color) }]);
             } else if (spec.mark === 'boxplot') {
-                // The box sits in the member step across the value axis. Several colors share the step side by side.
+                // The box sits in the member step across the value axis. Groups share the step side by side.
                 const flat = lengthAxis === 'x';
                 const step = flat ? rowLeaf.size : columnLeaf.size;
                 const [index, count] = mark.slot ?? [0, 1];
                 const room = step * metrics.barFill / count;
-                const thickness = Math.max(2, Math.min(28, room - (count > 1 ? 1 : 0)));
+                const available = count > 1 ? room - Math.min(1, room / 4) : room;
+                const thickness = sized && sizeRange ? Math.min(available, Math.max(1, inRange(sizeRange, sizeLevel)))
+                    : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1);
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
                 const at = (value: number) => flat ? px(columnLeaf, value) : py(rowLeaf, value);
                 if (mark.outlier) {
@@ -307,7 +313,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     continue;
                 }
                 const box = mark.box!, measure = flat ? xField! : yField!;
-                const tooltip = [...keys.map(f => describe(f, record[f.field])), measure.label,
+                const tooltip = [...groups.map(f => describe(f, record[resultKey(f)])), measure.label,
                     ...([[words.upperWhisker, box.high], [words.upperQuartile, box.q3], [words.median, box.median], [words.lowerQuartile, box.q1], [words.lowerWhisker, box.low]] as const).map(([name, value]) => `${name}: ${format.number(value)}`),
                     `${words.records}: ${box.count}`].join('\n');
                 // A stretch along the value axis, `across` px wide and at least `least` px long.

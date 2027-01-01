@@ -139,9 +139,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (typeof columns === 'string') return result({ error: columns });
 
     let color: string | undefined;
-    if (geom === 'boxplot' && encodings.color[0] && isMeasure(encodings.color[0])) {
-        notes.push(`${encodings.color[0].name} on Color is ignored: a box plot takes a dimension there.`);
-    } else if (encodings.color[0]) {
+    if (encodings.color[0]) {
         const made = instance('color', encodings.color[0], 'encoding');
         if (typeof made === 'string') return result({ error: made });
         color = made.id;
@@ -168,22 +166,18 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // Such a field is not part of the chart, as in the editor's own renderers.
     const shown = new Set<string>(viewEncodingKeys(geom));
     let text: string | undefined;
-    // On a text mark the text field is what is written; on other marks it labels them.
+    // On a box plot text sets the grain of the observations, without labelling or dividing the boxes.
     if (encodings.text[0] && (mark === 'text' || shown.has('text'))) {
-        if (mark === 'boxplot') notes.push('Labels are not drawn on box plots.');
-        else {
-            const made = instance('text', encodings.text[0], 'encoding');
-            if (typeof made === 'string') return result({ error: made });
-            text = made.id;
-        }
+        const made = instance('text', encodings.text[0], 'encoding');
+        if (typeof made === 'string') return result({ error: made });
+        text = made.id;
     }
     const channels: { size?: string; opacity?: string; shape?: string } = {};
-    const unsized = mark === 'area' || mark === 'arc' || mark === 'boxplot';
+    const unsized = mark === 'area' || mark === 'arc';
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
-        if (channel === 'size' && unsized) notes.push(`Size is not drawn on ${mark === 'boxplot' ? 'box plot' : mark} marks.`);
-        else if (channel === 'opacity' && mark === 'boxplot') notes.push('Opacity is not drawn on box plots.');
+        if (channel === 'size' && unsized) notes.push(`Size is not drawn on ${mark} marks.`);
         else if (channel === 'shape' && mark !== 'point' && mark !== 'circle') notes.push(`Shape is not drawn on ${mark} marks.`);
         else if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape is ignored: only a dimension picks symbols.`);
         else {

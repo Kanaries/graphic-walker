@@ -107,6 +107,67 @@ test('boxes of different colors stand side by side in the same order in every pa
     const same = fullScene(await model({ ...boxes, color: 'category' }, records)).items.filter(p => p.kind === 'rect' && p.selection && p.height! > 4 && p.width! > 4);
     assert.ok(same.every(p => near(p.width!, metrics.bandWidth * metrics.barFill, .01)));
 });
+test('box size changes thickness on either axis and a grouped outlier stays with its box', async () => {
+    const data = [1, 2, 3, 4, 5, 100, 50, 52, 55, 57, 59].map((value, i) => ({ category: 'x', segment: i < 6 ? 'a' : 'b', value }));
+    for (const flat of [false, true]) {
+        const m = await model({
+            ...boxes, rows: field(flat ? 'category' : 'value'), columns: field(flat ? 'value' : 'category'),
+            size: 'segment', opacity: 'segment',
+        }, data);
+        const [first, point, second] = m.panes[0].marks;
+        assert.deepEqual(first.box, { low: 1, q1: 2.25, median: 3.5, q3: 4.75, high: 5, count: 6 });
+        assert.deepEqual(second.box, { low: 50, q1: 52, median: 55, q3: 57, high: 59, count: 5 });
+        assert.deepEqual([point.outlier, point.start, point.slot], [true, 100, first.slot]);
+        const items = fullScene(m).items.filter(p => p.selection);
+        const across = flat ? 'height' : 'width', offset = flat ? 'y' : 'x';
+        const body = (segment: string) => items.filter(p => p.kind === 'rect' && p.selection!.values.segment === segment).sort((a, b) => b[across]! - a[across]!)[0];
+        const a = body('a'), b = body('b'), outlier = items.find(p => p.kind === 'symbol')!;
+        assert.ok(a[across]! < b[across]! && a[offset] + a[across]! < b[offset], 'the smaller box has a narrower, separate slot');
+        assert.ok(near(outlier[offset], a[offset] + a[across]! / 2, .01));
+        assert.equal(outlier.opacity, a.opacity);
+        assert.notEqual(outlier.selection!.id, a.selection!.id);
+        assert.deepEqual(a.selection!.predicates, [{ field: 'category', value: 'x' }, { field: 'segment', value: 'a' }]);
+        assert.equal(outlier.selection!.values.value, 100);
+        assert.equal(outlier.selection!.values.segment, 'a');
+    }
+});
+test('box keys combine typed categories and continuous values without splitting by detail', async () => {
+    const data = [
+        { category: 'x', segment: 1, name: 'A', weight: 2, value: 1 },
+        { category: 'x', segment: 1, name: 'B', weight: 2, value: 3 },
+        { category: 'x', segment: '1', name: 'C', weight: 2, value: 5 },
+        { category: 'x', segment: 1, name: 'D', weight: 4, value: 9 },
+    ];
+    const weight = { id: 'weight', field: 'weight', label: 'Weight', display: 'continuous' as const };
+    const m = await model({ ...boxes, instances: { ...instances, weight }, columns: field('category'), color: 'weight', opacity: 'segment', detail: ['name'] }, data);
+    const marks = m.panes[0].marks;
+    assert.deepEqual(marks.map(k => [k.record.segment, k.record.weight, k.box!.count, k.box!.median]), [[1, 2, 2, 2], ['1', 2, 1, 5], [1, 4, 1, 9]]);
+    const items = fullScene(m).items.filter(p => p.selection);
+    assert.equal(new Set(items.map(p => p.selection!.id)).size, 3);
+    // The median line is drawn in the paper color. Check the whiskers for the group colors.
+    assert.equal(new Set(items.filter(p => p.width === 1).map(p => p.fill)).size, 2);
+    const selected = items.find(p => p.selection!.values.median === 2)!;
+    assert.deepEqual(selected.selection!.predicates, [{ field: 'category', value: 'x' }, { field: 'weight', value: 2 }, { field: 'segment', value: 1 }]);
+    assert.match(selected.tooltip!, /Weight: 2/);
+});
+test('the aggregate result of a channel can separate boxes at the same member', async () => {
+    const data = [
+        { category: 'x', name: 'A', weight: 1, value: 2 },
+        { category: 'x', name: 'B', weight: 1, value: 4 },
+        { category: 'x', name: 'C', weight: 3, value: 7 },
+    ];
+    const m = await model({
+        ...boxes, instances: { ...instances, ...fields([], { weight: ['weight', 'sum'] }) },
+        rows: field('sum'), columns: field('category'), color: 'weight', detail: ['name'],
+    }, data);
+    assert.deepEqual(m.panes[0].marks.map(k => [k.record.__ws_weight, k.box!.count, k.box!.median]), [[1, 2, 3], [3, 1, 7]]);
+    const items = fullScene(m).items.filter(p => p.selection);
+    assert.equal(new Set(items.map(p => p.selection!.id)).size, 2);
+    for (const item of items) {
+        assert.deepEqual(item.selection!.predicates, [{ field: 'category', value: 'x' }]);
+        assert.match(item.tooltip!, /WEIGHT: [13]/);
+    }
+});
 test('detail sets the grain of an aggregated box plot without splitting the boxes', async () => {
     const m = await model({ ...base, rows: field('sum'), columns: field('category'), mark: 'boxplot', detail: ['name'] }, records.filter(r => r.region === 'East'));
     const marks = m.panes.flatMap(p => p.marks).filter(k => k.box);
@@ -115,10 +176,12 @@ test('detail sets the grain of an aggregated box plot without splitting the boxe
     assert.equal(marks[0].box!.count, 10);
     assert.equal(marks[0].box!.median, 111);
 });
-test('a box plot needs exactly one measure axis and a dimension on color', () => {
+test('a box plot needs one measure axis and cannot mix raw observations with aggregate channels', () => {
     assert.throws(() => compileWorksheet({ ...base, rows: field('value'), columns: field('sum'), mark: 'boxplot' }), /exactly one measure axis/);
     assert.throws(() => compileWorksheet({ ...base, rows: field('category'), columns: field('region'), mark: 'boxplot' }), /exactly one measure axis/);
-    assert.throws(() => compileWorksheet({ ...base, rows: field('value'), columns: field('category'), mark: 'boxplot', color: 'sum' }), /dimension on color/);
+    for (const channel of ['color', 'size', 'opacity']) {
+        assert.throws(() => compileWorksheet({ ...boxes, [channel]: 'sum' }), /unaggregated/);
+    }
 });
 
 // ---- drawing backend
