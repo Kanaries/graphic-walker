@@ -211,6 +211,28 @@ test('an axis and filter change never interprets rows from the previous query as
     expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Valid dates', images: 1 });
 });
 
+test('a filter refresh preserves the scrolled sheet while the replacement query is pending', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?long&holdFiltered');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    const chart = { ...bars, geom: 'bar', useSvg: true };
+    await page.evaluate(raw => window.gw.load([raw]), chart);
+    const view = sheet(page);
+    await expect(view.locator('svg')).toContainText('Member 100');
+    await expect.poll(() => status(page)).toBe('idle');
+    await view.evaluate(node => { node.scrollTop = 240; });
+    await expect(view.locator('svg')).not.toContainText('Member 100');
+    const offset = () => view.evaluate(node => node.scrollTop);
+    expect(await offset()).toBe(240);
+    await page.evaluate(raw => window.gw.load([{ ...raw, categoryFilter: 'A' }]), chart);
+    await expect.poll(() => status(page)).toBe('computing');
+    await expect(view.locator('svg')).toBeVisible();
+    expect(await offset()).toBe(240);
+    await page.evaluate(() => window.gw.releaseQueries());
+    await expect.poll(() => status(page)).toBe('idle');
+    await expect(view.locator('svg')).toBeVisible();
+    expect(await offset()).toBe(240);
+});
+
 test('R4: only the user changes the renderer, and a renderer that cannot show every level draws none of them', async ({ page }) => {
     await open(page, [levels]);
     await expect(sheet(page)).toBeVisible();
