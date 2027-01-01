@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 import type {} from './native-renderer.fixture';
 
-for (const surface of ['svg', 'canvas']) {
-    test(`Vega tooltips keep nested BigInts separate from text on ${surface}`, async ({ page }) => {
+for (const repeat of [false, true]) for (const surface of ['svg', 'canvas']) {
+    test(`Vega tooltips keep nested BigInts separate from text on ${surface} (${repeat ? 'repeated' : 'single'})`, async ({ page }) => {
         const errors: string[] = [];
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', msg => {
@@ -13,10 +13,10 @@ for (const surface of ['svg', 'canvas']) {
         // Exercise both embed paths: a single view and a repeated measure.
         await page.evaluate(repeat => window.gw.load([{
             name: 'Orders', geom: 'bar', renderer: 'vega-lite', useSvg: true, rows: ['Region'], columns: repeat ? ['Sales', 'Cost'] : ['Sales'],
-        }]), surface === 'canvas');
-        const chart = page.locator('.vega-embed').first();
-        const bars = chart.locator('svg .mark-rect.role-mark path');
-        await expect(bars).toHaveCount(2);
+        }]), repeat);
+        const charts = page.locator('.vega-embed');
+        const bars = charts.locator('svg .mark-rect.role-mark path');
+        await expect(bars).toHaveCount(repeat ? 4 : 2);
         await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
         const positions = await bars.evaluateAll(paths => paths.map(path => {
             const origin = path.closest('svg')!.getBoundingClientRect();
@@ -24,11 +24,14 @@ for (const surface of ['svg', 'canvas']) {
             return { x: rect.x - origin.x + rect.width / 2, y: rect.y - origin.y + rect.height / 2 };
         }));
         if (surface === 'canvas') await page.evaluate(() => window.gw.setDisplay('useSvg', false));
-        const view = chart.locator(surface);
-        await expect(view).toBeVisible();
+        const views = charts.locator(surface);
+        await expect(views).toHaveCount(repeat ? 2 : 1);
         await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
-        for (const [index, id] of [BigInt(1), '1n'].entries()) {
-            const position = positions[index];
+        // Each panel has the same two groups, in the order of the source rows.
+        for (const [mark, position] of positions.entries()) {
+            const view = views.nth(Math.floor(mark / 2));
+            const index = mark % 2;
+            const id = index ? '1n' : BigInt(1);
             await view.hover({ position });
             await expect(page.locator('#vg-tooltip-element.visible')).toContainText(index ? '{"id":"1n"}' : '{"id":"BigInt(1)"}');
             const start = await page.evaluate(() => window.gw.queries().length);

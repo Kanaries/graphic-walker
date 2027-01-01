@@ -22,7 +22,8 @@ export const formatVegaTooltip: typeof formatValue = (value, sanitize, maxDepth)
             const item = value[key];
             if (key === 'title' || key === 'image' || item === null || typeof item !== 'object') continue;
             if (cells === value) cells = { ...value };
-            cells[key] = cell(item);
+            // A present object can serialize to undefined. Vega skips a missing field but prints this result.
+            cells[key] = String(cell(item));
         }
         value = cells;
     }

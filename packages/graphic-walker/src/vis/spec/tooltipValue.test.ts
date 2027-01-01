@@ -1,5 +1,6 @@
 import { escapeHTML, formatValue } from 'vega-tooltip';
 import { formatVegaTooltip } from './tooltipValue';
+import { stringifyMember } from '../../utils';
 
 const high = BigInt('9007199254740993');
 const low = high - BigInt(1);
@@ -26,6 +27,33 @@ test('a host BigInt.toJSON cannot round tooltip values', () => {
         if (previous) Object.defineProperty(BigInt.prototype, 'toJSON', previous);
         else Reflect.deleteProperty(BigInt.prototype, 'toJSON');
     }
+});
+
+test('a custom object can serialize to a BigInt even if the host also serializes BigInts', () => {
+    const previous = Object.getOwnPropertyDescriptor(BigInt.prototype, 'toJSON');
+    const host = jest.fn(() => 'rounded');
+    const custom = jest.fn(() => high);
+    Object.defineProperty(BigInt.prototype, 'toJSON', { configurable: true, value: host });
+    try {
+        const value = { raw: low, custom: { toJSON: custom } };
+        const expected = `{"raw":"BigInt(${low})","custom":"BigInt(${high})"}`;
+        expect(render({ Region: value })).toContain(expected);
+        expect(host).toHaveBeenCalledTimes(1);
+        expect(custom).toHaveBeenCalledTimes(1);
+        expect(stringifyMember(value)).toBe(expected);
+        expect(host).toHaveBeenCalledTimes(2);
+        expect(custom).toHaveBeenCalledTimes(2);
+    } finally {
+        if (previous) Object.defineProperty(BigInt.prototype, 'toJSON', previous);
+        else Reflect.deleteProperty(BigInt.prototype, 'toJSON');
+    }
+});
+
+test('a cell serializing to undefined keeps its row and is read once', () => {
+    const toJSON = jest.fn(() => undefined);
+    const html = render({ skip: undefined, keep: { toJSON } });
+    expect(html).toBe('<table><tr><td class="key">keep</td><td class="value">undefined</td></tr></table>');
+    expect(toJSON).toHaveBeenCalledTimes(1);
 });
 
 test('structured entries and BigInts in a tooltip list use the supplied sanitizer', () => {
