@@ -27,7 +27,12 @@ for (const renderer of ['svg', 'canvas']) for (const scenario of ['limit', 'havi
             e.filters = scenario === 'having' ? [{ ...e.filters[0], joinPath: undefined }] : [];
             window.datasets.reopen(JSON.stringify(chart));
         }, scenario);
-        const ready = () => expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('sum(Measure');
+        // The axis title is shortened to fit the available space, which
+        // depends on the browser's font metrics. Wait for both folded rows.
+        const ready = () => expect.poll(() => page.evaluate(() => {
+            const svg = new DOMParser().parseFromString(window.datasets.svg(), 'image/svg+xml');
+            return [...svg.querySelectorAll('text')].map(t => t.textContent);
+        })).toEqual(expect.arrayContaining(['Row count', 'Total']));
         await ready();
         const sheet = page.getByTestId('worksheet-scroll');
         const svg = sheet.locator('svg');
