@@ -58,6 +58,7 @@ function formatCell(value: unknown): string {
     if (value === null || value === undefined) return '';
     if (Array.isArray(value)) return value.map(formatCell).join(' - ');
     if (typeof value === 'number') return formatMeasureValue(value);
+    if (value instanceof Date) return value.toJSON() ?? '';
     if (typeof value === 'object') return JSON.stringify(value);
     return String(value);
 }
@@ -286,7 +287,12 @@ const ExplainData: React.FC<{
     const [candidateLimit, setCandidateLimit] = useState(DEFAULT_CANDIDATE_LIMIT);
     const [activeType, setActiveType] = useState<IExplanationType | 'all'>('all');
     const [selectedId, setSelectedId] = useState<string>();
-    const selectedMarkKey = JSON.stringify(toJS(selectedMarkObject));
+    // Every click replaces the selection. Keep its typed values through the query
+    // and omit absent keys so an ungrouped series stays an empty selection.
+    const selectedMark = useMemo(() => {
+        const values = Object.entries(toJS(selectedMarkObject)).filter(([, value]) => value !== undefined);
+        return Object.fromEntries(values) as IExplainContext['selectedMark'];
+    }, [selectedMarkObject]);
 
     const vegaConfig = useMemo<VegaGlobalConfig>(() => {
         const config: VegaGlobalConfig = {
@@ -299,12 +305,11 @@ const ExplainData: React.FC<{
 
     useEffect(() => {
         setCandidateLimit(DEFAULT_CANDIDATE_LIMIT);
-    }, [selectedMarkKey, showInsightBoard]);
+    }, [selectedMark, showInsightBoard]);
 
-    const ctx = useMemo<IExplainContext>(() => {
-        const selectedMark = JSON.parse(selectedMarkKey) as IExplainContext['selectedMark'];
-        return { allFields, viewDimensions, viewMeasures, viewFilters, selectedMark, timezoneDisplayOffset, candidateLimit };
-    }, [allFields, candidateLimit, selectedMarkKey, timezoneDisplayOffset, viewDimensions, viewFilters, viewMeasures]);
+    const ctx = useMemo<IExplainContext>(() => ({
+        allFields, viewDimensions, viewMeasures, viewFilters, selectedMark, timezoneDisplayOffset, candidateLimit,
+    }), [allFields, candidateLimit, selectedMark, timezoneDisplayOffset, viewDimensions, viewFilters, viewMeasures]);
 
     const selectedMarkSummary = useMemo(() => {
         return viewDimensions

@@ -111,6 +111,9 @@ if (params.has('punctuation')) {
         data.forEach(row => { row[id] = row[id === 'No.' ? 'Region' : 'Category']; });
     }
 }
+if (params.has('bigint-members')) {
+    data.forEach(row => { row.Region = BigInt(row.Region === 'East' ? '9007199254740992' : '9007199254740993'); });
+}
 if (params.has('typed-members')) {
     const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
     data.forEach((row, index) => { row.Region = members[index]; });
@@ -159,7 +162,7 @@ let releaseQueries = () => {};
 const gate = params.has('hold') || params.has('holdMap') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
 const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
-    queries.push(JSON.parse(JSON.stringify(payload)));
+    queries.push(params.has('bigint-members') ? payload : JSON.parse(JSON.stringify(payload)));
     if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))) {
         const task = gate.then(() => local(payload));
         pending.push(task);
