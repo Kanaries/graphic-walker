@@ -107,3 +107,19 @@ test('the null checkbox and its literal label remain independent', async ({ page
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('null');
 });
+
+test('changing a saved filter between members with the same JSON refreshes the native chart', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?cache-members');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Typed filters', geom: 'bar', rows: ['Category'], columns: ['Sales'], useSvg: true, renderer: 'native',
+    }]));
+    const bars = page.getByTestId('worksheet-scroll').locator('svg .mark-rect').nth(1).locator('path');
+    await expect(bars).toHaveCount(7);
+    const members = [null, NaN, Infinity, -Infinity, new Date(1), new Date(1).toISOString()];
+    for (const [index, value] of members.entries()) {
+        await page.evaluate(v => window.gw.setMember(v), value);
+        await expect(bars).toHaveCount(1);
+        await expect(bars).toHaveAttribute('aria-label', new RegExp('Category: choice-' + index));
+    }
+});
