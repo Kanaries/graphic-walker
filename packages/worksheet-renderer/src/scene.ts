@@ -191,8 +191,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const boxPredicates = groups.filter(f => !f.aggregate);
         const outlierKeys = spec.mark === 'boxplot' ? [...dimensions, ...groups.filter(f => f.aggregate)] : dimensions;
         // What a value of a field reads as: a moment or a period for a time field, a number for a continuous one, the member's name otherwise.
-        const read = (f: FieldInstance, value: unknown): string => f.display === 'continuous' && f.scale === 'time' ? format.time(fieldTime(f, value))
-            : f.display === 'continuous' && typeof value === 'number' ? format.number(value) : memberLabel(f, value as Value);
+        const read = (f: FieldInstance, value: unknown): string => {
+            if (f.display === 'continuous' && f.scale === 'time') {
+                const ms = fieldTime(f, value);
+                return Number.isFinite(ms) ? format.time(ms) : words.missing;
+            }
+            return f.display === 'continuous' && typeof value === 'number' ? format.number(value) : memberLabel(f, value as Value);
+        };
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value)}`;
         const lengthAxis = valueAxis(spec.mark, xField, yField);
         const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea;
