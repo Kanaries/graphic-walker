@@ -125,3 +125,24 @@ test('a date expression shared with color has formatted polar tooltips and a chr
     expect(active(model)[0].tooltip).toContain('Copy: Jan 10, 2024');
     expect(model.legends[0].entries.map(e => e.label)).toEqual(['Jan 9, 2024', 'Jan 10, 2024']);
 });
+
+test.each([false, true])('normalizing a repeated polar measure creates one angular stack, raw = %s', async raw => {
+    const c = pie(sales, sales, raw, { stack: 'normalize' });
+    const { model, csv } = await drawn(c, data);
+    const values = raw ? data.map(d => d.Sales) : [36, 23, 16];
+    const before = raw ? [0, 10, 36, 59, 30, 44, 68] : [0, 36, 59];
+    const shapes = active(model);
+    expect(csv[0].split('\n')[0]).toBe(raw ? 'Cat,Sales' : 'Cat,sum(Sales)');
+    expect(shapes).toHaveLength(values.length);
+    model.panes[0].marks.forEach((mark, i) => {
+        expect(mark.start).toBeCloseTo(before[i] / 75);
+        expect(mark.end).toBeCloseTo((before[i] + values[i]) / 75);
+        expect(mark.radii).toEqual([0, values[i] / Math.max(...values)]);
+        expect(shapes[i].tooltip).toContain('Share: ' + model.format.share(values[i] / 75));
+    });
+    if (raw) return;
+    c.encodings.radius = [mea('Sales', 'max')];
+    const distinct = await drawn(c, data);
+    expect(distinct.model.panes[0].marks.map(m => [m.start, m.end, m.radii![1]])).toEqual([[0, 1, 1], [0, 1, .75], [0, 1, .45]]);
+    expect(distinct.csv[0].split('\n')[0]).toBe('Cat,sum(Sales),max(Sales)');
+});

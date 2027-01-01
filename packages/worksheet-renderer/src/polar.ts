@@ -1,4 +1,4 @@
-import { angleDomain, compareAngle, logBin, polarBound, positionedAngle } from './angle';
+import { angleDomain, logBin, polarBound, polarOrder, positionedAngle } from './angle';
 import { isBin, valueKey } from './keys';
 import { positionValue } from './time';
 import { resultKey, type FieldInstance, type Pane, type PaneMark, type WorksheetSpec, type WorksheetWarning } from './types';
@@ -65,10 +65,14 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
     const intervals: { mark: PaneMark; from: number; to: number }[] = [];
     if (stack) {
         const groups = new Map<string, PaneMark[]>();
+        // A repeated measure has two result aliases but only one stack.
+        // Different aggregates of the same column still define separate values.
+        const repeated = (f?: FieldInstance) => f && f.field === other?.field && f.aggregate === other.aggregate;
+        const by = other && !repeated(field) ? resultKey(other) : undefined;
         const order = [spec.color, spec.opacity].filter((id): id is string => Boolean(id))
-            .map(id => spec.instances[id]).filter(f => f.field !== other?.field).map(resultKey);
+            .map(id => spec.instances[id]).filter(f => !repeated(f)).map(f => ({ field: f, key: resultKey(f) }));
         for (const mark of marks) {
-            const key = cell(mark) + (other ? ':' + valueKey(mark.record[resultKey(other)]) : '');
+            const key = cell(mark) + (by ? ':' + valueKey(mark.record[by]) : '');
             const group = groups.get(key) ?? [];
             group.push(mark);
             groups.set(key, group);
@@ -76,8 +80,8 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
         for (const group of groups.values()) {
             // Sort a separate list for stacking, leaving the draw order unchanged.
             if (order.length) group.sort((a, b) => {
-                for (const key of order) {
-                    const cmp = compareAngle(a.record[key], b.record[key]);
+                for (const { field, key } of order) {
+                    const cmp = polarOrder(field, a.record[key], b.record[key]);
                     if (cmp) return cmp;
                 }
                 return 0;

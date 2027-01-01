@@ -1,10 +1,10 @@
-import { compareAngle, positionedAngle } from './angle';
+import { polarOrder } from './angle';
 import { placeArcs } from './polar';
 import { compareValue, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position } from './warp';
-import { fieldTime, memberLabel, positionValue, timeScale } from './time';
+import { memberLabel, positionValue, timeScale } from './time';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
@@ -497,8 +497,6 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const paneIndex = new Map<string, Pane>();
     const colors = new Map<string, Value>();
     const color = spec.color ? spec.instances[spec.color] : undefined;
-    const polarColor = spec.mark === 'arc' && color && [spec.angle, spec.radius].some(id =>
-        id && positionedAngle(spec.instances[id]) && spec.instances[id].field === color.field);
     const extent: [number, number] = [Infinity, -Infinity];
     // Size, opacity and shape span the complete result too, so a mark keeps its look when the window moves.
     const channels: WorksheetModel['channels'] = {};
@@ -520,9 +518,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             if (raw != null && Number.isFinite(Number(raw))) { extent[0] = Math.min(extent[0], Number(raw)); extent[1] = Math.max(extent[1], Number(raw)); }
         }
     }
-    const palette = [...colors.values()].sort(polarColor && color.scale === 'time'
-        ? (a, b) => fieldTime(color, a) - fieldTime(color, b) || compareValue(a, b)
-        : polarColor ? compareAngle : compareValue);
+    const palette = [...colors.values()].sort(spec.mark === 'arc' && color ? (a, b) => polarOrder(color, a, b) : compareValue);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }

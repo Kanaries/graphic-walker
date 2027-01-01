@@ -13,6 +13,12 @@ export function compareAngle(a: Value, b: Value) {
     return compareValue(a, b);
 }
 
+// Stacks and their color legend use the same order, including dates
+// stored as strings and nominal values containing digits.
+export function polarOrder(field: FieldInstance, a: Value, b: Value) {
+    return field.scale === 'time' ? fieldTime(field, a) - fieldTime(field, b) || compareValue(a, b) : compareAngle(a, b);
+}
+
 // A drilled date is the start of a period in display time. Advance calendar
 // months and years instead of assuming equally long months or ignoring leap days.
 function periodEnd(start: number, unit: TimeUnit) {

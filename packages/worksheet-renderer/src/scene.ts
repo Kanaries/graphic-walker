@@ -69,6 +69,14 @@ function sector(inner: number, outer: number, start: number, end: number): strin
 
 interface Sector { inner: number; outer: number; start: number; end: number }
 
+// Adjacent bands and pie slices share an edge, but do not cover one
+// another. Angular intervals may wrap around twelve o'clock.
+function overlap(a: Sector, b: Sector) {
+    if (a.outer <= b.inner || b.outer <= a.inner) return false;
+    const offset = b.start - a.start - Math.floor(b.start - a.start);
+    return offset < a.end - a.start - 1e-9 || offset + b.end - b.start > 1 + 1e-9;
+}
+
 // A positive margin keeps a label inside its sector. A negative one also
 // detects labels partly covered by the boundary of a later sector.
 function inSector({ inner, outer, start, end }: Sector, angle: number, distance: number, margin: number) {
@@ -492,12 +500,18 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             for (let i = sectors.length - 1; i >= 0; i--) {
                 const s = sectors[i];
                 const { inner, outer, start, end, x, y, color, label, width } = s;
-                if (label && outer - inner >= 12 && end - start >= .05) {
+                if (label && outer - inner >= 12 && end - start >= .05 - 1e-9) {
                     const margin = Math.hypot(width / 2, 6);
                     const sweep = Math.min(1, end - start);
-                    const spots = [[.5, .55], [.5, .8], [.5, .3], [.25, .55], [.75, .55]].map(([part, ratio]): Spot | false => {
+                    // Keep ordinary pies' and rings' original label positions.
+                    // A wide label can fit across a thin ring or a narrow slice
+                    // even when a circle around that label does not fit.
+                    const single = !spec.angle || !spec.radius;
+                    const first = spec.radius && !spec.angle ? [0, .5] : [.5, single ? .62 : .55];
+                    const spots = [first, [.5, .8], [.5, .3], [.25, .55], [.75, .55]].map(([part, ratio]): Spot | false => {
                         const angle = start + part * sweep, r = inner + (outer - inner) * ratio;
-                        if (!inSector(s, angle, r, margin) || above.some(next => inSector(next, angle, r, -margin))) return false;
+                        if (!single && !inSector(s, angle, r, margin)) return false;
+                        if (above.some(next => (!single || overlap(s, next)) && inSector(next, angle, r, -margin))) return false;
                         return { x: x + Math.sin(angle * 2 * Math.PI) * r, y: y - Math.cos(angle * 2 * Math.PI) * r + 4, align: 'center', fill: inkOn(color) };
                     });
                     write(label, width, spots);

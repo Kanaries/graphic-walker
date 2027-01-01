@@ -174,3 +174,22 @@ test('oversized radial ranges cannot paint over a neighbouring cell', async () =
         assert.ok(slices(m).every(s => Number(s.path!.match(/A([\d.]+),/)![1]) < half));
     }
 });
+
+test('ordinary slices and thin rings keep their labels when adjacent sectors do not overlap', async () => {
+    const names = ['North', 'South', 'West'];
+    const rows = names.map((label, i) => ({ category: i, label, value: [5, 45, 50][i], cost: 1 }));
+    const pie = await model({ ...arc, text: 'label', radius: undefined }, rows);
+    assert.deepEqual(labels(pie).sort(), names);
+    const rings = await model({ ...arc, text: 'label', angle: undefined }, rows);
+    assert.deepEqual(labels(rings).sort(), names);
+});
+
+test('the color legend uses the stack order for nominal values that include numbers', async () => {
+    const rows = ['Q2', 'Q10', 'Q1'].map(category => ({ category, value: 1, cost: 1, region: 'East' }));
+    for (const spec of [{ ...arc, radius: undefined }, { ...arc, angle: undefined }, { ...arc, radius: 'region' }]) {
+        const m = await model(spec, rows);
+        const order = m.panes[0].marks.slice().sort((a, b) => a.start - b.start).map(x => x.record.category);
+        assert.deepEqual(order, ['Q1', 'Q10', 'Q2']);
+        assert.deepEqual(m.legends[0].entries.map(entry => entry.label), order);
+    }
+});
