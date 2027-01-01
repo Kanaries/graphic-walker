@@ -79,3 +79,15 @@ test('explicit calendar bounds yield ordered ticks across year zero and the firs
         assert.ok(ticks.every((t, i) => t >= jan(from) && t <= jan(to) && (!i || ticks[i - 1] < t)));
     }
 });
+
+test('zero categorical opacity stays transparent on complete lines and area fills', async () => {
+    const data = ['A', 'B'].flatMap((region, i) => rows.map(row => ({ ...row, region, sales: row.sales + i })));
+    for (const mark of ['line', 'area'] as const) {
+        const m = await model({ ...spec, rows: field('sales'), mark, stack: false, opacity: 'region',
+            scales: { opacity: { range: [0, .8] } } }, data);
+        const items = fullScene(m).items.filter(p => p.layer === 'body' && !p.under);
+        const alphas = (kind: string) => items.filter(p => p.kind === kind).map(p => p.opacity ?? 1).sort();
+        assert.deepEqual(alphas('path'), [0, .8]);
+        if (mark === 'area') assert.deepEqual(alphas('shape'), [0, .4]);
+    }
+});

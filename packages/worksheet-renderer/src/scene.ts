@@ -534,7 +534,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const drawn = segments.flat();
             const mean = (values: number[]) => { const finite = values.filter(Number.isFinite); return finite.length ? finite.reduce((a, b) => a + b, 0) / finite.length : NaN; };
             const sizeLevel = mean(drawn.map(p => p.size));
-            const faded = (selecting && !selected ? dimmed : 1) * (mean(drawn.map(p => p.alpha)) || 1);
+            const alpha = mean(drawn.map(p => p.alpha));
+            const faded = (selecting && !selected ? dimmed : 1) * (Number.isFinite(alpha) ? alpha : 1);
             const at = (x: number, y: number) => `${x.toFixed(1)},${y.toFixed(1)}`;
             if (isArea) for (const segment of segments) {
                 const [only] = segment;
