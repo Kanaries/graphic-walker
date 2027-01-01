@@ -7,6 +7,7 @@ import type { ChartRequest } from './native-renderer.fixture';
 const bars: ChartRequest = { name: 'Bars', renderer: 'native', rows: ['Region'], columns: ['Sales'] };
 const levels: ChartRequest = { name: 'Levels', renderer: 'native', rows: ['Region', 'Category', 'Subcategory'], columns: ['f_ratio'] };
 const betweenMeasures: ChartRequest = { name: 'Between measures', renderer: 'native', geom: 'bar', rows: ['Sales'], columns: ['Cost'] };
+const noBoxValues: ChartRequest = { name: 'No box values', renderer: 'native', geom: 'boxplot', rows: ['Region'], columns: ['Category'] };
 const renderers = ['vega-lite', 'observable-plot', 'native'] as const;
 
 async function open(page: Page, charts: ChartRequest[]) {
@@ -87,15 +88,35 @@ async function nothingDrawn(page: Page) {
     await expect(map(page)).toHaveCount(0);
 }
 
-test('R1: a chart the worksheet renderer cannot draw says why and is not drawn by another renderer', async ({ page }) => {
+test('a bar between two measures queries both aggregates and exports a worksheet', async ({ page }) => {
     await open(page, [betweenMeasures]);
+    await expect(sheet(page)).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+    await expect(vega(page)).toHaveCount(0);
+    await expect(plot(page)).toHaveCount(0);
+    await expect.poll(() => status(page)).toBe('idle');
+    const asked = await page.evaluate(() => window.gw.queries().flatMap((q) => q.workflow).flatMap((step) => (step.type === 'view' ? step.query : [])));
+    expect(asked).toContainEqual({
+        op: 'aggregate', groupBy: [], measures: [
+            { field: 'Sales', agg: 'sum', asFieldKey: '__ws_rowm0' },
+            { field: 'Cost', agg: 'sum', asFieldKey: '__ws_columnm0' },
+        ],
+    });
+    const chart = await page.evaluate(() => window.gw.host.exportChart());
+    expect(chart).toMatchObject({ title: 'Between measures', chartType: 'worksheet', images: 1 });
+    expect(chart.data).toContain('sum(Sales)');
+    expect(chart.data).toContain('sum(Cost)');
+});
+
+test('R1: a chart the worksheet renderer cannot draw says why and is not drawn by another renderer', async ({ page }) => {
+    await open(page, [noBoxValues]);
     await expect(notice(page)).toHaveAttribute('data-state', 'unsupported');
-    await expect(page.getByTestId('chart-notice-reason')).toContainText('Bar marks need one measure axis');
+    await expect(page.getByTestId('chart-notice-reason')).toContainText('A box plot needs at least one continuous axis');
     await nothingDrawn(page);
     const [chart] = await saved(page);
     expect(chart.layout.renderer).toBe('native');
-    expect(chart.config.geoms).toEqual(['bar']);
-    expect(shelves(chart)).toEqual({ rows: ['Sales'], columns: ['Cost'] });
+    expect(chart.config.geoms).toEqual(['boxplot']);
+    expect(shelves(chart)).toEqual({ rows: ['Region'], columns: ['Category'] });
     await expect.poll(() => status(page)).toBe('error');
     expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ images: 0 });
     // The same shelves under a mark type it draws: the notice goes and the sheet comes, with no reload.
@@ -225,7 +246,7 @@ test('M2: an ordinary chart turned into a map and back keeps its renderer', asyn
 });
 
 test('H1: the host switches and exports charts across renderers, and a chart that is not drawn exports no image', async ({ page }) => {
-    await open(page, [bars, { name: 'Vega bars', renderer: 'vega-lite', rows: ['Region'], columns: ['Sales'] }, betweenMeasures, levels]);
+    await open(page, [bars, { name: 'Vega bars', renderer: 'vega-lite', rows: ['Region'], columns: ['Sales'] }, noBoxValues, levels]);
     await expect(sheet(page)).toBeVisible();
     expect(await page.evaluate(() => [window.gw.host.chartCount(), window.gw.host.chartIndex()])).toEqual([4, 0]);
 

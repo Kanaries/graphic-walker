@@ -61,7 +61,7 @@ export function transformStep(exp: IExpression, columns: ReadonlySet<string>): I
         case 'binCount': {
             const [field] = fields;
             if (params[0]?.type !== 'field') return null;
-            if (!columns.has(field)) return failStep(field);
+            if (!columns.has(field)) return op === 'bin' && params.length === 1 ? constantStep(exp.as, null) : failStep(field);
             if (!hasFields) return null;
             return op === 'bin' ? binStep(exp, field) : op === 'binCount' ? binCountStep(exp, field) : valueStep(exp, field, false);
         }
@@ -79,7 +79,7 @@ export function transformStep(exp: IExpression, columns: ReadonlySet<string>): I
         case 'expr':
             return hasFields ? exprStep(exp, columns) : null;
         case 'one':
-            return hasFields ? oneStep(exp.as) : null;
+            return hasFields ? constantStep(exp.as, 1) : null;
         default:
             return null;
     }
@@ -96,12 +96,12 @@ function failStep(field: string): IRowStep {
     };
 }
 
-function oneStep(as: string): IRowStep {
+function constantStep(as: string, value: 1 | null): IRowStep {
     return {
         reads: [],
         as,
         async run(frame) {
-            frame.set(as, constantVector(1, frame.length));
+            frame.set(as, constantVector(value, frame.length));
         },
     };
 }

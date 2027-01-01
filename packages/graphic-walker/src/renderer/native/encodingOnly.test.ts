@@ -91,7 +91,8 @@ test.each([true, false])('an unpositioned quantitative dimension retains its gro
     const { plan, sent, csv } = await drawn(c, data);
     expect(sent).toHaveLength(1);
     expect(plan.tasks[0].measures).toEqual([]);
-    expect(csv).toEqual([defaultAggregated ? 'Region,Cost\nEast,1\nWest,2' : 'Region,Cost\nEast,1\nWest,2\nEast,1']);
+    expect(plan.tasks[0].groupBy).toEqual(['Cost', 'Region']);
+    expect(csv).toEqual([defaultAggregated ? 'Cost,Region\n1,East\n2,West' : 'Cost,Region\n1,East\n2,West\n1,East']);
 });
 
 test.each([true, false])('a sorted facet never requests the sum of a quantitative angle dimension, aggregated = %s', async defaultAggregated => {

@@ -415,6 +415,11 @@ export interface IVisualLayout {
     showTableSummary: boolean;
     format: {
         numberFormat?: string;
+        /**
+         * Worksheet applies this d3 pattern to all date levels, including headers, ticks and tooltips.
+         * Leave unset for each level's own label. ISO year groups format January 4 of the group year
+         * so %Y and %G agree, while their positions follow the first Monday of ISO week 1.
+         */
         timeFormat?: string;
         normalizedNumberFormat?: string;
     };
@@ -509,8 +514,8 @@ export interface IChartExportResult<T extends 'svg' | 'data-url' = 'svg' | 'data
     mode: T;
     title: string;
     /**
-     * The complete chart, with repeated Vega views composed into one image.
-     * Individual view exports remain available in `charts`.
+     * The complete chart, including every repeated view. Worksheet returns the whole sheet here.
+     * Individual views in `charts` follow the repeated row and column fields in row-major order.
      */
     combinedData?: string;
     nCols: number;
@@ -529,9 +534,14 @@ export interface IChartExportResult<T extends 'svg' | 'data-url' = 'svg' | 'data
     chartType?: string;
 }
 
+export interface IChartExportOptions {
+    /** Export only the whole Worksheet without rendering its repeated cells separately. Other renderers ignore this option. */
+    worksheet?: 'combined';
+}
+
 interface IExportChart {
-    <T extends Extract<IChartExportResult['mode'], 'svg'>>(mode?: T): Promise<IChartExportResult<T>>;
-    <T extends IChartExportResult['mode']>(mode: T): Promise<IChartExportResult<T>>;
+    <T extends Extract<IChartExportResult['mode'], 'svg'>>(mode?: T, options?: IChartExportOptions): Promise<IChartExportResult<T>>;
+    <T extends IChartExportResult['mode']>(mode: T, options?: IChartExportOptions): Promise<IChartExportResult<T>>;
 }
 
 export interface IChartListExportResult<T extends 'svg' | 'data-url' = 'svg' | 'data-url'> {
