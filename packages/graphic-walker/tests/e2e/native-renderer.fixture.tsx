@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client';
 // Use the published entry point, without manually importing or registering a renderer.
 import { GraphicRenderer, GraphicWalker, PureRenderer, getComputation, type VizSpecStore } from '@kanaries/graphic-walker';
 import type { IReactVegaHandler } from '../../src/vis/react-vega';
-import { emptyEncodings, emptyVisualConfig, emptyVisualLayout } from '../../src/utils/save';
-import type { IChart, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
+import { emptyEncodings, emptyVisualConfig, emptyVisualLayout, initVisualConfig } from '../../src/utils/save';
+import type { IChart, IVisSpec, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
 
 /** Production-package editor with a controlled data source. */
 export interface ChartRequest {
@@ -30,6 +30,7 @@ export interface RendererFixture {
     /** The charts as the editor would save them. */
     saved(): IChart[];
     setRenderer(renderer: NonNullable<IChart['layout']['renderer']>): void;
+    setScale(scale: IChart['layout']['scale']): void;
     setMap(on: boolean): void;
     setDisplay(option: 'useSvg' | 'showActions', on: boolean): void;
     selected(): Record<string, unknown>;
@@ -55,6 +56,7 @@ declare global {
     }
 }
 
+const params = new URLSearchParams(window.location.search);
 const dimension = (fid: string, extra: Partial<IViewField> = {}): IViewField => ({ fid, name: fid, semanticType: 'nominal', analyticType: 'dimension', ...extra });
 const measure = (fid: string): IViewField => ({ fid, name: fid, semanticType: 'quantitative', analyticType: 'measure', aggName: 'sum' });
 const ratio: IViewField = {
@@ -74,10 +76,17 @@ const data: IRow[] = [
     { Region: 'West', Category: 'A', Subcategory: 'a2', Sales: 15, Cost: 5, Lat: 34.1, Lon: -118.2 },
     { Region: 'West', Category: 'B', Subcategory: 'b1', Sales: 7, Cost: 2, Lat: 47.6, Lon: -122.3 },
 ];
+if (params.has('dates')) {
+    const date = dimension('Date', { semanticType: 'temporal' });
+    dimensions.push(date);
+    byId.set(date.fid, date);
+    data.forEach((row, index) => { row.Date = Date.UTC(2024, index, 1); });
+}
 
 function chartOf(request: ChartRequest, index: number): IChart {
     const pick = (ids: string[] = []) => ids.map((id) => byId.get(id)!);
     const { renderer, ...layout } = emptyVisualLayout;
+    if (params.has('dates')) layout.interactiveScale = true;
     return {
         visId: `chart-${index}`,
         name: request.name,
@@ -92,7 +101,6 @@ function chartOf(request: ChartRequest, index: number): IChart {
     };
 }
 
-const params = new URLSearchParams(window.location.search);
 const pure = params.has('pure');
 const local = getComputation(params.has('no-data') ? [] : params.has('long')
     ? Array.from({ length: 80 }, (_, i) => ({ ...data[i % data.length], Region: 'Member ' + (100 + i), Sales: i + 1 }))
@@ -100,11 +108,11 @@ const local = getComputation(params.has('no-data') ? [] : params.has('long')
 const queries: IDataQueryPayload[] = [];
 let failing = false;
 let releaseQueries = () => {};
-const gate = params.has('hold') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
+const gate = params.has('hold') || params.has('holdMap') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
 const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
     queries.push(JSON.parse(JSON.stringify(payload)));
-    if (gate) {
+    if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))) {
         const task = gate.then(() => local(payload));
         pending.push(task);
         return task;
@@ -112,6 +120,20 @@ const computation = async (payload: IDataQueryPayload) => {
     if (failing) throw new Error('The data source is offline.');
     return local(payload);
 };
+
+// A local response lets the real chat and history run without an external request.
+const chat = params.get('chat');
+function chatResponse(): IChart | IVisSpec {
+    const response = chartOf({
+        name: 'Sales by region', rows: ['Region'], columns: ['Sales'], geom: 'bar',
+        renderer: chat === 'native' || chat === 'vega-lite' || chat === 'observable-plot' ? chat : undefined,
+    }, 0);
+    const encodings = { ...response.encodings, latitude: [], longitude: [] };
+    if (chat === 'legacy') {
+        return { visId: response.visId, name: response.name, encodings, config: { ...initVisualConfig(), ...response.config } };
+    }
+    return { ...response, encodings };
+}
 
 const storeRef = React.createRef<VizSpecStore>();
 const hostRef = React.createRef<IGWHandler>();
@@ -134,6 +156,7 @@ window.gw = {
     selected: () => ({ ...store().selectedMarkObject }),
     setMap: (on) => store().setCoordSystem(on ? 'geographic' : 'generic'),
     setGeom: (geom) => store().setVisualConfig('geoms', [geom]),
+    setScale: (scale) => store().setVisualLayout('scale', scale),
     failQueries: (on) => void (failing = on),
     releaseQueries: async () => {
         releaseQueries();
@@ -182,6 +205,7 @@ function mount(defaultRenderer?: IChart['layout']['renderer']) {
                 storeRef={storeRef}
                 fields={params.has('empty') ? [] : [...dimensions, ...measures]}
                 computation={computation}
+                enhanceAPI={chat ? { features: { vlChat: chatResponse } } : undefined}
                 defaultRenderer={defaultRenderer}
                 chart={imported}
                 spec={params.has('spec') ? { position: ['Category', 'Sales'], geomType: ['bar'], aggregate: true } : undefined}
