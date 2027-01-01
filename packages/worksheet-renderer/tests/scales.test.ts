@@ -72,6 +72,36 @@ test('negative log ticks ascend, and bars start at the end closest to zero', asy
     assert.ok(svg.includes('>-100<') && !/NaN|Infinity/.test(svg));
 });
 
+test('bars at the near-zero edge of a fixed or moved log range grow inward, while bars beyond it stay out', async () => {
+    for (const horizontal of [true, false]) for (const negative of [true, false]) {
+        const shelf = horizontal ? 'columns' : 'rows';
+        const spec: WorksheetSpec = {
+            ...base, mark: 'bar', columns: field(horizontal ? 'sum' : 'product'), rows: field(horizontal ? 'product' : 'sum'),
+            scales: { [shelf]: { type: 'log' } },
+        };
+        const data = (negative ? losses : decades).slice(0, 3);
+        const fixed = await build({ ...spec, scales: { [shelf]: { type: 'log', ...(negative ? { min: -1000 } : { max: 1000 }) } } }, data);
+        const plan = compileWorksheet(spec);
+        // Even a value less than half a pixel outside the domain must not acquire a hit target.
+        const results = await executePlan(plan, reference([...data, { product: 'outside', value: negative ? -.99999 : .99999 }]));
+        const key = buildModel(plan, results)[shelf].leaves[0].scale!.key!;
+        const moved = buildModel(plan, results, undefined, undefined, { [key]: negative ? [-1000, -1] : [1, 1000] });
+        for (const m of [fixed.m, moved]) {
+            const leaf = m[shelf].leaves[0];
+            const { start, end } = scaleInsets(leaf);
+            const bars = marks(fullScene(m).items);
+            assert.deepEqual(bars.map(bar => bar.selection!.values.product), ['a', 'b', 'c']);
+            const first = bars[0];
+            const length = horizontal ? first.width! : first.height!;
+            const offset = horizontal ? first.x - m.frame.left : first.y - m.frame.top;
+            assert.equal(length, .5);
+            const nearStart = horizontal ? start : end;
+            const nearEnd = leaf.size - (horizontal ? end : start);
+            assert.ok(near(offset, horizontal === negative ? nearEnd - length : nearStart, 1e-8));
+        }
+    }
+});
+
 test('log axes skip zeros, prefer positive values across zero and respect a fixed negative domain', async () => {
     const zero = { product: 'zero', value: 0 };
     const alone = await build(logPoints, [zero]);
