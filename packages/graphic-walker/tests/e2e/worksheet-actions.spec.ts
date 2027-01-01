@@ -74,6 +74,40 @@ test('SVG and actions switch independently on a live worksheet, preserving hover
     await expect(page.getByText('View Data', { exact: true })).toBeVisible();
 });
 
+for (const renderer of ['svg', 'canvas']) {
+    for (const { geom, encodings, label, expected } of [
+        { geom: 'arc', encodings: { rows: [], columns: [], theta: ['Sales'], color: ['Region'] }, label: '47', expected: { Region: 'East' } },
+        { geom: 'bar', encodings: { color: ['Category'] }, label: '38', expected: { Region: 'East', Category: 'A' } },
+        { geom: 'text', encodings: { columns: ['Category'] }, label: '38', expected: { Region: 'East', Category: 'A' } },
+    ]) {
+        test(`${renderer} hits the ${geom} mark at the centre of its text`, async ({ page }) => {
+            await open(page, { geom, ...encodings, text: ['Sales'], useSvg: true });
+            const view = sheet(page);
+            const svg = view.locator('svg');
+            // Measure real lettering, then target the same pixels in either renderer.
+            // Hovering the text element directly would require it to intercept the pointer.
+            const centre = (text: string) => svg.getByText(text, { exact: true }).evaluate(node => {
+                const frame = node.closest('svg')!.getBoundingClientRect();
+                const rect = node.getBoundingClientRect();
+                return { x: rect.left + rect.width / 2 - frame.left, y: rect.top + rect.height / 2 - frame.top };
+            });
+            const position = await centre(label);
+            const heading = await centre('East');
+            if (renderer === 'canvas') await page.evaluate(() => window.gw.setDisplay('useSvg', false));
+            const surface = view.locator(renderer);
+            await expect(surface).toBeVisible();
+            await ready(page);
+            await surface.hover({ position: heading });
+            await expect(view.getByRole('tooltip')).toContainText('East');
+            await surface.hover({ position });
+            await expect(view.getByRole('tooltip')).toContainText('sum(Sales): ' + label);
+            await surface.click({ position });
+            await expect.poll(() => page.evaluate(() => window.gw.selected())).toEqual(expected);
+            await expect(page.getByText('View Data', { exact: true })).toBeVisible();
+        });
+    }
+}
+
 test('SVG scroll changes the visible marks while both downloads include the whole sheet', async ({ page }) => {
     await open(page, { useSvg: true, showActions: true }, true);
     const view = sheet(page);
