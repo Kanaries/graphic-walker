@@ -126,10 +126,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (!step) return spec.mark === 'boxplot' ? Math.min(12, pixels * metrics.barFill / slots) : 12;
         const { to } = warp(spec.mark === 'boxplot' ? type : undefined, domain[0]);
         const room = step / Math.abs(to(domain[1]) - to(domain[0])) * pixels * metrics.barFill / slots;
-        // Narrow timestamps must still fit between their neighbours. A label can use
-        // more of the available width, as on a numeric interval.
-        if (exactDate && !spec.text) return Math.min(metrics.aggregateBarWidth, Math.max(1, room));
-        return Math.min(28, Math.max(1, room));
+        // Labels should not widen bars or change their hit targets.
+        return Math.min(exactDate ? metrics.aggregateBarWidth : 28, Math.max(1, room));
     };
 
     const colorField = spec.color ? spec.instances[spec.color] : undefined;
@@ -295,6 +293,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (next[2] >= left && next[0] <= bodyRight && next[3] >= top && next[1] <= axisY) text('body', spot.x, spot.y, value, { align: spot.align, fontSize: 10, fill: spot.fill ?? ink.text });
                 return;
             }
+        };
+        // A stack at an exact time can be thinner than its labels. Use the space
+        // beside it only when the label stays on this side of the next midpoint.
+        const besideDate = (leaf: AxisLeaf, thickness: number, span: number, x: number, y: number) => {
+            if (!dateBar || unit || !leaf.scale?.step || (range && !inside(range, x, y))) return false;
+            const { domain, step } = leaf.scale;
+            const gap = Math.abs(along(leaf, domain[0] + step) - along(leaf, domain[0]));
+            const widest = sizeRange ? Math.max(thickness, ...sizeRange) : thickness;
+            return gap >= widest + 2 * (span + 4);
         };
         const labelOf = (record: Record<string, unknown>) => {
             const raw = record[resultKey(labelField!)];
@@ -485,8 +492,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const periodWidth = band === undefined ? undefined : thick(band, band);
                 // The far end of the bar is rounded where the theme asks for it.
                 const round = ink.barRadius ?? 0;
-                // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a
-                // neighbour's. A bar on its own is labelled past its end, or just inside the end when there is no room.
+                // A stack label stays beside its own segment or within it.
+                // A single bar is labelled past its end, or just inside the end when there is no room.
                 const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
                     : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0);
                 const forward = mark.end >= mark.start;
@@ -501,7 +508,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     const inward = dateBar && a === b && mark.start === domain[1];
                     bar((logBase && !forward) || inward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
-                    if (label) write(label, labelWidth, piled ? [fits && { x: (a + b) / 2, y: y + 4, align: 'center', fill: inkOn(color) }]
+                    if (label) write(label, labelWidth, piled ? [
+                        fits && { x: (a + b) / 2, y: y + 4, align: 'center', fill: inkOn(color) },
+                        !fits && width >= labelWidth + 8 && besideDate(rowLeaf, thickness, 12, (a + b) / 2, y)
+                            && { x: (a + b) / 2, y: y - thickness / 2 - 4, align: 'center' },
+                    ]
                         : [{ x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' }, fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) }]);
                 } else {
                     const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end), thickness = periodWidth ?? thick(xContinuous ? barAt(columnLeaf) : Math.max(1, columnLeaf.size * metrics.barFill), columnLeaf.size);
@@ -511,7 +522,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     const inward = (aggregateBar || dateBar) && a === b && mark.start === domain[0];
                     bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
-                    if (label) write(label, labelWidth, piled ? [fits && { x, y: (a + b) / 2 + 4, align: 'center', fill: inkOn(color) }]
+                    if (label) write(label, labelWidth, piled ? [
+                        fits && { x, y: (a + b) / 2 + 4, align: 'center', fill: inkOn(color) },
+                        !fits && height >= 14 && besideDate(columnLeaf, thickness, labelWidth, x, (a + b) / 2)
+                            && { x: x + thickness / 2 + 4, y: (a + b) / 2 + 4, align: 'left' },
+                    ]
                         : [{ x, y: forward ? end - 4 : end + 12, align: 'center' }, fits && { x, y: forward ? end + 12 : end - 4, align: 'center', fill: inkOn(color) }]);
                 }
             } else if (spec.mark === 'text') {
