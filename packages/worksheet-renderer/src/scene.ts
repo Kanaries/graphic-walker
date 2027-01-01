@@ -107,10 +107,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
-    // A second aggregate positions a narrow bar. Other continuous fields reserve a share of
+    // Dates and aggregate positions use narrow bars. Other continuous fields reserve a share of
     // the smallest gap between positions so every pane on the same scale gets the same width.
     const barAt = (leaf: AxisLeaf) => {
-        if (leaf.branch.position?.aggregate) return metrics.aggregateBarWidth;
+        if (leaf.branch.position?.aggregate || leaf.branch.position?.scale === 'time') return metrics.aggregateBarWidth;
         const { step, domain } = leaf.scale!;
         if (!step) return 12;
         return Math.min(28, Math.max(1, step / (domain[1] - domain[0]) * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd) * metrics.barFill));
@@ -208,16 +208,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // A line runs along x unless x is the only value axis. An area runs across its value axis.
         const alongY = isArea || endpoint ? lengthAxis === 'x' : xContinuous && !yContinuous;
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
-        // For sparse stacked lines, each missing series contributes zero to the
-        // previous series' endpoint. Extra vertices belong to the line only.
-        const levels = isLine && endpoint && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
+        // Complete a sparse stack at every continuous position. A missing
+        // series adds zero to the underlying stack, without creating a record.
+        const stack = stackMode(model.plan, xField, yField);
+        const stackedArea = isArea && stack && lengthAxis && xContinuous && yContinuous;
+        const levels = ((isLine && endpoint) || stackedArea) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
         const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
         const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
         const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
-        const clip: Box | undefined = aggregateBar || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
+        const dateBar = spec.mark === 'bar' && (xContinuous && xField?.scale === 'time' || yContinuous && yField?.scale === 'time');
+        const clip: Box | undefined = aggregateBar || dateBar || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
         // A pane that ranges over its own values on a channel reads its marks against that range.
         const own = pane.domains;
         const paneFill = own?.color && model.colorScale ? fillOf(colorField, model.colors, { ...model.colorScale, domain: own.color }, ink, cells) : fill;
@@ -281,7 +284,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
             let bx = x, by = y;
-            if (isArea) {
+            if (isArea && lengthAxis) {
                 // The edges are where the mark's interval starts and ends, which under a stack is not its own value.
                 missing ||= !Number.isFinite(mark.start) || !Number.isFinite(mark.end);
                 if (lengthAxis === 'x') { bx = px(columnLeaf, mark.start); x = px(columnLeaf, mark.end); }
@@ -302,10 +305,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[f.field]))]);
             const selected = selecting && state.selected!.has(id);
             if (joined) {
-                const order = alongY ? (yContinuous ? y : mark.row) : (xContinuous ? x : mark.column);
+                const order = alongY ? (yContinuous ? (isArea ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
                 if (Number.isFinite(order)) {
                     if (levels && !missing && !levels.has(order)) {
-                        levels.set(order, endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
+                        levels.set(order, isArea ? { x: bx, y: by } : endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
                     }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[f.field])));
                     const line = lines.get(key) ?? { selected: false, points: [] };
@@ -377,11 +380,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 else { const w = length(columnLeaf.size, false); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
                 if (label) write(label, labelWidth, xContinuous ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
             } else if (spec.mark === 'bar' && !lengthAxis) {
-                // Fill an omitted axis and locate time observations at their actual
-                // date. Size controls the width of a categorical column, or the
-                // height of a row if it is the only category axis.
+                if (xContinuous && yContinuous) {
+                    // Two dates describe opposite corners of a rectangle rooted
+                    // at the two domain minima. Neither is a stackable duration.
+                    const originX = px(columnLeaf, (columnLeaf.scale!.full ?? columnLeaf.scale!.domain)[0]);
+                    const originY = py(rowLeaf, (rowLeaf.scale!.full ?? rowLeaf.scale!.domain)[0]);
+                    const width = Math.max(1, Math.abs(x - originX)), height = Math.max(1, Math.abs(y - originY));
+                    cellsToPaint.push({ x: Math.min(originX, x) + width / 2, y: Math.max(originY, y) - height / 2, width, height, color, label, labelWidth, extra });
+                    continue;
+                }
+                // Size controls the date thickness, otherwise the first category
+                // axis. An omitted axis always fills the available space.
                 const extent = (step: number, member: boolean, time: boolean, resize: boolean) => {
-                    if (time) return 5;
+                    if (time) return sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
+                        : metrics.aggregateBarWidth * (sized ? thicknessShare(sizeLevel) : 1);
                     if (!member) return step;
                     if (!resize || !sized) return step * .9;
                     if (!sizeRange) return step * .9 * thicknessShare(sizeLevel);
@@ -393,8 +405,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     const min = low < step ? low : low * step / high;
                     return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
                 };
-                const width = extent(columnLeaf.size, !!xField, xContinuous, true);
-                const height = extent(rowLeaf.size, !!yField, yContinuous, !xField || xContinuous);
+                const width = extent(columnLeaf.size, !!xField, xContinuous, !yContinuous);
+                const height = extent(rowLeaf.size, !!yField, yContinuous, !xField);
                 cellsToPaint.push({ x, y, width, height, color, label, labelWidth, extra });
             } else if (spec.mark === 'bar') {
                 if (!Number.isFinite(mark.start) || !Number.isFinite(mark.end)) continue;
@@ -406,7 +418,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a
                 // neighbour's. A bar on its own is labelled past its end, or just inside the end when there is no room.
                 const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
-                    : mark.stackTotal !== undefined || (Boolean(stackMode(model.plan, xField, yField)) && seriesFields.length > 0);
+                    : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0);
                 const forward = mark.end >= mark.start;
                 // Zero on a log axis is drawn at the edge nearest zero. Test the true end
                 // before giving an in-range bar a minimum half pixel of length inward.
@@ -462,7 +474,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (cellsToPaint.length) {
             // The smallest bar is on top. Only that bar may label its centre,
             // even if its own text is absent or too wide to fit.
-            if (paneSize) cellsToPaint.sort((a, b) => b.width * b.height - a.width * a.height);
+            if (paneSize || xContinuous && yContinuous) cellsToPaint.sort((a, b) => b.width * b.height - a.width * a.height);
             const top = new Map<string, typeof cellsToPaint[number]>();
             for (const cell of cellsToPaint) {
                 const { x, y, width, height, color, extra } = cell;
@@ -470,13 +482,18 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (labelField) top.set(`${x}|${y}`, cell);
             }
             for (const { x, y, width, height, color, label, labelWidth } of top.values()) {
-                if (label && width >= labelWidth + 4 && height >= 12) {
+                if (!label) continue;
+                if (width >= labelWidth + 4 && height >= 12) {
                     write(label, labelWidth, [{ x, y: y + 4, align: 'center', fill: inkOn(color) }]);
+                } else if (xContinuous && !yContinuous) {
+                    write(label, labelWidth, [{ x: x + width / 2 + 4, y: y + 4, align: 'left' }, { x: x - width / 2 - 4, y: y + 4, align: 'right' }]);
+                } else if (yContinuous && !xContinuous) {
+                    write(label, labelWidth, [{ x, y: y - height / 2 - 4, align: 'center' }, { x, y: y + height / 2 + 13, align: 'center' }]);
                 }
             }
         }
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
-        const areaOpacity = stackMode(model.plan) ? 0.85 : 0.5;
+        const areaOpacity = stack ? 0.85 : 0.5;
         for (const { points, selected } of lines.values()) {
             type Point = typeof points[number];
             let vertices = points;
@@ -484,12 +501,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const present = new Set<number>();
                 for (const point of points) {
                     present.add(point.order);
-                    if (!point.missing) levels.set(point.order, { x: point.x, y: point.y });
+                    // A zero belongs to the positive pile, even after a negative series.
+                    if (!point.missing && (!isArea || (alongY ? point.x >= point.bx : point.y <= point.by))) {
+                        levels.set(point.order, { x: point.x, y: point.y });
+                    }
                 }
                 if (present.size < levels.size || points.some(p => p.missing)) {
                     vertices = [...points];
                     for (const [order, pos] of levels) if (!present.has(order)) {
-                        vertices.push({ ...points[0], ...pos, order, missing: false, size: NaN, alpha: NaN });
+                        vertices.push({ ...points[0], ...pos, bx: pos.x, by: pos.y, order, missing: false, size: NaN, alpha: NaN });
                     }
                 }
             }

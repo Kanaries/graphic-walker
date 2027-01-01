@@ -49,16 +49,15 @@ export function isAggregateNumericBar(mark: WorksheetSpec['mark'], x?: FieldInst
     return mark === 'bar' && !!x?.aggregate && !!y?.aggregate && x.scale !== 'time' && y.scale !== 'time';
 }
 
-/**
- * Two raw or two aggregated numbers place vertical bars at X. With just one
- * aggregate that axis supplies the length and the other supplies the position.
- */
+/** Intervals run along a quantitative axis, preferring Y when both axes are numbers.
+ * A date locates an observation and is never a quantity to add to a stack. */
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
-    if (isRawNumericBar(mark, x, y) || isAggregateNumericBar(mark, x, y)) return 'y';
     const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
-    // Without a quantitative axis, a timestamp is the position of a short
-    // bar. It cannot supply a length or be added to another timestamp.
-    if (mark === 'bar' && !(xContinuous && x!.scale !== 'time') && !(yContinuous && y!.scale !== 'time')) return;
+    if (mark === 'bar' || mark === 'area') {
+        if (yContinuous && y!.scale !== 'time') return 'y';
+        if (xContinuous && x!.scale !== 'time') return 'x';
+        return;
+    }
     if (xContinuous && yContinuous) return y!.aggregate && !x!.aggregate ? 'y' : 'x';
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
 }
@@ -120,9 +119,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     for (const row of rows) for (const column of columns) {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
         const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
-        const aggregateBar = isAggregateNumericBar(spec.mark, column.position, row.position);
-        if (!rawBar && !aggregateBar && (spec.mark === 'bar' || spec.mark === 'area') && ((spec.mark === 'area' && !continuous.length) || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
-            throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
+        if (spec.mark === 'area' && !continuous.length) {
+            throw new Error('Area marks need one measure axis or a continuous date axis.');
         }
         if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
         if (spec.mark === 'boxplot' && (continuous.length !== 1 || continuous[0]!.scale === 'time')) {
