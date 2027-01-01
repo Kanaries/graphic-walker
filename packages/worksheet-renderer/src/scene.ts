@@ -69,6 +69,12 @@ export interface SceneState {
     theme?: Theme;
 }
 
+// Positions in the query can be in any order and need not be equally spaced.
+function areaNeighbors(orders: Iterable<number>) {
+    const sorted = [...orders].sort((a, b) => a - b);
+    return new Map(sorted.map((order, i) => [order, { before: sorted[i - 1], after: sorted[i + 1] }]));
+}
+
 /** Produces pixel geometry for the window. The drawing backend does no grouping, stacking or scaling. */
 export function buildScene(model: WorksheetModel, viewport: Viewport, state: SceneState = {}): Scene {
     const items: Primitive[] = [];
@@ -572,9 +578,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         }
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
         const areaOpacity = stack ? 0.85 : 0.5;
+        let neighbors: ReturnType<typeof areaNeighbors> | undefined;
         for (const { points, selected } of lines.values()) {
             type Point = typeof points[number];
             let vertices = points;
+            // Each populated area run tapers to zero at its immediate neighbours.
+            // When that is less work than scanning the whole axis, share one index
+            // across all sparse series. Lines still need every point of their stroke.
+            const sparse = isArea && levels && levels.size > 3 * points.length
+                ? neighbors ??= areaNeighbors(levels.keys()) : undefined;
             if (levels && lines.size > 1) {
                 const present = new Set<number>();
                 for (const point of points) {
@@ -586,7 +598,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 }
                 if (present.size < levels.size || points.some(p => p.missing)) {
                     vertices = [...points];
-                    for (const [order, pos] of levels) if (!present.has(order)) {
+                    const adjacent = sparse ? new Set<number>() : undefined;
+                    if (sparse && adjacent) for (const point of points) {
+                        if (point.missing) continue;
+                        const { before, after } = sparse.get(point.order)!;
+                        if (before !== undefined) adjacent.add(before);
+                        if (after !== undefined) adjacent.add(after);
+                    }
+                    for (const order of adjacent ?? levels.keys()) if (!present.has(order)) {
+                        const pos = levels.get(order)!;
                         vertices.push({ ...points[0], ...pos, bx: pos.x, by: pos.y, order, missing: false, size: NaN, alpha: NaN });
                     }
                 }
@@ -602,6 +622,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             let open: Point[] | undefined;
             for (const point of vertices) {
                 if (point.missing) { open = undefined; continue; }
+                if (sparse && open) {
+                    // Do not draw a diagonal stroke through the omitted, zero-thickness run.
+                    const previous = open[open.length - 1].order;
+                    if (point.order !== previous && point.order !== sparse.get(previous)!.after) open = undefined;
+                }
                 if (!open) segments.push(open = []);
                 open.push(point);
             }
