@@ -13,18 +13,22 @@ for (const include of [true, false]) {
         const bin = dialog.locator('[role=checkbox][title="1,2"]');
         const text = dialog.locator('[role=checkbox][title="[1,2]"]');
         const save = dialog.getByRole('button', { name: 'Confirm' });
+        const totals = (members: number) => dialog.getByText(`${members} items selected`, { exact: true }).locator('+ label');
         await expect(bin).toBeChecked();
         if (include) await dialog.getByRole('button', { name: 'Unselect All' }).click();
         await bin.click();
         await text.click();
+        await expect(totals(include ? 2 : 3)).toHaveText(include ? '3' : '4');
         await save.click();
         await expect(rows).toHaveCount(include ? 3 : 4);
 
         await openFilterDialog(page, host);
         await expect(bin).toBeChecked({ checked: include });
+        await expect(totals(include ? 2 : 3)).toHaveText(include ? '3' : '4');
         await bin.click();
         await expect(bin).toBeChecked({ checked: !include });
         await expect(text).toBeChecked({ checked: include });
+        await expect(totals(include ? 1 : 4)).toHaveText(include ? '1' : '6');
         await save.click();
         await expect(rows).toHaveCount(include ? 1 : 6);
         if (include) await expect(rows).toContainText('[1,2]');
