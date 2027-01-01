@@ -498,6 +498,17 @@ test('a viewer can read all fixes without a dead editor action', async ({ page }
     await expect.poll(() => status(page)).toBe('idle');
 });
 
+test('an embedded editor keeps excluded chart settings out of worksheet notes', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?no-config');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(chart => window.gw.load([chart]), { ...bars, format: { numberFormat: 'bad-pattern' } });
+    const warnings = page.getByTestId('worksheet-warnings');
+    await expect(warnings).toContainText('bad-pattern');
+    await warnings.getByRole('button', { name: /Details/ }).click();
+    await expect(warnings).toContainText('source chart');
+    await expect(warnings.getByRole('button', { name: 'Open chart settings' })).toHaveCount(0);
+});
+
 test('an expression-only chart explains disabled aggregation while cleared shelves remain blank', async ({ page }) => {
     const expression: ChartRequest = { name: 'Margin', renderer: 'native', rows: ['f_ratio'], aggregate: false };
     await open(page, [expression]);

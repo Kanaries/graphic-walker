@@ -249,7 +249,7 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
                                                     >
                                                         {computation && (
                                                             <ReactiveRenderer
-                                                                onOpenChartSettings={restore => {
+                                                                onOpenChartSettings={toolbar?.exclude?.includes('config') ? undefined : restore => {
                                                                     returnToChart.current = restore;
                                                                     vizStore.setShowVisualConfigPanel(true);
                                                                 }}

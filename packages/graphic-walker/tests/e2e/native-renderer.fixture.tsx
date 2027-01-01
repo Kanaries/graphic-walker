@@ -321,6 +321,7 @@ function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelS
         ) : (
             <Component
                 key={defaultRenderer}
+                {...(params.has('no-config') && { toolbar: { exclude: ['config'] } })}
                 keepAlive={params.has('keepAlive') ? 'renderer-host' : undefined}
                 ref={hostRef}
                 storeRef={storeRef}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Worksheet, WorksheetValidationError, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Computation, type QueryPayload, type Theme, type WorksheetHandle, type WorksheetWarning } from '@kanaries/worksheet-renderer';
 import type { IChart } from '../../interfaces';
 import type { NativeRendererProps, NativeUnsupported } from '../nativeTypes';
@@ -145,12 +145,12 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, chann
         };
     }, [surface, colors]);
     const [{ height, exportSize }, setSize] = useState({ height: initialHeight, exportSize: { width: 0, height: initialHeight } });
-    useEffect(() => {
+    useLayoutEffect(() => {
         const element = host.current!, box = frame.current!, available = ruler.current!;
         // Only the on-screen worksheet shares its available space with the notices. The image fills
         // the frame's content box regardless of their presence, expansion or language.
         const minHeight = fill ? 60 : 160;
-        const observer = new ResizeObserver(() => {
+        const measure = () => {
             // In a content-sized host a percentage height on an empty element
             // resolves to zero. Keep the export budget stable when notes wrap,
             // while the actual sheet can still shrink to a few member rows.
@@ -161,7 +161,10 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, chann
             const width = element.offsetWidth;
             setSize(prev => prev.height === height && prev.exportSize.height === fullHeight && prev.exportSize.width === width
                 ? prev : { height, exportSize: { width, height: fullHeight } });
-        });
+        };
+        // List exports may read a freshly mounted chart before the first resize notification.
+        measure();
+        const observer = new ResizeObserver(measure);
         observer.observe(element);
         observer.observe(box);
         observer.observe(available);
