@@ -40,7 +40,7 @@ export function resultTables(plan: Plan, results: Map<string, Row[]>): ResultTab
 }
 
 const cell = (value: unknown): string => {
-    const text = value == null ? '' : value instanceof Date ? value.toISOString() : isRange(value) ? value.join(' – ') : String(value);
+    const text = value == null ? '' : value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString() : isRange(value) ? value.join(' – ') : String(value);
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 /** Comma-separated text with a header line. Values are written as stored; a bin is written as its two bounds. */

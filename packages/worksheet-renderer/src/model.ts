@@ -1,11 +1,12 @@
+import { colorValue } from './color';
 import { polarOrder } from './angle';
 import { placeArcs } from './polar';
 import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
-import { memberLabel, periodEnd, positionValue, timeScale } from './time';
-import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
+import { memberLabel, periodEnd, positionValue, rankingValue, timeScale } from './time';
+import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
 import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type MarkQuery, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Selection, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
@@ -205,7 +206,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         return `${member}|${at}`;
     };
     const valueOf = (item: CellItem) => {
-        if ((plan.spec.mark === 'bar' || plan.spec.mark === 'area' || endpoint) && along && !Number.isFinite(positionValue(along, item.record))) return NaN;
+        if (along && !Number.isFinite(positionValue(along, item.record))) return NaN;
         return measure ? positionValue(measure, item.record) : 0;
     };
     if (mode === 'normalize' || mode === 'center') {
@@ -250,6 +251,33 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     return marks;
 }
 
+// Tally a field once across its facets. Box plots discard bad observations
+// before computing a summary, so their counts start before the marks exist.
+interface AxisCounts {
+    field: string;
+    label: string;
+    time: boolean;
+    hasValue: boolean;
+    missing: number;
+    invalid: number;
+    example?: unknown;
+}
+function countsFor(omissions: Map<string, AxisCounts>, f: FieldInstance): AxisCounts {
+    let counts = omissions.get(f.id);
+    if (!counts) {
+        counts = { field: f.field, label: f.label, time: f.scale === 'time', hasValue: false, missing: 0, invalid: 0 };
+        omissions.set(f.id, counts);
+    }
+    return counts;
+}
+function omit(counts: AxisCounts, raw: unknown) {
+    if (raw == null || (typeof raw === 'string' && !raw.trim()) || (typeof raw === 'number' && !Number.isFinite(raw))) counts.missing++;
+    else {
+        counts.invalid++;
+        counts.example ??= raw;
+    }
+}
+
 function scaleGrouping(layout: AxisLayout, plan: Plan) {
     const set = plan.spec.scaleScope;
     const scope = (typeof set === 'object' ? set[layout.axis === 'column' ? 'columns' : 'rows'] : set) ?? 'shared';
@@ -264,7 +292,7 @@ function scaleGrouping(layout: AxisLayout, plan: Plan) {
 // range uses the full facet intersection as its identity, including for zoom.
 // The ranges are read from the records once. What comes back places the ticks for the sizes the
 // slots have at that moment, and is called again whenever the slots are resized.
-function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], zoom?: Zoom, source?: AxisLayout): () => void {
+function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, warnings: WorksheetWarning[], omissions: Map<string, AxisCounts>, zoom?: Zoom, source?: AxisLayout, imageCell = false): () => void {
     const { local, keyOf } = scaleGrouping(layout, plan);
     const inherited = !local && source ? new Map(source.leaves.map(leaf => [leaf.scale?.key, leaf.scale])) : undefined;
     const slot = axis === 'x' ? 'xAxis' : 'yAxis';
@@ -293,6 +321,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const key = local ? pane.id : keyOf(leaf);
         if (local) targets.push({ leaf, key, pane });
         const time = f.scale === 'time';
+        const counts = countsFor(omissions, f);
         const bin = f.scale === 'bin';
         const log = !time && options?.type === 'log' ? logs.get(key) ?? {
             field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
@@ -302,6 +331,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const shares = stackMode(plan, x, y) === 'normalize';
         const endpoint = normalizedAxis(plan.spec, x, y);
         const carriesValue = (endpoint ?? valueAxis(plan.spec.mark, x, y)) === axis;
+        // A known position preserves a line gap or the spacing of an interval with no length.
+        const keepPosition = plan.spec.mark === 'line' && !endpoint ? lineOrderAxis(x, y) === axis
+            : plan.spec.mark === 'trail' ? axis === 'x' : (bars || plan.spec.mark === 'area' || endpoint) && !carriesValue;
         const other = axis === 'x' ? y : x;
         const dateSpan = time && other?.display === 'continuous' && (other.scale === 'time' || other.scale === 'bin');
         // A date opposite a date or bin spans from the domain minimum. A date that positions individual
@@ -320,22 +352,20 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if ((bin && !isBin(raw)) || (other?.scale === 'bin' && !isBin(mark.record[other.field]))) continue;
             // Summary timestamps have already been shifted to the display time zone.
             const value = mark.box && carriesValue ? mark.box.median : positionValue(f, mark.record);
-            // A number that is not finite, such as the logarithm of zero, is a missing value and leaves no mark.
-            // Anything that is not a number at all means the field is not continuous, which is the caller's mistake.
-            if (!bin && raw != null && (time ? Number.isNaN(value) : typeof raw !== 'number')) {
-                throw new Error(time ? `Time field ${f.label} returned a value that is not a date: ${String(raw)}`
-                    : `Continuous field ${f.label} returned a value that is not a number: ${String(raw)}`);
+            if (!Number.isFinite(value)) {
+                omit(counts, raw);
+                continue;
             }
+            counts.hasValue = true;
+            if (!Number.isFinite(mark.end) && !keepPosition) continue;
             const crossesZero = bin && log && raw[0] < 0 && raw[1] > 0;
-            if (Number.isFinite(value)) {
-                distinct?.add(value);
-                if (period) {
-                    const end = periodEnd(value, period);
-                    if (Number.isFinite(end)) extent[1] = Math.max(extent[1], end);
-                }
-                // Count real values only. The zero where a bar starts is not an omitted record.
-                if (log && !crossesZero) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
+            distinct?.add(value);
+            if (period) {
+                const end = periodEnd(value, period);
+                if (Number.isFinite(end)) extent[1] = Math.max(extent[1], end);
             }
+            // Count real values only. The zero where a bar starts is not an omitted record.
+            if (log && !crossesZero) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             // Zero cannot be a log endpoint. Reserve a decade on each side the
             // interval reaches. A crossing bin can be shown on either signed axis.
             const edges = crossesZero ? [raw[0], raw[0] / 10, raw[1] / 10, raw[1]]
@@ -353,6 +383,17 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         if ((shares || endpoint) && carriesValue) shared.add(key);
         if (distinct) positions.set(key, distinct);
     }
+    const hasValue = [...omissions.values()].some(counts => counts.hasValue);
+    for (const { field, label, time, missing, invalid, example } of omissions.values()) {
+        // Validate the whole shelf once. An exported cell may contain only the
+        // empty measure of an otherwise usable sheet.
+        if (!imageCell && !hasValue && invalid) {
+            throw new Error(time ? `Time field ${label} returned a value that is not a date: ${String(example)}`
+                : `Continuous field ${label} returned a value that is not a number: ${String(example)}`);
+        }
+        if (missing) warnings.push({ code: 'axis-value-omitted', axis, field, label, reason: 'missing', count: missing });
+        if (invalid) warnings.push({ code: 'axis-value-omitted', axis, field, label, reason: time ? 'invalid-date' : 'invalid-number', count: invalid });
+    }
     for (const [key, log] of logs) {
         // A maximum at or below zero excludes positives. A negative minimum alone
         // does not: mixed data and other measures sharing the shelf still prefer positives.
@@ -367,6 +408,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     return () => { for (const { leaf, key, pane } of targets) {
         const time = leaf.branch.position!.scale === 'time';
         let [min, max] = extents.get(key) ?? [0, 1];
+        const empty = (time && min > max) || omissions.get(leaf.branch.position!.id)?.hasValue === false;
         if (min > max) [min, max] = time ? [0, 86_400_000] : [0, 1];
         // Equal input values produce one zero-width interval. Leave room around its position.
         if (leaf.branch.position!.scale === 'bin' && min === max) {
@@ -436,6 +478,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
         const make = (gap: number, least = 2) => {
+            // Keep usable panes and their scales, but do not label a fallback range as real data.
+            if (empty && !(hasMin && hasMax)) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
             const scale = time ? timeScale(min, max, pixels, gap, format, leaf.branch.position!.timeUnit) : tickScale(min, max, pixels, gap, least);
             if (type === 'log') scale.ticks = logTicks(min, max, Math.max(2, Math.floor(pixels / gap))) ?? scale.ticks;
             if (!time) scale.labels = shared.has(key) ? scale.ticks.map(format.share) : format.ticks(scale.ticks);
@@ -589,24 +633,28 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
 /** Ranges that replace what the data asks for, by the key of the axis scale. */
 export type Zoom = Readonly<Record<string, readonly [number, number]>>;
 
-export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel }, formats?: Formats, zoom?: Zoom): WorksheetModel {
+export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel; imageCell?: boolean }, formats?: Formats, zoom?: Zoom): WorksheetModel {
     const { spec } = plan;
     setFont(target?.font);
     const format = resolveFormats(formats);
     const rowDrafts = new Map<string, LeafDraft>();
     const columnDrafts = new Map<string, LeafDraft>();
     const cells = new Map<string, { row: string; column: string; items: CellItem[] }>();
+    const omissions = { x: new Map<string, AxisCounts>(), y: new Map<string, AxisCounts>() };
     // Text with no position reads as a list. Give each result a line in query order
     // without adding a field to the query, headers or selection predicates.
     const list = spec.mark === 'text' && spec.rows.kind === 'empty' && spec.columns.kind === 'empty';
     for (const binding of plan.bindings) {
         const x = binding.column.position, y = binding.row.position;
-        const observation = spec.mark === 'boxplot' ? (valueAxis(spec.mark, x, y) === 'x' ? x : y) : undefined;
-        const group = observation === x ? y : x;
+        const boxX = spec.mark === 'boxplot' && x?.display === 'continuous' ? x : undefined;
+        const boxY = spec.mark === 'boxplot' && y?.display === 'continuous' ? y : undefined;
         for (const record of results.get(binding.taskId) ?? []) {
             // Filter before collecting either local or shared slots. An empty distribution takes no space.
-            if (observation && (!Number.isFinite(positionValue(observation, record)) ||
-                (group?.display === 'continuous' && !Number.isFinite(positionValue(group, record))))) {
+            const badX = boxX && !Number.isFinite(positionValue(boxX, record));
+            const badY = boxY && !Number.isFinite(positionValue(boxY, record));
+            if (badX || badY) {
+                if (badX) omit(countsFor(omissions.x, boxX), record[resultKey(boxX)]);
+                if (badY) omit(countsFor(omissions.y, boxY), record[resultKey(boxY)]);
                 // Keep a repeated measure's axis and title even if its distribution is empty.
                 // Do not introduce an empty category, pane, legend entry or mark.
                 if (x?.display === 'continuous' && plan.columns.length > 1) {
@@ -635,13 +683,14 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         .map(([id, order]) => [id, new Map((order as Value[]).map((value, index) => [valueKey(value), index]))]));
     // Values that order members by a measure, per field and per parent path.
     const parentKey = (id: string, parent: { instanceId: string; value: Value }[]) => JSON.stringify([id, parent.map(p => [p.instanceId, typed(p.value)])]);
-    const measured = new Map<string, Map<string, number>>();
+    const measured = new Map<string, Map<string, number | bigint>>();
     for (const ranking of plan.rankings) for (const record of results.get(ranking.taskId) ?? []) {
         const key = parentKey(ranking.instanceId, ranking.parents.map(p => ({ instanceId: p.id, value: record[p.field] as Value })));
-        const raw = record[resultKey(ranking.by)];
+        const value = rankingValue(record[resultKey(ranking.by)], positionValue(ranking.by, record));
+        if (value === undefined) continue;
         let values = measured.get(key);
         if (!values) measured.set(key, values = new Map());
-        if (typeof raw === 'number' && Number.isFinite(raw)) values.set(valueKey(record[spec.instances[ranking.instanceId].field]), raw);
+        values.set(valueKey(record[spec.instances[ranking.instanceId].field]), value);
     }
     const byMeasure = new Map(plan.rankings.map(r => [r.instanceId, r.direction === 'descending' ? -1 : 1]));
     const compare: MemberCompare = (id, a, b, parent) => {
@@ -651,7 +700,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             const va = values?.get(valueKey(a)), vb = values?.get(valueKey(b));
             // A member without a value comes last whichever way the rest runs. Equal values fall back to value order.
             if (va === undefined || vb === undefined) return va !== undefined ? -1 : vb !== undefined ? 1 : compareValue(a, b);
-            return (va - vb) * sign || compareValue(a, b);
+            return va < vb ? -sign : va > vb ? sign : compareValue(a, b);
         }
         const order = spec.order?.[id];
         const rank = ranks.get(id);
@@ -716,14 +765,14 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         for (const span of spans) {
             if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
             else {
-                const raw = record[resultKey(span.field)];
-                if (typeof raw === 'number' && Number.isFinite(raw)) { span.domain[0] = Math.min(span.domain[0], raw); span.domain[1] = Math.max(span.domain[1], raw); }
+                const value = positionValue(span.field, record);
+                if (Number.isFinite(value)) { span.domain[0] = Math.min(span.domain[0], value); span.domain[1] = Math.max(span.domain[1], value); }
             }
         }
         if (color?.display === 'discrete') colors.set(valueKey(record[color.field]), record[color.field]);
         if (color?.display === 'continuous') {
-            const raw = record[resultKey(color)];
-            if (raw != null && Number.isFinite(Number(raw))) { extent[0] = Math.min(extent[0], Number(raw)); extent[1] = Math.max(extent[1], Number(raw)); }
+            const value = colorValue(color, record);
+            if (Number.isFinite(value)) { extent[0] = Math.min(extent[0], value); extent[1] = Math.max(extent[1], value); }
         }
     }
     const palette = source?.colors ?? [...colors.values()].sort(spec.mark === 'arc' && color ? (a, b) => polarOrder(color, a, b) : compareValue);
@@ -784,8 +833,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         }
     }
     const warnings: WorksheetWarning[] = [];
-    const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, zoom, source?.columns);
-    const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, zoom, source?.rows);
+    const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom, source?.columns, target?.imageCell);
+    const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom, source?.rows, target?.imageCell);
     const scales = () => { scaleColumns(); scaleRows(); };
     scales();
     // A color range comes from the complete result, like an axis range.
@@ -801,8 +850,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
             const own: [number, number] = [Infinity, -Infinity];
             for (const record of pane.records) {
                 if (binned && missingBin(record, pane.row.branch, pane.column.branch)) continue;
-                const raw = record[resultKey(field)];
-                if (typeof raw === 'number' && Number.isFinite(raw)) { own[0] = Math.min(own[0], raw); own[1] = Math.max(own[1], raw); }
+                const value = channel === 'color' ? colorValue(field, record) : positionValue(field, record);
+                if (Number.isFinite(value)) { own[0] = Math.min(own[0], value); own[1] = Math.max(own[1], value); }
             }
             const range = continuousRange(own, spec.scales[channel], channel === 'size' && field.scale !== 'time').domain;
             if (range) (pane.domains ??= {})[channel] = range;

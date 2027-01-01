@@ -141,6 +141,9 @@ function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onE
                     for (const warning of warnings) {
                         if (warning.code === 'log-axis-omitted') {
                             console.info(`[worksheet renderer] The logarithmic ${warning.axis} axis for ${warning.label} omitted ${warning.count} ${warning.reason} value${warning.count === 1 ? '' : 's'}.`);
+                        } else {
+                            const reason = { missing: 'missing', 'invalid-number': 'invalid numeric', 'invalid-date': 'invalid date' }[warning.reason];
+                            console.info(`[worksheet renderer] The ${warning.axis} axis for ${warning.label} omitted ${warning.count} ${reason} value${warning.count === 1 ? '' : 's'}.`);
                         }
                     }
                 }}
