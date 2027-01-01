@@ -49,6 +49,15 @@ for (const geom of ['bar', 'area'] as const) {
         }
     });
 
+    test.each([false, true])(`${geom} groups repeated continuous dimensions when aggregation is on, transposed = %s`, async horizontal => {
+        const axes = horizontal ? { columns: [index], rows: [date] } : { columns: [date], rows: [index] };
+        const c = chart(axes, { geoms: [geom], defaultAggregated: true });
+        const row = { X: 10, Date: '2024-01-01' };
+        const { model, sent } = await drawn(c, [row, row]);
+        expect(sent[0].workflow).toContainEqual({ type: 'view', query: [{ op: 'aggregate', groupBy: ['Date', 'X'], measures: [] }] });
+        expect(model.panes[0].marks.map(m => m.end)).toEqual([10]);
+    });
+
     test.each([false, true])(`${geom} uses Y for the length with two numbers, aggregate X = %s`, async aggregate => {
         const axes = aggregate ? { columns: [sales], rows: [index] } : { columns: [index], rows: [sales] };
         const c = chart(axes, { geoms: [geom], defaultAggregated: aggregate });
