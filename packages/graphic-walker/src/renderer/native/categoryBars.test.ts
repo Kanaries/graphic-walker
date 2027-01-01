@@ -49,3 +49,29 @@ test('categorical bars keep sparse cells empty and use channel values without ad
     expect(new Set(bars.map(p => p.width)).size).toBe(3);
     expect(bars.every(p => p.tooltip!.includes('sum(Sales)'))).toBe(true);
 });
+
+test('a size range affects only category bands and leaves the smaller mark clickable', async () => {
+    const c = chart({ columns: [category], size: [mea('Sales')], color: [region] }, { geoms: ['bar'] },
+        { scale: { size: { rangeMin: 5, rangeMax: 100 } } });
+    const { model, csv } = await drawn(c, [{ Cat: 'A', Region: 'East', Sales: 0 }, { Cat: 'A', Region: 'West', Sales: 9 }]);
+    const viewport = { x: 0, y: 0, width: model.width, height: model.height };
+    const bars = buildScene(model, viewport).items.filter(p => p.selection);
+    expect(bars.map(p => p.selection!.values.Region)).toEqual(['West', 'East']);
+    expect(bars.map(p => p.width)).toEqual([model.columns.leaves[0].size, 5]);
+    expect(bars.every(p => p.height === model.rows.leaves[0].size)).toBe(true);
+    expect(csv[0].split('\n').slice(1)).toEqual(['A,East,0', 'A,West,9']);
+    const selected = buildScene(model, viewport, { selected: new Set([bars[1].selection!.id]) }).items.filter(p => p.selection);
+    expect(selected[0].opacity).toBeLessThan(selected[1].opacity ?? 1);
+});
+
+test('faceted bars keep their label, source fields and exact sparse intersection', async () => {
+    const c = chart({ columns: [dim('Group'), category], rows: [region], text: [mea('Sales')] }, { geoms: ['bar'] });
+    const { model } = await drawn(c, orders.slice(1).map((order, i) => ({ ...order, Group: i < 2 ? 'X' : 'Y' })));
+    const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+    const bars = items.filter(p => p.selection);
+    expect(model.panes).toHaveLength(2);
+    expect(bars.map(p => p.selection!.values).map(r => [r.Group, r.Cat, r.Region])).toEqual([
+        ['X', 'B', 'East'], ['X', 'C', 'East'], ['Y', 'A', 'West'], ['Y', 'B', 'West'], ['Y', 'C', 'West'],
+    ]);
+    expect(items.filter(p => p.layer === 'body' && p.kind === 'text').map(p => p.text)).toEqual(['20', '30', '10', '20', '30']);
+});
