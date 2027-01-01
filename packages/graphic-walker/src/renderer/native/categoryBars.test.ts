@@ -75,3 +75,40 @@ test('faceted bars keep their label, source fields and exact sparse intersection
     ]);
     expect(items.filter(p => p.layer === 'body' && p.kind === 'text').map(p => p.text)).toEqual(['20', '30', '10', '20', '30']);
 });
+
+test.each([false, true])('the visible label belongs to the topmost bar, sized = %s', async sized => {
+    const c = chart({ columns: [category], text: [mea('Sales')], color: [region], size: sized ? [mea('Sales')] : [] }, { geoms: ['bar'] });
+    const { model } = await drawn(c, [{ Cat: 'A', Region: 'East', Sales: 10 }, { Cat: 'A', Region: 'West', Sales: 20 }]);
+    const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+    const front = items.filter(p => p.selection).at(-1)!;
+    const text = items.filter(p => p.layer === 'body' && p.kind === 'text').map(p => p.text);
+    expect(text).toEqual([sized ? '10' : '20']);
+    expect(front.tooltip).toContain('sum(Sales): ' + text[0]);
+    expect(front.selection!.values.Region).toBe(sized ? 'East' : 'West');
+});
+
+test('a label that cannot fit cannot expose the label of the bar behind it', async () => {
+    const c = chart({ columns: [category], text: [mea('Sales')], color: [region], size: [mea('Size')] }, { geoms: ['bar'] },
+        { scale: { size: { rangeMin: 0, rangeMax: 100 } } });
+    const { model } = await drawn(c, [{ Cat: 'A', Region: 'East', Sales: 12345678, Size: 60 }, { Cat: 'A', Region: 'West', Sales: 20, Size: 100 }]);
+    const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+    expect(items.filter(p => p.selection).map(p => p.width)).toEqual([40, 24]);
+    expect(items.filter(p => p.layer === 'body' && p.kind === 'text')).toHaveLength(0);
+});
+
+test.each([true, false])('category vs date marks use the timestamp as a position, transposed = %s', async transpose => {
+    const date = { ...dim('Date'), semanticType: 'temporal' as const, offset: 0 };
+    const axes = transpose ? { columns: [date], rows: [category] } : { columns: [category], rows: [date] };
+    for (const stack of ['stack', 'normalize', 'center'] as const) {
+        const { model } = await drawn(chart(axes, { geoms: ['bar'], timezoneDisplayOffset: 0 }, { stack }),
+            ['2024-01-01', '2024-02-01'].map(Date => ({ Cat: 'A', Date })));
+        const bars = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }).items.filter(p => p.selection);
+        expect(bars).toHaveLength(2);
+        expect(bars.map(p => transpose ? p.width : p.height)).toEqual([5, 5]);
+        const domain = transpose ? model.panes[0].xDomain : model.panes[0].yDomain;
+        expect(domain[0]).toBeGreaterThan(Date.parse('2023-01-01'));
+        expect(domain[1]).toBeLessThan(Date.parse('2025-01-01'));
+        expect(bars[0].tooltip).toContain('Jan 1, 2024');
+        expect(bars[1].tooltip).toContain('Feb 1, 2024');
+    }
+});
