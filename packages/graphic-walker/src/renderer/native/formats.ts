@@ -1,6 +1,7 @@
 import { format as numberFormat } from 'd3-format';
 import { timeFormatLocale, type TimeLocaleDefinition } from 'd3-time-format';
 import type { Formats, Words } from '@kanaries/worksheet-renderer';
+import type { ChartWarning } from './warnings';
 import type { IVisualLayout } from '../../interfaces';
 import { getVegaTimeFormatRules } from '../../vis/temporalFormat';
 
@@ -26,14 +27,17 @@ const words: Record<string, Partial<Words>> = {
  * The settings are d3 format strings, as for the editor's other renderers. A string d3 cannot
  * read is reported and left out, so the chart keeps its standard format instead of failing.
  */
-export function chartFormats(format: IVisualLayout['format'], locale: string): { formats: Formats; problems: string[] } {
+export function chartFormats(format: IVisualLayout['format'], locale: string): { formats: Formats; problems: string[]; warnings: ChartWarning[] } {
     const problems: string[] = [];
-    const attempt = <T>(name: string, specifier: string | undefined, make: (specifier: string) => (value: T) => string) => {
+    const warnings: ChartWarning[] = [];
+    const attempt = <T>(name: string, key: keyof IVisualLayout['format'], make: (specifier: string) => (value: T) => string) => {
+        const specifier = format?.[key];
         if (!specifier) return undefined;
         try {
             const made = make(specifier);
             return (value: T) => made(value);
         } catch (error) {
+            warnings.push({ key: 'format', format: key, value: specifier });
             problems.push(`The ${name} "${specifier}" is not a format d3 can read: ${error instanceof Error ? error.message : String(error)}`);
             return undefined;
         }
@@ -43,12 +47,12 @@ export function chartFormats(format: IVisualLayout['format'], locale: string): {
     return {
         formats: {
             locale,
-            number: attempt<number>('number format', format?.numberFormat, numberFormat),
-            share: attempt<number>('normalized number format', format?.normalizedNumberFormat, numberFormat),
-            time: attempt<number>('time format', format?.timeFormat, (specifier) => { const made = dates.utcFormat(specifier); return (ms) => made(new Date(ms)); }),
+            number: attempt<number>('number format', 'numberFormat', numberFormat),
+            share: attempt<number>('normalized number format', 'normalizedNumberFormat', numberFormat),
+            time: attempt<number>('time format', 'timeFormat', (specifier) => { const made = dates.utcFormat(specifier); return (ms) => made(new Date(ms)); }),
             timeTicks: true,
             words: words[locale.split('-')[0]],
         },
-        problems,
+        problems, warnings,
     };
 }

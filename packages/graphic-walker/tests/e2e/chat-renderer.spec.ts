@@ -194,3 +194,17 @@ test('a chat preview and its editor use the same host color scale', async ({ pag
     await expect(bars.first()).toHaveCSS('fill', 'rgb(17, 68, 102)');
     await expect(bars.last()).toHaveCSS('fill', 'rgb(187, 102, 34)');
 });
+
+test('a preview with an unused field explains the correction without exposing controls for the active chart', async ({ page }) => {
+    await ask(page, 'native&chatWarning');
+    const warnings = page.getByTestId('worksheet-warnings');
+    await expect(sheet(page)).toBeVisible();
+    await expect(warnings.getByRole('status')).toContainText('Cost');
+    await warnings.getByRole('button', { name: /Details/ }).press('Enter');
+    await expect(warnings).toContainText('source chart');
+    await expect(warnings.getByRole('button', { name: 'Open chart settings' })).toHaveCount(0);
+    await editor(page).click();
+    await expect(warnings.getByRole('button', { name: /Details/ })).toBeVisible();
+    await warnings.getByRole('button', { name: /Details/ }).press('Enter');
+    await expect(warnings.getByRole('button', { name: 'Open chart settings' })).toBeVisible();
+});

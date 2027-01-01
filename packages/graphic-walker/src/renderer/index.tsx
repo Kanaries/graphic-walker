@@ -46,6 +46,7 @@ interface RendererProps {
     scales?: IChannelScales;
     csvRef?: React.RefObject<{ download: () => void }>;
     overrideSize?: IVisualLayout['size'];
+    onOpenChartSettings?: (restoreFocus: () => void) => void;
 }
 /**
  * Renderer of GraphicWalker editor.
@@ -339,7 +340,9 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
     const size = props.overrideSize ?? chart.layout.size;
     const sheet = (
         <Native
+            key={chart.visId}
             {...worksheet}
+            onOpenChartSettings={props.onOpenChartSettings}
             colorScale={props.scales?.color}
             channelScales={props.scales}
             locale={i18n.language}

@@ -125,7 +125,7 @@ function useScale(defaultMin: number, defaultMax: number) {
     };
 }
 
-const VisualConfigPanel: React.FC = () => {
+const VisualConfigPanel: React.FC<{ onCloseAutoFocus?: (event: Event) => void }> = ({ onCloseAutoFocus }) => {
     const vizStore = useVizStore();
     const { layout, showVisualConfigPanel, config } = vizStore;
     const { visId } = vizStore.currentVis;
@@ -230,6 +230,7 @@ const VisualConfigPanel: React.FC = () => {
             }}
         >
             <DialogNormalContent
+                onCloseAutoFocus={onCloseAutoFocus}
                 className="p-0"
                 onClick={() => {
                     setDisplayColorPicker(false);

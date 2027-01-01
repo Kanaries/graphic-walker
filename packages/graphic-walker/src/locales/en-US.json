@@ -166,6 +166,7 @@
             "missing_expression": "{{field}} is an aggregate expression, but the dataset has no expression for it.",
             "expression_dimension": "{{field}} is an aggregate expression. Each group has one value, so use it as a measure.",
             "aggregation": "{{field}} uses the aggregation \"{{aggregate}}\", which is not supported yet.",
+            "aggregation_required": "{{fields}} requires aggregation. Turn on aggregation or choose a field with a value for each row.",
             "aggregate_filter": "The filter on an aggregated value ({{fields}}) applies to groups of rows, and this chart is not drawn from those groups."
         },
         "failed_title": "The chart could not be drawn",
@@ -176,6 +177,37 @@
         "levels_desc": "Drawing it would leave levels out, so nothing is drawn. The chart is kept as it is. Take dimensions off the shelf, or choose a renderer that nests them in the chart settings.",
         "shelf_rows": "Rows",
         "shelf_columns": "Columns"
+    },
+    "worksheet_warning": {
+        "title": "Chart notes",
+        "details": "Details ({{n}})",
+        "less": "Collapse",
+        "settings": "Open chart settings",
+        "host": "Make these changes in the source chart or its saved settings.",
+        "issues": {
+            "aggregation": "Aggregation is off. {{field}} on {{channel}} needs aggregated values. Turn on aggregation or remove the expression.",
+            "pie_axis": "Pie charts ignore measures on {{channel}}, including {{field}}. Move the measure to Angle.",
+            "size": "{{mark}} ignores {{field}} on Size. Use a scatter plot to show sizes or remove the Size field.",
+            "shape": "{{mark}} ignores {{field}} on Shape. Use a scatter plot with a dimension on Shape.",
+            "shape_measure": "Shape assigns symbols to distinct values of {{field}}. To show magnitude, move the measure to Size.",
+            "sort": "{{field}} is in value order. Add a measure to sort by that measure, or clear the sort.",
+            "scale_dimension": "The {{channel}} scale type and domain do not apply to the dimension {{field}}. Clear those settings or choose a measure.",
+            "scale": "Custom scale settings for {{channel}} are ignored. Remove the override in the saved chart or host app to use the default scale.",
+            "format": "{{format}} “{{value}}” is invalid. The default format is shown. Clear or correct the pattern in chart settings.",
+            "spacing": "The requested range for {{field}} on {{channel}} could not fit. {{n}} panes use automatic spacing. Adjust or remove the range in the saved chart or host app.",
+            "slots": "{{channel}} for {{field}} skipped {{n}} empty categories. Shorten the category list or filter the facets.",
+            "export_limit": "{{channel}} for {{field}} includes {{n}} empty categories. Remove unused categories to fit the {{value}} export limit.",
+            "log": "The logarithmic {{channel}} for {{field}} omitted {{reason}} ({{n}}). Choose a linear scale or filter out these values.",
+            "value": "{{channel}} for {{field}} omitted {{reason}} ({{n}}). Correct these values in the source data or exclude them with a filter."
+        },
+        "reasons": {
+            "zero": "zero values",
+            "negative": "negative values",
+            "positive": "positive values",
+            "missing": "missing values",
+            "invalid-number": "invalid numbers",
+            "invalid-date": "invalid dates"
+        }
     },
     "geo_notice": {
         "no_data_title": "This map has no shapes yet",
