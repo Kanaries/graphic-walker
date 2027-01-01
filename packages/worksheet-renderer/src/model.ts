@@ -1,4 +1,5 @@
 import { colorValue } from './color';
+import { binTextMinimum } from './text';
 import { polarOrder } from './angle';
 import { placeArcs } from './polar';
 import { compareCategory, compareValue, isBin, pathKey, typed, valueKey } from './keys';
@@ -1038,6 +1039,18 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         return next;
     };
     let frame = measure();
+    const textMinimum = spec.mark === 'text' && binned ? binTextMinimum(spec, panes, columns, rows, format, channels.size, {
+        x: frame.left + fullWidth, y: frame.top + frame.bottom, legendHeight, target,
+    }) : undefined;
+    if (textMinimum) {
+        // Filled and stretched sheets can scroll once neighbouring text stops fitting.
+        floors.column = Math.max(floors.column, textMinimum.column);
+        floors.row = Math.max(floors.row, textMinimum.row);
+        resizeAxis(columns, leaf => Math.max(leaf.size, textMinimum.column));
+        resizeAxis(rows, leaf => Math.max(leaf.size, textMinimum.row));
+        scales();
+        frame = measure();
+    }
     // Keep room for the marks when long labels need a horizontally scrolling legend.
     const plotWidth = (width: number) => width - frame.left - (width - frame.left - frame.right < metrics.slotMinWidth ? 0 : frame.right);
     const fitWidth = target && (spec.fit === 'width' || spec.fit === 'both') && columns.size > 0;
@@ -1045,8 +1058,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     // Header and axis sizes depend on the steps and the steps on what the headers leave over.
     // Two rounds settle it; the frame of the first round is kept so the second fits it exactly.
     if (fitWidth || fitHeight) for (let round = 0; round < 2; round++) {
-        if (fitWidth) fitAxis(columns, plotWidth(target!.width));
-        if (fitHeight) fitAxis(rows, target!.height - frame.top - frame.bottom);
+        if (fitWidth) fitAxis(columns, plotWidth(target!.width), textMinimum?.column);
+        if (fitHeight) fitAxis(rows, target!.height - frame.top - frame.bottom, textMinimum?.row);
         scales();
         if (round === 0) frame = measure();
     }

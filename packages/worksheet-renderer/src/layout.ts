@@ -215,6 +215,10 @@ export function buildAxis(axis: 'row' | 'column', drafts: Iterable<LeafDraft>, c
     return { axis, leaves, groups, levels, captions, size: offset };
 }
 
+// Image and scroll bounds for explicit output ranges. A range must not turn
+// an otherwise exportable sheet into a multi-gigapixel surface.
+export const imageLimits = { side: 16_000, area: 64_000_000, vectorArea: 100_000_000, minScale: .25 };
+
 /** Gives every leaf the size `sizeOf` returns and moves the leaves and groups after it along. */
 export function resizeAxis(layout: AxisLayout, sizeOf: (leaf: AxisLeaf) => number) {
     let offset = 0;
@@ -235,7 +239,7 @@ function gaps(layout: AxisLayout) {
     return Math.max(0, layout.groups.length - 1) * (layout.gap ?? 0);
 }
 /** Fit the leaves proportionally, keeping the room for local tick labels fixed. */
-export function fitAxis(layout: AxisLayout, room: number) {
+export function fitAxis(layout: AxisLayout, room: number, minimum = 0) {
     const fixed = gaps(layout);
     const factor = Math.max(1, room - fixed) / (layout.size - fixed);
     // A row of independent axes can need more space for labels than the whole target.
@@ -243,7 +247,7 @@ export function fitAxis(layout: AxisLayout, room: number) {
     const squeezed = fixed > 0 && layout.leaves.some(leaf =>
         leaf.size * factor < (leaf.kind === 'continuous' ? metrics.scalePadStart + metrics.scalePadEnd + 1 : 1));
     const floor = layout.axis === 'column' ? metrics.slotMinWidth : metrics.slotMinHeight;
-    resizeAxis(layout, leaf => squeezed ? Math.max(leaf.kind === 'continuous' ? floor : 12, leaf.size * factor) : leaf.size * factor);
+    resizeAxis(layout, leaf => Math.max(minimum, squeezed ? leaf.kind === 'continuous' ? floor : 12 : 0, leaf.size * factor));
 }
 /** What the axis measures with every continuous slot at `floor`: the least room it can be stretched into. */
 export function leastSize(layout: AxisLayout, floor: number): number {

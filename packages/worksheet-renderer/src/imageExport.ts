@@ -2,7 +2,7 @@ import type { LegendBlock } from './channels';
 import type { Theme } from './color';
 import { viewSpec } from './compiler';
 import type { Formats } from './formats';
-import { metrics, setFont, textWidth } from './layout';
+import { imageLimits, metrics, setFont, textWidth } from './layout';
 import { buildModel, legendWidth, type Zoom } from './model';
 import { buildScene } from './scene';
 import type { Row, WorksheetModel } from './types';
@@ -22,7 +22,7 @@ export interface WorksheetImageGrid {
 }
 
 // The canvas limits that hold across current browsers.
-const maxCanvasSide = 16_000, maxCanvasArea = 64_000_000, minScale = .25, vectorArea = 100_000_000;
+const { side: maxCanvasSide, area: maxCanvasArea, minScale, vectorArea } = imageLimits;
 const abbreviatedWidth = 1024, minLegendScale = .5;
 
 interface ImageLayout { width: number; height: number; legends?: LegendBlock[] }
