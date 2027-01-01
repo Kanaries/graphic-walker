@@ -269,7 +269,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // The editor's limit cuts the query result, after ordering it by the sort measure when a sort is on.
         limit: config.limit > 0 ? { rows: config.limit, ...ranked } : undefined,
         // The editor's switches are per direction: x is the axes along the columns, y the axes along the rows.
-        scaleScope: { columns: layout.resolve?.x ? 'independent' : 'shared', rows: layout.resolve?.y ? 'independent' : 'shared' },
+        scaleScope: { columns: layout.resolve?.x ? 'pane' : 'shared', rows: layout.resolve?.y ? 'pane' : 'shared' },
     };
     return result({ spec });
 }
