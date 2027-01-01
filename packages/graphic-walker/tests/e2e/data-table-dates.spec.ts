@@ -57,13 +57,20 @@ for (const engine of ['rows', 'columnar']) {
         const boxes = page.getByTestId('worksheet-scroll').locator('svg .mark-rect').nth(1).locator('path');
         await expect(boxes.first()).toBeAttached();
         await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
-        // West is a single date. Pick the larger box away from its median.
-        const box = await boxes.evaluateAll(paths => {
-            const rect = paths.map(p => p.getBoundingClientRect()).sort((a, b) => b.height - a.height)[0];
-            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 4 };
-        });
+        // A redraw can detach the paths after Playwright resolves the locator.
+        let box: { x: number; y: number } | null;
+        await expect.poll(async () => {
+            box = await boxes.evaluateAll(paths => {
+                if (!paths.length || paths.some(path => !path.isConnected)) return null;
+                // West is a single date. Pick the larger box away from its median.
+                const rect = paths.map(p => p.getBoundingClientRect()).sort((a, b) => b.height - a.height)[0];
+                if (!rect.width || !rect.height) return null;
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 4 };
+            });
+            return box;
+        }, { message: 'Expected an attached box with measurable geometry' }).not.toBeNull();
         const start = await page.evaluate(() => window.gw.queries().length);
-        await page.mouse.click(box.x, box.y);
+        await page.mouse.click(box!.x, box!.y);
         await page.getByText('View Data', { exact: true }).click();
         const dialog = page.getByRole('dialog');
         const dates = ['2023-12-31 16:00:00', '2024-01-01 16:00:00', '2024-01-02 16:00:00'];
