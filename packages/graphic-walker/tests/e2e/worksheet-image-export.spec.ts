@@ -2,6 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import type { ChartRequest } from './native-renderer.fixture';
 import { exportChartList } from './native-renderer.helpers';
 
+// Headless Chromium hides scrollbars by default, masking changes to a chart's available width.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
 async function open(page: Page, chart: ChartRequest, query = '') {
     await page.goto('/tests/e2e/native-renderer.html' + query);
     await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
@@ -167,3 +170,83 @@ for (const mode of ['fixed', 'full'] as const) {
         expect(png.images.every(c => c.image.width > 0 && c.image.height > 0)).toBe(true);
     });
 }
+
+for (const mode of ['fixed', 'full', 'auto'] as const) {
+    test(`${mode} image exports keep the chart size with notes closed, expanded or absent`, async ({ page }) => {
+        const chart: ChartRequest = {
+            name: 'Sales', renderer: 'native', geom: 'area', columns: ['Region'], rows: mode === 'full' ? measures : ['Sales'],
+            size: { mode, width: 560, height: 168 }, format: { numberFormat: 'invalid-pattern' }, color: ['Subcategory'],
+        };
+        // GraphicRenderer can be mounted without a container height. Its auto
+        // size must stay independent of how many lines the notes take.
+        await open(page, chart, mode === 'auto' ? '?viewer' : '');
+        const warnings = page.getByTestId('worksheet-warnings');
+        const scroll = page.getByTestId('worksheet-scroll');
+        // The fixed chart can fit its legend until the notes expand. Give the scrollbar
+        // a non-overlay width even on platforms that normally draw over the sheet.
+        await scroll.evaluate(el => {
+            const style = document.createElement('style');
+            style.textContent = '[data-testid=worksheet-scroll]::-webkit-scrollbar { width: 20px; }';
+            (el.getRootNode() as ShadowRoot).appendChild(style);
+        });
+        await page.evaluate(() => window.gw.setColorScale(() => {
+            document.body.dataset.paletteCalls = String(Number(document.body.dataset.paletteCalls ?? 0) + 1);
+            return { domain: ['a1', 'a2', 'b1'], range: ['#00aaaa', '#aa00aa', '#aabb00'] };
+        }));
+        const paletteCalls = () => page.evaluate(() => Number(document.body.dataset.paletteCalls));
+        await expect.poll(paletteCalls).toBeGreaterThan(0);
+        const dimensions = async () => {
+            const before = await paletteCalls();
+            const results: { width: number; height: number; cells: number[][] }[] = [];
+            for (const imageMode of ['svg', 'data-url'] as const) {
+                const result = await inspect(page, imageMode);
+                expect(result.extraQueries).toBe(0);
+                expect(result.images).toHaveLength(chart.rows!.length);
+                const { width, height } = result.combined;
+                expect(width).toBeGreaterThan(0);
+                expect(height).toBeGreaterThan(0);
+                results.push({ width, height, cells: result.images.map(i => [i.width, i.height, i.image.width, i.image.height]) });
+            }
+            expect(await paletteCalls()).toBe(before);
+            return results;
+        };
+        const visibleHeight = () => scroll.evaluate(el => el.clientHeight);
+        const original = await visibleHeight();
+        const collapsed = await dimensions();
+        await warnings.getByRole('button', { name: /Details/ }).press('Enter');
+        await expect(warnings.getByRole('button', { name: 'Collapse' })).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        expect(await dimensions()).toEqual(collapsed);
+        await expect.poll(visibleHeight).toBeLessThan(original);
+        await page.evaluate(c => window.gw.load([c]), { ...chart, format: {} });
+        await expect(warnings).toHaveCount(0);
+        await expect.poll(visibleHeight).toBeGreaterThan(original);
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        expect(await dimensions()).toEqual(collapsed);
+    });
+}
+
+test('legend links and format notes do not change the exported plot', async ({ page }) => {
+    await page.setViewportSize({ width: 200, height: 680 });
+    await page.goto('/tests/e2e/native-renderer.html?viewer');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    const chart: ChartRequest = {
+        name: 'Prices', renderer: 'native', geom: 'circle', columns: ['Region', 'Cost'], rows: ['Sales'],
+        color: ['Category'], resolve: { color: true }, size: { mode: 'auto', width: 200, height: 600 },
+    };
+    const load = async (format: ChartRequest['format']) => {
+        await page.evaluate(c => window.gw.load([c]), { ...chart, format });
+        await expect(page.getByTestId('worksheet-legend')).toBeVisible();
+        await expect(page.getByTestId('worksheet-warnings')).toHaveCount(format?.numberFormat ? 1 : 0);
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        return page.evaluate(async () => {
+            const result = await window.gw.host.exportChart();
+            const doc = new DOMParser().parseFromString(result.data, 'image/svg+xml');
+            return { height: doc.documentElement.getAttribute('height'), width: doc.documentElement.getAttribute('width'),
+                points: Array.from(doc.querySelectorAll('g.mark-symbol path'), p => p.getAttribute('transform')) };
+        });
+    };
+    const before = await load({ numberFormat: 'invalid-pattern' });
+    expect(before.points.length).toBeGreaterThan(0);
+    expect(await load({})).toEqual(before);
+});

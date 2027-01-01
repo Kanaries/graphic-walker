@@ -17,6 +17,8 @@ export interface ChartRequest {
     columns?: string[];
     color?: string[];
     sizeFields?: string[];
+    format?: IChart['layout']['format'];
+    pieFacets?: boolean;
     details?: string[];
     opacity?: string[];
     theta?: string[];
@@ -177,6 +179,11 @@ if (params.has('dates')) {
     dimensions.push(date);
     byId.set(date.fid, date);
     data.forEach((row, index) => { row.Date = Date.UTC(2024, index, 1); });
+    if (params.has('invalidValues')) {
+        data[0].Date = 'invalid';
+        data[1].Cost = null;
+        data[2].Cost = 'not a number';
+    }
     if (params.has('calendar-rect')) {
         const month = dimension('Month', {
             semanticType: 'temporal', timeUnit: 'month', computed: true,
@@ -236,7 +243,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
             limit: request.limit ?? emptyVisualConfig.limit,
             defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }),
+        layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.format && { format: request.format }), ...(request.pieFacets && { pieFacets: true }), ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }),
             ...(request.resolve && { resolve: { ...layout.resolve, ...request.resolve } }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
@@ -272,6 +279,7 @@ function chatResponse(): IChart | IVisSpec {
     const response = chartOf({
         name: 'Sales by region', rows: ['Region'], columns: ['Sales'], geom: 'bar',
         ...(params.has('palette') && { useSvg: true, color: ['Region'] }),
+        ...(params.has('chatWarning') && { geom: 'area', sizeFields: ['Cost'] }),
         renderer: chat === 'native' || chat === 'vega-lite' || chat === 'observable-plot' ? chat : undefined,
     }, 0);
     const encodings = { ...response.encodings, latitude: [], longitude: [] };
@@ -366,6 +374,7 @@ function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelS
             <Component
                 {...viewerSize}
                 key={defaultRenderer}
+                {...(params.has('no-config') && { toolbar: { exclude: ['config'] } })}
                 keepAlive={params.has('keepAlive') ? 'renderer-host' : undefined}
                 ref={hostRef}
                 storeRef={storeRef}

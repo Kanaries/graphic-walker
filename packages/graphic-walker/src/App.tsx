@@ -104,6 +104,7 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
     useSpecProps(vizStore, props);
 
     const rendererRef = useRef<IReactVegaHandler>(null);
+    const returnToChart = useRef<(() => void) | undefined>(undefined);
 
     const downloadCSVRef = useRef<{ download: () => void }>({ download() {} });
 
@@ -201,7 +202,14 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
                                             <CodeExport />
                                             <ExplainData themeKey={appliedThemeKey} datasetNames={props.datasetNames} />
                                             {vizStore.showDataBoard && <DataBoard hideProfiling={hideProfiling} />}
-                                            <VisualConfig />
+                                            <VisualConfig onCloseAutoFocus={event => {
+                                                const restore = returnToChart.current;
+                                                if (restore) {
+                                                    event.preventDefault();
+                                                    returnToChart.current = undefined;
+                                                    restore();
+                                                }
+                                            }} />
                                             <LogPanel />
                                             <BinPanel />
                                             <RenamePanel />
@@ -241,6 +249,10 @@ export const VizApp = observer(function VizApp(props: BaseVizProps) {
                                                     >
                                                         {computation && (
                                                             <ReactiveRenderer
+                                                                onOpenChartSettings={toolbar?.exclude?.includes('config') ? undefined : restore => {
+                                                                    returnToChart.current = restore;
+                                                                    vizStore.setShowVisualConfigPanel(true);
+                                                                }}
                                                                 csvRef={downloadCSVRef}
                                                                 ref={rendererRef}
                                                                 vizThemeConfig={currentTheme}
