@@ -686,8 +686,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const { type, domain } = leaf.scale!;
                 const start = intervalStart(leaf, mark.start);
                 // Clip the real interval before giving a zero-length log bar its half-pixel hit target.
-                if (type === 'log' && mark.start === 0
-                    && (Math.max(start, mark.end) < Math.min(...domain) || Math.min(start, mark.end) > Math.max(...domain))) continue;
+                if (type === 'log' && mark.start === 0) {
+                    // An excluded bar can touch the baseline at the domain edge.
+                    // Fractional facet offsets can turn that contact into a visible
+                    // sliver after projection. Only real zero-length targets get a pixel.
+                    const low = Math.min(...domain), high = Math.max(...domain);
+                    if (start === mark.end ? start < low || start > high
+                        : Math.max(start, mark.end) <= low || Math.min(start, mark.end) >= high) continue;
+                }
                 if (mark.start === mark.end && (mark.start < Math.min(...domain) || mark.start > Math.max(...domain))) continue;
                 // Flip a zero label only at an edge. A collision in the middle
                 // is another label, so putting this one across zero could misidentify a bar.

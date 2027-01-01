@@ -539,7 +539,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
         const make = (gap: number, least = 2) => {
             // Keep usable panes and their scales, but do not label a fallback range as real data.
-            if (empty && !(hasMin && hasMax)) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
+            if (empty && !original?.ticks.length && !(hasMin && hasMax)) return { domain: [min, min === max ? min + 1 : max] as [number, number], ticks: [], labels: [] };
             if (time) return timeScale(min, max, pixels, gap, format, leaf.branch.position!.timeUnit);
             // Generate numeric ticks on an increasing interval, then order
             // them as painted so label thinning works in both directions.

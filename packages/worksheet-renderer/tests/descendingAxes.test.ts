@@ -204,3 +204,37 @@ test('a single manual bound can reverse one facet but never an omitted group', a
     assert.ok(scales.slice(2).every(s => s.ticks.length === 0 && s.domain[0] < s.domain[1]));
     assert.deepEqual(fullScene(m).items.filter(p => p.selection).map(p => p.selection!.values.region), ['0', '1']);
 });
+
+test('fractional facet offsets never leave selectable slivers for excluded log bars', async () => {
+    for (const [min, max, excluded, far] of [[10, 20, .25, .025], [-20, -10, -.25, -.025], [20, 10, 800, 8000], [-10, -20, -.25, -.025]]) {
+        for (const pane of [601 / 3, 602 / 3, 641 / 3]) {
+            const m = await model({
+                ...spec({ min, max, type: 'log' }), columns: nest(field('region'), field('sum')),
+                mark: 'bar', pane: { width: pane },
+            }, ['A', 'B', 'C'].flatMap(region => data(min, max, excluded, far).map(d => ({ ...d, region }))));
+            const marks = fullScene(m).items.filter(p => p.selection);
+            assert.equal(marks.length, 6, JSON.stringify({ min, max, pane, products: marks.map(p => p.selection!.values.product) }));
+        }
+    }
+});
+
+test('a split image with no marks retains the shared ticks supplied by the sheet', async () => {
+    const plan = compileWorksheet({
+        ...base, columns: nest(field('region'), field('x')), rows: field('y'),
+        instances: {
+            ...base.instances,
+            x: { id: 'x', field: 'x', label: 'X', display: 'continuous', zero: false },
+            y: { id: 'y', field: 'y', label: 'Y', display: 'continuous', zero: false },
+        },
+    });
+    const gap = [{ region: 'C', x: 14, y: null }];
+    const rows = [{ region: 'A', x: 2, y: 3 }, { region: 'B', x: 5, y: 9 }, ...gap];
+    const source = await model(plan.spec, rows);
+    const part = buildModel(plan, await executePlan(plan, reference(gap)), { width: 0, height: 0, boxSource: source, imageCell: true });
+    assert.equal(fullScene(part).items.filter(p => p.selection).length, 0);
+    for (const axis of ['columns', 'rows'] as const) {
+        const inherited = part[axis].leaves[0].scale!;
+        assert.deepEqual(inherited.domain, source[axis].leaves[0].scale!.domain);
+        assert.ok(inherited.ticks.length > 0, axis);
+    }
+});
