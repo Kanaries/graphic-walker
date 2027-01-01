@@ -67,11 +67,13 @@ function readColor(color: string): ParsedColor {
         const { r, g, b, opacity } = parseColor(color);
         // Also accept space-separated rgb() and decimal channels used by
         // worksheet themes, which this version of Vega does not parse.
-        const numbers = Number.isFinite(r) ? [r, g, b] : /^rgba?\(([^)]+)\)$/i.exec(color.trim())?.[1].split(/[\s,/]+/).slice(0, 3).map(Number);
-        const alpha = /\/\s*([\d.]+)%?\s*\)\s*$/.exec(color);
+        const parts = Number.isFinite(r) ? undefined : /^rgba?\(([^)]+)\)$/i.exec(color.trim())?.[1].trim().split(/[\s,/]+/);
+        const numbers = parts ? parts.slice(0, 3).map(Number) : [r, g, b];
+        // Legacy comma-separated and modern slash alpha can be percentages.
+        const alpha = parts?.[3] ?? /\/\s*([^\s)]+)\s*\)\s*$/.exec(color)?.[1];
         value = {
-            channels: numbers?.length === 3 && numbers.every(Number.isFinite) ? [numbers[0], numbers[1], numbers[2]] : [200, 205, 214],
-            transparent: opacity === 0 || (alpha !== null && Number(alpha[1]) === 0),
+            channels: numbers.length === 3 && numbers.every(Number.isFinite) ? [numbers[0], numbers[1], numbers[2]] : [200, 205, 214],
+            transparent: opacity <= 0 || (alpha !== undefined && Number(alpha.replace(/%$/, '')) <= 0),
         };
         if (parsed.size > 2000) parsed.clear();
         parsed.set(color, value);

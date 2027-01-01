@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { darkTheme, lightTheme, withColorScale } from '../src/color';
+import { continuousColor, darkTheme, lightTheme, rgb, withColorScale } from '../src/color';
 import { compileWorksheet, executePlan } from '../src/compiler';
 import { worksheetImageScene } from '../src/imageExport';
 import { buildModel } from '../src/model';
@@ -18,7 +18,10 @@ test('labels over missing palette members use the surface text color in the view
             columns: horizontal ? field('total') : { kind: 'empty' }, rows: horizontal ? { kind: 'empty' } : field('total'), pane: { width: 310, height: 310 },
         });
         const results = await executePlan(plan, reference(data));
-        for (const empty of [undefined, 'transparent', '#0000', 'rgba(255, 255, 255, 0)', 'rgb(10 20 30 / 0%)']) {
+        for (const empty of [
+            undefined, 'transparent', '#0000', 'rgba(255, 255, 255, 0)', 'rgb(10 20 30 / 0%)',
+            'rgb(0, 0, 0, 0)', 'rgba(0, 0, 0, 0%)', 'rgba(10.5, 20, 30, 0)',
+        ]) {
             const domain = empty ? ['A', 'B', 'C'] : ['A', 'B'];
             const range = ['#161616', '#fefefe', ...(empty ? [empty] : [])];
             const m = buildModel(withColorScale(plan, results, { domain, range }), results);
@@ -39,4 +42,12 @@ test('labels over missing palette members use the surface text color in the view
             }
         }
     }
+});
+
+test('transparent colors retain their RGB components in ordinary ramps', () => {
+    assert.deepEqual(rgb('rgba(10.5, 20, 30, 0)'), [10.5, 20, 30]);
+    assert.deepEqual(rgb('transparent'), [200, 205, 214]);
+    const field = fields([], { sum: ['value', 'sum'] }).sum;
+    const theme = { ...darkTheme, ramp: ['rgba(10, 20, 30, 0)', '#1e2832'] };
+    assert.equal(continuousColor({ field, domain: [0, 10], diverging: false }, 5, theme), 'rgb(20,30,40)');
 });
