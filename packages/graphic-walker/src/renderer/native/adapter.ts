@@ -120,7 +120,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const display = (config.timezoneDisplayOffset ?? new Date().getTimezoneOffset()) * -60000;
     function storedTimeOffset(f: IViewField) {
         const recorded = f.offset === undefined ? local : f.offset * 60000;
-        return { epoch: display, zoned: display, date: display + recorded, dateTime: display + recorded - local };
+        // Local parsing uses the offset on the date of each record, which can differ from today's.
+        return { epoch: display, zoned: display, date: display + recorded, dateTime: display + recorded, adjustLocalDateTime: true };
     }
 
     function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {

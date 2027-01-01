@@ -70,6 +70,7 @@ test('a host can shift explicitly zoned dates separately from local date-time te
     assert.equal(timeValue('2024-02-29', offset), Date.UTC(2024, 1, 29) + offset.date);
     const local = '2024-02-29T20:15:00';
     assert.equal(timeValue(local, offset), Date.parse(local) + offset.dateTime);
+    assert.equal(timeValue(local, { ...offset, adjustLocalDateTime: true }), Date.UTC(2024, 1, 29, 20, 15) + offset.dateTime);
     assert.ok(Number.isNaN(timeValue('2024-02-31T00:00:00+02:00', offset)));
 });
 

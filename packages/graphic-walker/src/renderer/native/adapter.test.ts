@@ -173,9 +173,15 @@ describe('chartToWorksheet', () => {
         // Display eight hours east of UTC; the field was recorded five hours west.
         const { spec } = chartToWorksheet(chart({ rows: [mea('Sales')], columns: [dim('Order Date', 'temporal', { offset: 300 })] }, { timezoneDisplayOffset: -480 }));
         const offset = spec!.instances[ids(spec!.columns)[0]].timeOffset;
-        expect(offset).toEqual({ epoch: 480 * 60000, zoned: 480 * 60000, date: (480 + 300) * 60000, dateTime: (480 + 300) * 60000 - local });
+        expect(offset).toEqual({
+            epoch: 480 * 60000, zoned: 480 * 60000,
+            date: (480 + 300) * 60000, dateTime: (480 + 300) * 60000, adjustLocalDateTime: true,
+        });
         const parse = newOffsetDate(300);
-        for (const value of ['2024-02-29', '2024-02-29T23:30:00Z', '2024-02-29T23:30:00-03:30', '2024-03-01T03:00:00+0545']) {
+        for (const value of [
+            '2024-01-15T12:00:00', '2024-07-15T12:00:00', '2024-02-29',
+            '2024-02-29T23:30:00Z', '2024-02-29T23:30:00-03:30', '2024-03-01T03:00:00+0545',
+        ]) {
             expect(timeValue(value, offset)).toBe(parse(value).getTime() + 480 * 60000);
         }
         // With nothing set, a day written as text stays that day.

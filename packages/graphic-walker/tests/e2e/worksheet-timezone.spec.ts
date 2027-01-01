@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test';
 import type {} from './native-renderer.fixture';
 
-test.use({ timezoneId: 'UTC' });
+test.use({ timezoneId: 'America/Los_Angeles' });
 
 for (const [engine, aggregate] of [['rows', false], ['columnar', true]] as const) {
     test(`worksheet plots equivalent ISO offsets together and keeps their original keys (aggregate = ${aggregate})`, async ({ page }) => {
+        // The chart is opened in summer, but the sale was recorded in winter.
+        await page.clock.setFixedTime(new Date('2024-07-01T12:00:00Z'));
         await page.goto(`/tests/e2e/native-renderer.html?board-dates=${engine}&iso-offsets=filter`);
         await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
         await page.evaluate(aggregate => window.gw.load([{
