@@ -1084,7 +1084,9 @@ export interface IVizStoreProps {
     defaultConfig?: IDefaultConfig;
     /** Initial UI defaults. Changes do not override user actions or a reused keepAlive store. */
     defaultUIConfig?: IDefaultUIConfig;
-    defaultRenderer?: 'vega-lite' | 'observable-plot' | 'native';
+    /** Default for new charts and imports without layout.renderer. A saved renderer takes precedence,
+     * followed by defaultConfig.layout.renderer, this prop and finally 'native'. */
+    defaultRenderer?: IVisualLayout['renderer'];
 }
 
 export interface ILocalComputationProps {

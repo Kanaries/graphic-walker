@@ -113,9 +113,9 @@ describe('chartToWorksheet', () => {
         const { spec, notes } = chartToWorksheet(chart({ rows: [dim('Category'), sorted()], columns: [dim('Year', 'ordinal'), mea('Sales'), mea('Profit', 'mean')] }, { limit: 10 }));
         const sub = ids(spec!.rows)[1], sales = ids(spec!.columns)[1];
         expect(spec!.instances[sales]).toMatchObject({ field: 'Sales', aggregate: 'sum' });
-        // The first of several measures decides, as the leftmost does in Tableau.
+        // The first measure orders members. The limit breaks ties with the others.
         expect(spec!.order).toEqual({ [sub]: { by: sales, direction: 'descending' } });
-        expect(spec!.limit).toEqual({ rows: 10, by: sales, direction: 'descending' });
+        expect(spec!.limit).toEqual({ rows: 10, by: sales, thenBy: [ids(spec!.columns)[2]], direction: 'descending' });
         expect(notes).toEqual([]);
         // Measure on the same shelf as the dimension: the dimension across from it is the one that carries the sort.
         const across = chartToWorksheet(chart({ rows: [dim('Region'), mea('Sales')], columns: [dim('Year', 'ordinal', { sort: 'ascending' })] })).spec!;
@@ -182,6 +182,7 @@ describe('chartToWorksheet', () => {
         }));
         expect(spec!.scales).toEqual({
             columns: { type: 'log', min: 1 },
+            rows: { type: 'pow' },
             color: { type: 'symlog', min: -5, max: 5, independent: true },
             size: { range: [4, 80], independent: true },
             // Opacity is on a dimension: its range applies, a scale type and independence do not.
@@ -193,6 +194,10 @@ describe('chartToWorksheet', () => {
             'The theta scale is not applied.',
         ]);
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).spec!.scales).toBeUndefined();
+    });
+    test('a trail never acquires a cumulative stack from the temporary line fallback', () => {
+        const { spec } = chartToWorksheet(chart({ columns: [dim('Cat')], rows: [mea('Sales')] }, { geoms: ['trail'] }, { stack: 'normalize' }));
+        expect(spec!.stack).toBe(false);
     });
     test('layout options carry over', () => {
         const base = { rows: [dim('Region')], columns: [mea('Sales')] };

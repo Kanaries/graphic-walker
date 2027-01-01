@@ -1,7 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 // Use the published entry point, without manually importing or registering a renderer.
-import { GraphicWalker, PureRenderer, getComputation, type VizSpecStore } from '@kanaries/graphic-walker';
+import { GraphicRenderer, GraphicWalker, PureRenderer, getComputation, type VizSpecStore } from '@kanaries/graphic-walker';
 import type { IReactVegaHandler } from '../../src/vis/react-vega';
 import { emptyEncodings, emptyVisualConfig, emptyVisualLayout } from '../../src/utils/save';
 import type { IChart, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
@@ -24,6 +24,7 @@ export interface ChartRequest {
 }
 export interface RendererFixture {
     load(charts: ChartRequest[]): void;
+    remount(defaultRenderer: NonNullable<IChart['layout']['renderer']>): void;
     /** The charts as the editor would save them. */
     saved(): IChart[];
     setRenderer(renderer: NonNullable<IChart['layout']['renderer']>): void;
@@ -33,6 +34,7 @@ export interface RendererFixture {
     setGeom(geom: string): void;
     /** Makes every query fail from now on, or work again. */
     failQueries(on: boolean): void;
+    releaseQueries(): Promise<void>;
     queries(): IDataQueryPayload[];
     host: {
         status(): string;
@@ -73,6 +75,7 @@ const data: IRow[] = [
 
 function chartOf(request: ChartRequest, index: number): IChart {
     const pick = (ids: string[] = []) => ids.map((id) => byId.get(id)!);
+    const { renderer, ...layout } = emptyVisualLayout;
     return {
         visId: `chart-${index}`,
         name: request.name,
@@ -82,7 +85,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...emptyVisualLayout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? false, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
+        layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
 
@@ -93,8 +96,16 @@ const local = getComputation(params.has('no-data') ? [] : params.has('long')
     : data);
 const queries: IDataQueryPayload[] = [];
 let failing = false;
+let releaseQueries = () => {};
+const gate = params.has('hold') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
+const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
     queries.push(JSON.parse(JSON.stringify(payload)));
+    if (gate) {
+        const task = gate.then(() => local(payload));
+        pending.push(task);
+        return task;
+    }
     if (failing) throw new Error('The data source is offline.');
     return local(payload);
 };
@@ -113,6 +124,7 @@ const told = (result: IChartExportResult) => ({ title: result.title, chartType: 
 
 window.gw = {
     load: (charts) => store().importCode(charts.map(chartOf)),
+    remount: (defaultRenderer) => mount(defaultRenderer),
     saved: () => JSON.parse(JSON.stringify(store().exportCode())),
     setRenderer: (renderer) => store().setVisualLayout('renderer', renderer),
     setDisplay: (option, on) => store().setVisualLayout(option, on),
@@ -120,6 +132,10 @@ window.gw = {
     setMap: (on) => store().setCoordSystem(on ? 'geographic' : 'generic'),
     setGeom: (geom) => store().setVisualConfig('geoms', [geom]),
     failQueries: (on) => void (failing = on),
+    releaseQueries: async () => {
+        releaseQueries();
+        await Promise.all(pending);
+    },
     queries: () => queries,
     host: {
         status: () => host().renderStatus,
@@ -148,9 +164,35 @@ const pureChart = chartOf(params.has('repeat')
     : { name: 'Default worksheet', rows: ['Region', 'Category', 'Subcategory'], columns: ['Sales'] }, 0);
 window.pureExport = () => pureRef.current!.getSVGData();
 
-createRoot(document.getElementById('root')!).render(
-    pure ? <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} /> : <GraphicWalker ref={hostRef} storeRef={storeRef} fields={params.has('empty') ? [] : [...dimensions, ...measures]} computation={computation} appearance="light" style={{ width: '100%', height: '100%' }} />
-);
+const Component = params.has('viewer') ? GraphicRenderer : GraphicWalker;
+const imported = params.has('import') ? [chartOf({ name: 'Imported', rows: ['Region'], columns: ['Sales'] }, 0)] : undefined;
+const root = createRoot(document.getElementById('root')!);
+function mount(defaultRenderer?: IChart['layout']['renderer']) {
+    root.render(
+        pure ? (
+            <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} />
+        ) : (
+            <Component
+                key={defaultRenderer}
+                keepAlive={params.has('keepAlive') ? 'renderer-host' : undefined}
+                ref={hostRef}
+                storeRef={storeRef}
+                fields={params.has('empty') ? [] : [...dimensions, ...measures]}
+                computation={computation}
+                defaultRenderer={defaultRenderer}
+                chart={imported}
+                spec={params.has('spec') ? { position: ['Category', 'Sales'], geomType: ['bar'], aggregate: true } : undefined}
+                vlSpec={params.has('vlSpec') ? {
+                    mark: 'bar',
+                    encoding: { x: { field: 'Category', type: 'nominal' }, y: { field: 'Sales', type: 'quantitative', aggregate: 'sum' } },
+                } : undefined}
+                appearance="light"
+                style={{ width: '100%', height: '100%' }}
+            />
+        )
+    );
+}
+mount(params.has('vega') ? 'vega-lite' : undefined);
 
 function ready() {
     if (pure ? !pureRef.current : !storeRef.current || !hostRef.current) return void requestAnimationFrame(ready);
