@@ -70,6 +70,7 @@ export async function worksheetImageGrid(
         // This target reserves the same space for headers as the on-screen sheet.
         // Uncapped labels would otherwise take that space out of the fitted plot.
         headerWidth: frame.left - frame.yAxisWidth,
+        imageCell: true,
         boxSource: plan.spec.mark === 'boxplot' ? model : undefined,
         font: theme.font,
     };
