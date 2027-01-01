@@ -37,7 +37,7 @@ export interface SpecRendererProps {
 /** The worksheet plans queries from the original data source. Feeding it the
  * classic renderer's view data would apply filters and aggregates twice. */
 const WorksheetPreview = forwardRef<IReactVegaHandler, Omit<SpecRendererProps, 'data'>>(function WorksheetPreview(
-    { name, layout, draggableFieldState, visualConfig, vizThemeConfig, locale, onGeomClick }, ref
+    { name, layout, draggableFieldState, visualConfig, vizThemeConfig, locale, onGeomClick, scales }, ref
 ) {
     const source = useMemo(() => ({
         visId: 'preview', name: name ?? '', layout, config: visualConfig, encodings: draggableFieldState,
@@ -52,6 +52,7 @@ const WorksheetPreview = forwardRef<IReactVegaHandler, Omit<SpecRendererProps, '
             {route.to === 'native' && (
                 <Native
                     {...worksheet}
+                    colorScale={scales?.color}
                     locale={locale ?? 'en-US'}
                     fill={layout.size.mode !== 'auto'}
                     onMarkClick={onGeomClick && ((mark, event) => onGeomClick(markFilters(mark), event))}
@@ -254,6 +255,7 @@ const SpecRenderer = forwardRef<IReactVegaHandler, SpecRendererProps>(function (
                     layout={layout}
                     vizThemeConfig={vizThemeConfig}
                     locale={locale}
+                    scales={scales}
                     onGeomClick={onGeomClick}
                 />
             )}

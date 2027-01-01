@@ -5,6 +5,7 @@ import { GraphicRenderer, GraphicWalker, PureRenderer, getComputation, type VizS
 import type { IReactVegaHandler } from '../../src/vis/react-vega';
 import { emptyEncodings, emptyVisualConfig, emptyVisualLayout, initVisualConfig } from '../../src/utils/save';
 import type { IChart, IVisSpec, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
+import type { IChannelScales } from '@kanaries/graphic-walker';
 
 /** Production-package editor with a controlled data source. */
 export interface ChartRequest {
@@ -43,8 +44,11 @@ export interface RendererFixture {
     failQueries(on: boolean): void;
     releaseQueries(): Promise<void>;
     queries(): IDataQueryPayload[];
+    setColorScale(color?: IChannelScales['color'], appearance?: 'light' | 'dark'): void;
+    selection(): unknown;
     host: {
         status(): string;
+        onStatusChange: IGWHandler['onRenderStatusChange'];
         chartCount(): number;
         chartIndex(): number;
         openChart(index: number): void;
@@ -167,6 +171,7 @@ const chat = params.get('chat');
 function chatResponse(): IChart | IVisSpec {
     const response = chartOf({
         name: 'Sales by region', rows: ['Region'], columns: ['Sales'], geom: 'bar',
+        ...(params.has('palette') && { useSvg: true, color: ['Region'] }),
         renderer: chat === 'native' || chat === 'vega-lite' || chat === 'observable-plot' ? chat : undefined,
     }, 0);
     const encodings = { ...response.encodings, latitude: [], longitude: [] };
@@ -205,8 +210,11 @@ window.gw = {
         await Promise.all(pending);
     },
     queries: () => queries,
+    setColorScale: (color, appearance) => mount(undefined, color, appearance),
+    selection: () => store().selectedMarkObject,
     host: {
         status: () => host().renderStatus,
+        onStatusChange: listener => host().onRenderStatusChange(listener),
         chartCount: () => host().chartCount,
         chartIndex: () => host().chartIndex,
         openChart: (index) => host().openChart(index),
@@ -235,7 +243,7 @@ window.pureExport = () => pureRef.current!.getSVGData();
 const Component = params.has('viewer') ? GraphicRenderer : GraphicWalker;
 const imported = params.has('import') ? [chartOf({ name: 'Imported', rows: ['Region'], columns: ['Sales'] }, 0)] : undefined;
 const root = createRoot(document.getElementById('root')!);
-function mount(defaultRenderer?: IChart['layout']['renderer']) {
+function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelScales['color'], appearance: 'light' | 'dark' = 'light') {
     root.render(
         pure ? (
             <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} />
@@ -255,7 +263,8 @@ function mount(defaultRenderer?: IChart['layout']['renderer']) {
                     mark: 'bar',
                     encoding: { x: { field: 'Category', type: 'nominal' }, y: { field: 'Sales', type: 'quantitative', aggregate: 'sum' } },
                 } : undefined}
-                appearance="light"
+                appearance={appearance}
+                scales={color && { color }}
                 style={{ width: '100%', height: '100%' }}
             />
         )

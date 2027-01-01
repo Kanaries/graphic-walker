@@ -126,7 +126,10 @@ test('a date copied to both color and angle keeps calendar labels', async () => 
     c.encodings.dimensions.push(date);
     c.config.timezoneDisplayOffset = 0;
     const { model } = await drawn(c, [2, 1, 0].map(month => ({ Date: Date.UTC(2024, month, 1) })));
-    expect(model.colors).toEqual([0, 1, 2].map(month => Date.UTC(2024, month, 1)));
+    // Time now has a continuous color scale. Every observation still has its own date and color.
+    expect(model.colorScale?.domain).toEqual([0, 2].map(month => Date.UTC(2024, month, 1)));
+    expect(scene(model).map(p => p.selection!.values.Copy).sort()).toEqual([0, 1, 2].map(month => Date.UTC(2024, month, 1)));
+    expect(new Set(scene(model).map(p => p.fill)).size).toBe(3);
     expect(scene(model).map(p => p.tooltip)).toContain('Copy: Jan 1, 2024');
 });
 
@@ -155,13 +158,15 @@ test.each([
     const { model } = await drawn(c, dates.map(d => ({ Date: Date.parse(d + 'T00:30:00+08:00') })));
     const marks = model.panes[0].marks;
     expect(marks).toHaveLength(weeks.length);
-    expect(model.legends[0].entries.map(e => e.label)).toEqual(labels);
+    expect(model.legends[0].kind).toBe('ramp');
+    expect(model.legends[0].entries.map(e => e.label)).toEqual([labels[0], labels.at(-1)]);
+    expect(new Set(scene(model).map(p => p.fill)).size).toBe(weeks.length);
     const total = weeks.reduce<number>((a, b) => a + b, 0);
     for (let i = 0; i < marks.length; ++i) {
         expect(marks[i].start).toBe(i === 0 ? 0 : marks[i - 1].end);
         expect(marks[i].end! - marks[i].start!).toBeCloseTo(weeks[i] / total);
         expect(scene(model)[i].tooltip).toBe('Period: ' + labels[i]);
-        expect(scene(model)[i].selection!.predicates).toEqual([{ field: 'Period', value: model.colors[i] }]);
+        expect(scene(model)[i].selection!.predicates).toEqual([{ field: 'Period', value: marks[i].record.Period }]);
     }
     expect(marks.at(-1)!.end).toBe(1);
 });

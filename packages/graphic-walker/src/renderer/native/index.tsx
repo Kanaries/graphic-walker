@@ -1,11 +1,13 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
-import { Worksheet, WorksheetValidationError, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Computation, type Theme, type WorksheetHandle } from '@kanaries/worksheet-renderer';
+import { Worksheet, WorksheetValidationError, compileWorksheet, darkTheme, lightTheme, tableToCSV, type Computation, type QueryPayload, type Theme, type WorksheetHandle } from '@kanaries/worksheet-renderer';
 import type { IChart } from '../../interfaces';
 import type { NativeRendererProps, NativeUnsupported } from '../nativeTypes';
 import { toWorkflow } from '../../utils/workflow';
 import { chartToWorksheet, markFields } from './adapter';
 import { composeWorkflow, drawnAtGrain, splitWorkflow, type Around } from './having';
 import { chartFormats } from './formats';
+import { chartColorScale } from './colorScale';
+import ChartNotice from '../chartNotice';
 import { WorksheetActions } from './actions';
 
 /** Red, green, blue and alpha of a CSS rgb(), rgba() or #rrggbb color. Alpha is 1 where the color names none. */
@@ -54,11 +56,14 @@ function useSurface(host: RefObject<HTMLElement | null>, fallback: string): stri
  * builder; only the grouping step comes from the worksheet, which asks for one result
  * per grain it draws.
  */
-function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onError, handle, onStatusChange, onMarkClick }: NativeRendererProps) {
+function NativeWorksheet({ chart, fields, computation, colors, colorScale, locale, fill, onError, handle, onStatusChange, onMarkClick }: NativeRendererProps) {
     const adapted = useMemo(() => chartToWorksheet(chart), [chart]);
     // In the fixed and full layout modes the whole sheet is scaled to the box the editor gives it. In the auto
     // mode only the value axes take up the room of the chart area, and a sheet that is too large scrolls.
     const spec = useMemo(() => adapted.spec && (fill ? { ...adapted.spec, fit: 'both' as const } : { ...adapted.spec, stretch: 'both' as const }), [adapted.spec, fill]);
+    // Inline objects are commonly reconstructed by a host on each render.
+    const scaleKey = typeof colorScale === 'function' ? colorScale : JSON.stringify(colorScale);
+    const scale = useMemo(() => chartColorScale(chart, spec, colorScale, colors.dark ? 'dark' : 'light'), [chart, spec, scaleKey, colors.dark]);
     const aggregated = chart.config.defaultAggregated;
     // Everything the editor would run before its own view step: row filters, computed fields, filters on
     // those. The aggregate expressions as it would send them. And what it would run after: filters on
@@ -69,12 +74,14 @@ function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onE
     );
     // `around` is compared as text so that an unrelated store update does not restart the queries.
     // Every query goes to the computation the host gave the editor, expressions included. Nothing is worked out here.
-    const run = useMemo<Computation>(() => {
+    const { run, requestFor } = useMemo(() => {
         const parsed: Around = JSON.parse(around);
-        return async (payload) => {
-            const workflow = composeWorkflow(parsed, aggregated, payload);
-            return workflow.length ? computation({ workflow, limit: payload.limit }) : [];
+        const requestFor = (payload: QueryPayload) => ({ workflow: composeWorkflow(parsed, aggregated, payload), limit: payload.limit });
+        const run: Computation = async payload => {
+            const request = requestFor(payload);
+            return request.workflow.length ? computation(request) : [];
         };
+        return { run, requestFor };
     }, [around, aggregated, computation]);
 
     // Exports are of the whole sheet, not only the part scrolled into view. The CSV holds the query
@@ -133,19 +140,25 @@ function NativeWorksheet({ chart, fields, computation, colors, locale, fill, onE
     return (
         <div ref={host} style={{ position: 'relative', height: '100%', padding: showActions ? '8px 44px 8px 8px' : 8, color: theme.text, overflow: 'hidden', boxSizing: 'border-box' }}>
             {showActions && spec && <WorksheetActions key={chart.visId} sheet={sheet} spec={spec} renderer={renderer} />}
-            {spec ? <Worksheet ref={sheet} spec={spec} renderer={renderer} computation={run} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
+            {spec ? <Worksheet ref={sheet} spec={spec} renderer={renderer} computation={run} colorScale={scale} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
+                renderColorError={(reason, retry) => <ChartNotice notice={{ state: 'failed', reason }} onRetry={retry} />}
                 onError={(message) => { if (message) onError(message); }}
                 onWarningsChange={(warnings) => {
                     for (const warning of warnings) {
                         if (warning.code === 'log-axis-omitted') {
                             console.info(`[worksheet renderer] The logarithmic ${warning.axis} axis for ${warning.label} omitted ${warning.count} ${warning.reason} value${warning.count === 1 ? '' : 's'}.`);
+                        } else {
+                            const reason = { missing: 'missing', 'invalid-number': 'invalid numeric', 'invalid-date': 'invalid date' }[warning.reason];
+                            console.info(`[worksheet renderer] The ${warning.axis} axis for ${warning.label} omitted ${warning.count} ${reason} value${warning.count === 1 ? '' : 's'}.`);
                         }
                     }
                 }}
                 // The worksheet's own words for where it stands, in the editor's.
                 onStatusChange={(status) => onStatusChange?.(status === 'querying' ? 'computing' : status === 'drawing' ? 'rendering' : status)}
                 // What identifies the mark: its dimension values, as stored. Measures are left out, as an aggregated value is not a filter on rows.
-                onMarkClick={(selection, event) => onMarkClick?.(markFields(selection.predicates, spec.fold), event)}
+                onMarkClick={(selection, event, query) => onMarkClick?.(
+                    markFields(selection.predicates, spec.fold), event, query && { request: requestFor(query.payload), box: query.box }
+                )}
             /> : null}
         </div>
     );

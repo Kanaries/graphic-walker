@@ -1,12 +1,29 @@
 import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../constants';
 import type { IChart, IComputationFunction, IRow, IViewField, IVisFilter } from '../interfaces';
-import { getAllFields } from '../store/storeStateLib';
-import { getMeaAggKey, isNotEmpty } from '../utils';
+import { getAllFields, getViewEncodingFields, type MarkSource } from '../store/storeStateLib';
+import { _unstable_encodeRuleValue, getMeaAggKey, isNotEmpty } from '../utils';
 import { projectedWorkflow, toWorkflow } from '../utils/workflow';
 import { pathFields } from '../vis/spec/selection';
 
 const virtual = new Set([MEA_KEY_ID, MEA_VAL_ID, COUNT_FIELD_ID]);
 const oneOf = (fid: string, value: unknown[]): IVisFilter => ({ fid, rule: { type: 'one of', value } });
+
+// Both client engines group absent properties with explicit nulls. Recover
+// every contributor to that group without changing raw member filters.
+const groupMembers = (fid: string, values: unknown[]) => oneOf(fid,
+    values.some(value => value == null) ? [...values.filter(value => value != null), null, undefined] : values
+);
+
+// Match bins by value, preserving distinct NaN, infinities, bigint and string
+// coordinates. JSON alone collapses non-finite numbers to null and rejects bigint.
+function memberKey(value: unknown) {
+    const member = _unstable_encodeRuleValue(value ?? null);
+    return JSON.stringify([typeof member, String(member)]);
+}
+
+function memberLabel(value: unknown) {
+    return typeof value === 'bigint' || (typeof value === 'number' && !Number.isFinite(value)) ? String(value) : JSON.stringify(value);
+}
 
 export function detailFields(chart: IChart) {
     return getAllFields(chart.encodings).filter(f => f.aggName !== 'expr' && !virtual.has(f.fid));
@@ -22,9 +39,10 @@ export type DetailPlan =
     | { kind: 'missing' }
     | { kind: 'groups'; load: () => Promise<DetailGroup[]> };
 
-// A box summarises its continuous position. For two continuous axes the worksheet
-// summarises Y, except when only Y is a date. Multiple branches need a pane id.
-function boxObservation(rows: IViewField[], columns: IViewField[]) {
+// The classic renderer does not supply the drawing task or the aggregate coordinates.
+// Only resolve a box if the shelves and selected dimensions identify its members.
+function classicBox(chart: IChart, missing: string[]): MarkSource['box'] {
+    const { rows, columns, color, size, opacity, details, text } = chart.encodings;
     const positions = (axis: IViewField[]) => {
         const measures = axis.filter(f => f.analyticType === 'measure');
         return measures.length ? measures : axis.slice(-1).filter(f =>
@@ -34,15 +52,30 @@ function boxObservation(rows: IViewField[], columns: IViewField[]) {
     const x = positions(columns);
     const y = positions(rows);
     if (x.length > 1 || y.length > 1) return;
-    if (x.length && y[0]?.semanticType === 'temporal' && x[0].semanticType !== 'temporal') return x[0];
-    return y[0] ?? x[0];
+    const observation = x.length && y[0]?.semanticType === 'temporal' && x[0].semanticType !== 'temporal' ? x[0] : y[0] ?? x[0];
+    if (!observation || observation.fid === MEA_VAL_ID) return;
+    const coordinates = [...rows, ...columns].filter(f => f !== observation).concat(color, size, opacity);
+    const members = new Set([...details, ...text, observation].map(f => f.fid));
+    if (coordinates.some(f => f.analyticType === 'measure') || missing.some(fid => !members.has(fid))) return;
+    const measure = observation.analyticType === 'measure';
+    return {
+        valueKey: measure ? getMeaAggKey(observation.fid, observation.aggName) : observation.fid,
+        temporal: !measure && observation.semanticType === 'temporal',
+        dimensions: coordinates.map(f => f.fid),
+        aggregates: [],
+    };
 }
 
 /** The chart and the computation use the same projected field names, including join paths. */
-export function detailPlan(chart: IChart, mark: IRow, computation: IComputationFunction): DetailPlan {
+export function detailPlan(chart: IChart, mark: IRow, computation: IComputationFunction, source?: MarkSource): DetailPlan {
     const { config, encodings } = chart;
     const fields = detailFields(chart);
-    const selected = new Map(Object.entries(mark).filter(([fid, value]) => !virtual.has(fid) && value !== undefined));
+    // A worksheet tuple explicitly carries its group keys, including a
+    // selected sparse outlier. Absent predicates still mean the whole box.
+    const pane = source?.request.workflow.find(step => step.type === 'view');
+    const drawn = pane?.type === 'view' ? pane.query[0] : undefined;
+    const grouped = new Set(drawn?.op === 'aggregate' ? drawn.groupBy : []);
+    const selected = new Map(Object.entries(mark).filter(([fid, value]) => !virtual.has(fid) && (value !== undefined || grouped.has(fid))));
     if (isNotEmpty(mark[MEA_KEY_ID]) && isNotEmpty(mark[MEA_VAL_ID])) {
         selected.set(mark[MEA_KEY_ID], mark[MEA_VAL_ID]);
     }
@@ -54,7 +87,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         fields.filter(f => f.analyticType === 'dimension'), fields.filter(f => f.analyticType === 'measure'),
         false, 'none', [], undefined, config.timezoneDisplayOffset
     ).filter(step => step.type !== 'view');
-    const selection = Array.from(selected, ([fid, value]) => oneOf(fid, [value]));
+    const selection = Array.from(selected, ([fid, value]) => grouped.has(fid) ? groupMembers(fid, [value]) : oneOf(fid, [value]));
     function rowsFor(extra: IVisFilter[] = []): IComputationFunction {
         const filters = selection.concat(extra);
         const steps = filters.length ? [...before, { type: 'filter' as const, filters }] : before;
@@ -71,11 +104,18 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
         (aggregated && f.analyticType === 'measure') || (!virtual.has(f.fid) && !selected.has(f.fid))
     ));
     const having = aggregated && encodings.filters.some(f => f.enableAgg && f.aggName && f.rule);
-    if (!having && !splitSeries) return { kind: 'rows', computation: rowsFor() };
+    // Replacing the chart invalidates the private pane request. Missing group keys
+    // on a folded box can no longer be resolved from the public dimension filters.
+    const expiredFold = config.geoms[0] === 'boxplot' && !source?.box && chart.layout.renderer !== 'vega-lite'
+        && !!config.folds?.length && getViewEncodingFields(encodings, 'boxplot').some(f => f.fid === MEA_VAL_ID);
+    const splitBox = aggregated && geom === 'boxplot' && (source?.box
+        ? source.box.aggregates.length > 0 || !!source.box.folded || !!source.request.limit
+        : expiredFold || [...encodings.color, ...encodings.size, ...encodings.opacity].some(f => f.analyticType === 'measure'));
+    if (!having && !splitBox && !splitSeries) return { kind: 'rows', computation: rowsFor() };
 
-    // A complete group key already identifies the contributors, including the
-    // single, ungrouped aggregate. Never apply HAVING to its source rows.
-    const request = projectedWorkflow(chart);
+    // The worksheet may drop a channel, reinterpret an expression or rank by a parent.
+    // Reuse the request that drew this pane, including the worksheet's own measure aliases.
+    const request = source?.request ?? projectedWorkflow(chart);
     const view = request.workflow.find(step => step.type === 'view');
     const query = view?.type === 'view' ? view.query[0] : undefined;
     // A limited raw path omits its positions. A point still has every projected field.
@@ -83,54 +123,72 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     const missing = groupBy.filter(fid => !selected.has(fid));
     if (!missing.length) return { kind: 'rows', computation: rowsFor() };
 
-    // Only Detail, Text and the summarised value may be absent. Other missing
-    // coordinates (including an aggregate channel that separates boxes) are ambiguous.
-    if (config.geoms[0] !== 'boxplot') return { kind: 'missing' };
-    const { rows, columns, color, size, opacity, details, text } = encodings;
-    const observation = boxObservation(rows, columns);
-    if (!observation || observation.fid === MEA_VAL_ID) return { kind: 'missing' };
-    const coordinates = [...rows, ...columns].filter(f => f !== observation).concat(color, size, opacity);
-    const members = new Set([...details, ...text, observation].map(f => f.fid));
-    if (coordinates.some(f => f.analyticType === 'measure' || missing.includes(f.fid)) || missing.some(fid => !members.has(fid))) {
+    if (config.geoms[0] !== 'boxplot' || expiredFold) return { kind: 'missing' };
+    const box = source ? source.box : classicBox(chart, missing);
+    if (!box || box.folded?.length === 0 || box.dimensions.some(fid => !selected.has(fid)) || box.aggregates.some(f => f.value === undefined)) {
         return { kind: 'missing' };
     }
-    const measure = observation.analyticType === 'measure';
-    const valueKey = measure ? getMeaAggKey(observation.fid, observation.aggName) : observation.fid;
-    const temporal = !measure && observation.semanticType === 'temporal';
+    const { temporal, aggregates } = box;
+    const sources = box.folded ?? [box];
+    // Aggregate coordinates distinguish boxes in the grouped result only. They are
+    // neither source fields nor part of the selection sent to external consumers.
+    const dimensions = Array.from(selected).filter(([fid]) => groupBy.includes(fid));
+    const coordinates = new Map(dimensions);
+    for (const { key, value } of aggregates) coordinates.set(key, value);
 
     async function load(): Promise<DetailGroup[]> {
         // Replay only the grouped query, with the same HAVING, ordering and global limit.
-        // Without a limit the host can narrow the grouped result to this box directly.
-        const keys = selection.filter(f => groupBy.includes(f.fid));
-        const result = await computation(request.limit || !keys.length ? request : {
-            ...request, workflow: [...request.workflow, { type: 'filter', filters: keys }],
+        // Only restrict by grouping fields at the host. Comparing a computed
+        // average or a null with IN on the server can discard a matching box.
+        const keys = [...coordinates.keys()];
+        const filters = keys.filter(fid => groupBy.includes(fid) && coordinates.get(fid) != null)
+            .map(fid => oneOf(fid, [coordinates.get(fid)]));
+        const result = await computation(request.limit || !filters.length ? request : {
+            ...request, workflow: [...request.workflow, { type: 'filter', filters }],
         });
         const tuples = new Map<string, unknown[]>();
+        let wholeBox = !!box?.folded && !having && !request.limit && sources.every(source => !source.aggregates.length);
         for (const row of result) {
-            if (groupBy.some(fid => row[fid] === undefined)) throw new Error('Missing key in grouped result');
-            if (keys.some(({ fid }) => JSON.stringify(row[fid]) !== JSON.stringify(selected.get(fid)))) continue;
-            // A hidden measure can pass HAVING even when the observation cannot enter the box.
-            const value = row[valueKey];
-            if (value === undefined) throw new Error('Missing observation in grouped result');
-            if (value === null || !Number.isFinite(temporal ? new Date(value).getTime() : Number(value))) continue;
-            const tuple = missing.map(fid => row[fid]);
-            tuples.set(JSON.stringify(tuple), tuple);
+            if (groupBy.some(fid => !Object.prototype.hasOwnProperty.call(row, fid))
+                || sources.some(s => s.aggregates.some(({ key }) => row[key] === undefined))) {
+                throw new Error('Missing key in grouped result');
+            }
+            if (dimensions.some(([fid, value]) => memberKey(row[fid]) !== memberKey(value))) continue;
+            // Match all coordinates and the observation on the same source. A wide
+            // row can contribute several folded values but identifies one group.
+            if (!sources.some(({ valueKey, aggregates }) => {
+                if (aggregates.some(({ key, value }) => memberKey(row[key]) !== memberKey(value))) return false;
+                const value = row[valueKey];
+                if (value === undefined && !groupBy.includes(valueKey)) throw new Error('Missing observation in grouped result');
+                return value != null && Number.isFinite(temporal ? new Date(value).getTime() : Number(value));
+            })) {
+                wholeBox = false;
+                continue;
+            }
+            const tuple = missing.map(fid => row[fid] ?? null);
+            tuples.set(JSON.stringify(tuple.map(memberKey)), tuple);
         }
         if (!tuples.size) return [];
+        // If every group at these coordinates contributed to the folded
+        // observation, the source rows already match the public predicates.
+        // Avoid splitting one table into a picker for every sparse detail pair.
+        if (wholeBox) return [{ label: '', computation: rowsFor() }];
         const values = Array.from(tuples.values());
-        const sets = missing.map((_, i) => new Map(values.map(tuple => [JSON.stringify(tuple[i]), tuple[i]])));
+        const sets = missing.map((_, i) => new Map(values.map(tuple => [memberKey(tuple[i]), tuple[i]])));
         // Independent IN predicates are exact only if the entire Cartesian product passed.
         if (sets.reduce((count, set) => count * set.size, 1) === tuples.size) {
-            return [{ label: '', computation: rowsFor(missing.map((fid, i) => oneOf(fid, Array.from(sets[i].values())))) }];
+            return [{ label: '', computation: rowsFor(missing.map((fid, i) => groupMembers(fid, Array.from(sets[i].values())))) }];
         }
-        const labels = [...keys.map(f => f.fid), ...missing].map(fid => {
+        const labels = [...keys, ...missing].map(fid => {
+            const aggregate = aggregates.find(f => f.key === fid);
+            if (aggregate) return aggregate.label;
             const field = fields.find(f => f.fid === fid);
             return (field?.dataset ? field.dataset + '.' : '') + (field?.name ?? fid);
         });
-        const fixed = keys.map(({ fid }) => selected.get(fid));
+        const fixed = Array.from(coordinates.values());
         return values.map(tuple => ({
-            label: [...fixed, ...tuple].map((value, i) => labels[i] + ' = ' + JSON.stringify(value)).join(' · '),
-            computation: rowsFor(missing.map((fid, i) => oneOf(fid, [tuple[i]]))),
+            label: [...fixed, ...tuple].map((value, i) => labels[i] + ' = ' + memberLabel(value ?? null)).join(' · '),
+            computation: rowsFor(missing.map((fid, i) => groupMembers(fid, [tuple[i]]))),
         }));
     }
     return { kind: 'groups', load };

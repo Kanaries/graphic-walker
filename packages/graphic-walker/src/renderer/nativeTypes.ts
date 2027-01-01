@@ -1,5 +1,6 @@
 import type { ComponentType, Ref } from 'react';
-import type { IChart, IChartExportResult, IComputationFunction, IRenderStatus, IViewField } from '../interfaces';
+import type { MarkSource } from '../store/storeStateLib';
+import type { IChannelScales, IChart, IChartExportResult, IComputationFunction, IRenderStatus, IViewField } from '../interfaces';
 
 /**
  * What the editor hands to the native worksheet renderer: the chart as stored, every
@@ -15,6 +16,8 @@ export interface NativeRendererProps {
      * with the chart's own primary color and palette applied, for the current light or dark mode.
      */
     colors: NativeRendererColors;
+    /** The host's optional color scale, resolved from the worksheet's query result. */
+    colorScale?: IChannelScales['color'];
     /** The editor's interface language, such as 'en-US' or 'zh-CN'. */
     locale: string;
     /**
@@ -39,7 +42,7 @@ export interface NativeRendererProps {
      * A mark was clicked. `mark` holds the value of every dimension that identifies it, by field id,
      * as stored in the data. The editor opens its menu at the event's position.
      */
-    onMarkClick?: (mark: Record<string, unknown>, event: MouseEvent) => void;
+    onMarkClick?: (mark: Record<string, unknown>, event: MouseEvent, source?: MarkSource) => void;
 }
 
 /** Each function rejects or throws while the chart is still loading. */

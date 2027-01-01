@@ -1,18 +1,17 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { parse, View } from 'vega';
-import { continuousColor, darkTheme, lightTheme, type Theme } from './color';
+import { continuousColor, darkTheme, lightTheme, withColorScale, type Theme } from './color';
 import { compileWorksheet, executePlan } from './compiler';
 import { valueKey } from './keys';
 import { defaultFont, setTextMeasure } from './layout';
 import type { Formats } from './formats';
-import { memberLabel } from './time';
-import { buildModel, type Zoom } from './model';
+import { buildModel, markQuery, type Zoom } from './model';
 import { withoutAxis, axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
 import { exportVegaSpec, sceneData, vegaSpec } from './vegaBackend';
 import { WorksheetExportError, worksheetImage, worksheetImageGrid, worksheetImageScene, worksheetImageSize, type WorksheetImageGrid } from './imageExport';
 import { resultTables, type ResultTable } from './export';
-import type { Computation, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
+import type { ColorSource, Computation, MarkQuery, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
 export interface WorksheetHandle {
     /** The whole sheet, not only the part in the window, with headers, axes and legend. */
@@ -41,6 +40,10 @@ export interface WorksheetProps {
     /** Live Vega renderer. Image exports are independent of this choice. */
     renderer?: 'canvas' | 'svg';
     computation: Computation;
+    /** A palette or a function of the color field's values in query order. */
+    colorScale?: ColorSource;
+    /** A palette error can be corrected or retried without remounting the sheet or repeating its query. */
+    renderColorError?: (message: string, retry: () => void) => React.ReactNode;
     /**
      * Upper bound of the scroll window. A shorter worksheet takes only the height it needs. A sheet
      * that is fitted or stretched in height takes all of it.
@@ -52,7 +55,7 @@ export interface WorksheetProps {
      * Called with the mark under a plain click, after the sheet's own selection, and with the DOM
      * event, whose position places a menu and whose propagation the host may stop.
      */
-    onMarkClick?: (selection: Selection, event: MouseEvent) => void;
+    onMarkClick?: (selection: Selection, event: MouseEvent, query?: MarkQuery) => void;
     onStatusChange?: (status: WorksheetStatus) => void;
     /** Data-dependent omissions in the current sheet. An empty list clears earlier warnings. */
     onWarningsChange?: (warnings: readonly WorksheetWarning[]) => void;
@@ -92,17 +95,52 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
     const host = useRef<HTMLDivElement>(null);
     const tip = useRef<HTMLDivElement>(null);
     const instance = useRef<View | null>(null);
+    // Undefined means no touch. Null means a rejected gesture whose browser
+    // click must not be mistaken for a click on the empty canvas.
+    const tap = useRef<{ x: number; y: number; datum?: Primitive } | null | undefined>(undefined);
     const click = useRef(onClick);
     click.current = onClick;
     const painted = useRef(onPainted);
     painted.current = onPainted;
     const [error, setError] = useState('');
+    const description = `Worksheet chart, ${scene.visiblePanes} visible ${scene.visiblePanes === 1 ? 'pane' : 'panes'}.`;
     useEffect(() => {
-        const view = new View(parse(vegaSpec(emptyScene(scene.background))), { renderer }).initialize(host.current!);
+        // Vega writes the host's ARIA attributes during initialize, even if the
+        // pane count stayed the same across a change of renderer.
+        const view = new View(parse(vegaSpec(emptyScene(scene.background), renderer)), { renderer })
+            .description(description).initialize(host.current!);
         instance.current = view;
+        tap.current = undefined;
+        // On canvas, pointerout clears the hovered mark before a touch's
+        // compatibility click arrives. Retain Vega's touch pick for that
+        // click only. Scrolling, cancellation and new gestures invalidate it.
+        const touchPick = (point: MouseEvent | Touch) => {
+            const picked = tap.current;
+            return picked && Math.hypot(point.clientX - picked.x, point.clientY - picked.y) < 4 ? picked : undefined;
+        };
+        if (renderer === 'canvas') {
+            const cancel = () => { tap.current = null; };
+            view.addEventListener('pointerdown', () => { tap.current = undefined; });
+            view.addEventListener('touchstart', (event, item) => {
+                const { touches } = event as TouchEvent;
+                tap.current = touches.length === 1
+                    ? { x: touches[0].clientX, y: touches[0].clientY, datum: item?.datum as Primitive | undefined }
+                    : null;
+            });
+            view.addEventListener('touchmove', event => {
+                const { touches } = event as TouchEvent;
+                if (touches.length !== 1 || !touchPick(touches[0])) cancel();
+            });
+            view.addEventListener('touchcancel', cancel);
+        }
         view.addEventListener('click', (event, item) => {
             const mouse = event as MouseEvent;
-            click.current(item?.datum as Primitive | undefined, mouse.ctrlKey || mouse.metaKey, mouse);
+            const wasTouch = tap.current !== undefined;
+            const picked = touchPick(mouse);
+            tap.current = undefined;
+            if (wasTouch && !picked) return;
+            const datum = picked ? picked.datum : item?.datum as Primitive | undefined;
+            click.current(datum, mouse.ctrlKey || mouse.metaKey, mouse);
         });
         // The tooltip follows the pointer and is moved without a React render.
         const hide = () => { if (tip.current) tip.current.style.visibility = 'hidden'; };
@@ -124,10 +162,11 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
         let active = true;
         const view = instance.current;
         // What was under the pointer may have moved or gone; the next pointer move brings the tooltip back.
+        if (tap.current) tap.current = null;
         if (tip.current) tip.current.style.visibility = 'hidden';
         if (view) {
-            view.width(scene.width).height(scene.height).background(scene.background);
-            for (const [name, values] of sceneData(scene)) view.data(name, values);
+            view.description(description).width(scene.width).height(scene.height).background(scene.background);
+            for (const [name, values] of sceneData(scene, renderer)) view.data(name, values);
             // The callback of the render this scene came from, so a host learns which sheet is now on screen.
             const notify = painted.current;
             void view.runAsync().then(() => { if (active) { setError(''); notify?.(); } }, reason => { if (active) setError(message(reason)); });
@@ -135,13 +174,13 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
         return () => { active = false; };
     }, [scene, renderer]);
     return <div style={{ position: 'relative', width: scene.width, height: scene.height }}>
-        <div ref={host} role="img" style={zoomable ? { userSelect: 'none', WebkitUserSelect: 'none' } : undefined} aria-label={`Worksheet chart, ${scene.visiblePanes} visible panes.`} />
+        <div ref={host} role="graphics-document" style={zoomable ? { userSelect: 'none', WebkitUserSelect: 'none' } : undefined} aria-label={description} />
         <div ref={tip} role="tooltip" style={{ position: 'absolute', left: 0, top: 0, visibility: 'hidden', maxWidth: 360, whiteSpace: 'pre-line', background: '#172033', color: '#fff', borderRadius: 6, padding: '8px 12px', fontSize: 12, lineHeight: 1.5, pointerEvents: 'none', zIndex: 1 }} />
         {error ? <div role="alert">{error}</div> : null}
     </div>;
 }
 
-export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, renderer = 'canvas', computation, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
+export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, renderer = 'canvas', computation, colorScale, renderColorError, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
     const theme = useMemo<Theme>(() => themeProp === 'light' ? lightTheme : themeProp === 'dark' ? darkTheme : themeProp,
         [typeof themeProp === 'string' ? themeProp : JSON.stringify(themeProp)]);
     const compiled = useMemo(() => {
@@ -199,11 +238,23 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const scrollbar = stretch ? viewport.bar : 0;
     // Row headers get at most 40% of the window. Rounded so that dragging a window edge does not rebuild the layout on every pixel.
     const headerWidth = Math.max(96, Math.round(viewport.width * 0.4 / 24) * 24);
-    const built = useMemo(() => {
+    // Resolve once per result and color setting, independently of layout and zoom.
+    const [colorAttempt, retryColor] = useState(0);
+    const colored = useMemo(() => {
         if (!compiled.plan || result?.key !== queryKey || !result.data) return undefined;
-        try { return { model: buildModel(compiled.plan, result.data, { width: targetWidth, height: targetHeight, headerWidth, font: theme.font, scrollbar }, formats, zoom), error: '' }; }
+        try { return { plan: withColorScale(compiled.plan, result.data, colorScale), error: '' }; }
+        catch (error) { return { plan: undefined, error: message(error) }; }
+    }, [compiled.plan, result, queryKey, colorScale, colorAttempt]);
+    // A palette change can repaint the same result without starting a new
+    // rendering/idle cycle. Hosts may create an inline palette on each status.
+    const layout = useMemo(() => ({
+        plan: compiled.plan, result, target: { width: targetWidth, height: targetHeight, headerWidth, font: theme.font, scrollbar }, formats, zoom,
+    }), [compiled.plan, result, targetWidth, targetHeight, scrollbar, headerWidth, formats, zoom, theme.font]);
+    const built = useMemo(() => {
+        if (!colored?.plan || !layout.result?.data) return undefined;
+        try { return { model: buildModel(colored.plan, layout.result.data, layout.target, layout.formats, layout.zoom), error: '' }; }
         catch (error) { return { model: undefined, error: message(error) }; }
-    }, [compiled.plan, result, queryKey, targetWidth, targetHeight, scrollbar, headerWidth, formats, zoom, theme.font]);
+    }, [colored, layout]);
     const fresh = built?.model;
     // While the next result is on its way the last sheet stays up, so a change of fields does not blank the chart.
     const last = useRef(fresh);
@@ -256,7 +307,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             },
             exportVega: () => exportVegaSpec(worksheetImageScene(ready().model, theme)),
             exportRecords() {
-                if (!compiled.plan || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
+                if (!model || !compiled.plan || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
                 return resultTables(compiled.plan, result.data);
             },
             size() {
@@ -264,12 +315,12 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             },
         };
     }, [model, loading, theme, compiled.plan, result, queryKey, formats, zoom]);
-    const error = compiled.error || built?.error || (result?.key === queryKey ? result.error : '');
-    const [painted, setPainted] = useState<typeof fresh>();
+    const error = compiled.error || colored?.error || built?.error || (result?.key === queryKey ? result.error : '');
+    const [painted, setPainted] = useState<typeof layout>();
     // A sheet whose queries have changed is waiting from that very render on, before the new ones are sent.
     // A host that looks right after it changed the sheet is not told that the sheet is ready.
     const waiting = loading || Boolean(compiled.plan && result?.key !== queryKey);
-    const status: WorksheetStatus = error ? 'error' : waiting ? 'querying' : fresh && painted !== fresh ? 'drawing' : 'idle';
+    const status: WorksheetStatus = error ? 'error' : waiting ? 'querying' : fresh && painted !== layout ? 'drawing' : 'idle';
     const reportStatus = useRef(onStatusChange);
     reportStatus.current = onStatusChange;
     useEffect(() => { reportStatus.current?.(status); }, [status]);
@@ -368,10 +419,14 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             element.removeEventListener('dblclick', reset);
         };
     }, [zoomable]);
-    const colorField = model?.plan.spec.color ? model.plan.spec.instances[model.plan.spec.color] : undefined;
+    const palette = model?.plan.colorMapping?.range;
+    const category = palette?.length ? palette : theme.category;
+    const colorLegend = model?.legends.find(block => block.channel === 'color');
     const report = useRef(onError);
     report.current = onError;
-    useEffect(() => { report.current?.(error || ''); }, [error]);
+    const localError = colored?.error && renderColorError;
+    const reportedError = localError ? '' : error;
+    useEffect(() => { report.current?.(reportedError || ''); }, [reportedError]);
     return <div style={{ position: 'relative', color: theme.text, fontFamily: 'system-ui, sans-serif', fontSize: 13 }}>
         {/* Compact hosts still get the status, for screen readers and tests, without it taking space. */}
         <div aria-live="polite" data-testid="worksheet-status" style={compact
@@ -380,24 +435,28 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
             {loading ? 'Querying…' : model ? `${model.panes.length} panes · ${scene.visiblePanes} visible · ${model.rows.leaves.length} × ${model.columns.leaves.length} positions · ${model.plan.tasks.length} query tasks · ${model.panes.reduce((n, p) => n + p.records.length, 0)} marks` : 'Worksheet'}
         </div>
         {/* In a window too narrow for the legend strip the colors are named here instead. */}
-        {model && colorField && scene.legend === 'omitted' ? <div data-testid="worksheet-legend" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', paddingBottom: 6, fontSize: 11 }}>
-            <strong>{colorField.label}</strong>
+        {model && colorLegend && scene.legend === 'omitted' ? <div data-testid="worksheet-legend" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', paddingBottom: 6, fontSize: 11 }}>
+            <strong>{colorLegend.title}</strong>
             {model.colorScale
-                ? <><span>{model.format.ticks(model.colorScale.domain)[0]}</span><span style={{ width: 72, height: 8, borderRadius: 2, background: `linear-gradient(to right, ${[0, .25, .5, .75, 1].map(t => continuousColor(model.colorScale!, model.colorScale!.domain[0] + (model.colorScale!.domain[1] - model.colorScale!.domain[0]) * t, theme, model.plan.spec.mark === 'rect')).join(', ')})` }} /><span>{model.format.ticks(model.colorScale.domain)[1]}</span></>
-                : <>{model.colors.slice(0, 12).map((c, i) => <span key={valueKey(c)}><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: theme.category[i % theme.category.length], marginRight: 4 }} />{memberLabel(colorField, c, model.format)}</span>)}{model.colors.length > 12 ? <span>{model.format.words.more(model.colors.length - 12)}</span> : null}</>}
+                ? <><span>{colorLegend.entries[0].label}</span><span style={{ width: 72, height: 8, borderRadius: 2, background: `linear-gradient(to right, ${[0, .25, .5, .75, 1].map(t => continuousColor(model.colorScale!, model.colorScale!.domain[0] + (model.colorScale!.domain[1] - model.colorScale!.domain[0]) * t, theme, model.plan.spec.mark === 'rect')).join(', ')})` }} />{colorLegend.entries[1] && <span>{colorLegend.entries[1].label}</span>}</>
+                : <>{model.colors.slice(0, 12).map((c, i) => <span key={valueKey(c)}><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: category[i % category.length], marginRight: 4 }} />{colorLegend.entries[i].label}</span>)}{model.colors.length > 12 ? <span>{model.format.words.more(model.colors.length - 12)}</span> : null}</>}
         </div> : null}
-        {error ? <p role="alert" style={{ color: '#d92d20' }}>{error}</p> : null}
+        {error && (localError
+            ? <div style={{ position: 'absolute', inset: 0, zIndex: 1, overflow: 'auto', background: theme.paper }}>
+                {localError(error, () => retryColor(n => n + 1))}
+            </div>
+            : <p role="alert" style={{ color: '#d92d20' }}>{error}</p>)}
         {!loading && model && !model.panes.length ? <p>{model.format.words.empty}</p> : null}
         <div ref={scrollHost} data-testid="worksheet-scroll" aria-label="Scrollable worksheet" tabIndex={0} onKeyDown={event => { if (event.key === 'Escape' && selection.size) select(new Map()); }} style={{ position: 'relative', overflow: 'auto', height: hostHeight, background: theme.paper, ...(compact ? {} : { border: `1px solid ${theme.line}`, borderRadius: 8 }) }}>
             <div style={{ width: model?.width ?? 1, height: model?.height ?? 1, position: 'relative' }}>
                 <div ref={surface} style={{ position: 'sticky', top: 0, left: 0, width: viewport.width, height: viewport.height, visibility: error ? 'hidden' : 'visible', ...(loading ? { opacity: 0.5, pointerEvents: 'none' as const } : {}) }}>
-                    <VegaViewport scene={scene} renderer={renderer} zoomable={zoomable} onPainted={() => setPainted(fresh)} onClick={(item, additive, event) => {
+                    <VegaViewport scene={scene} renderer={renderer} zoomable={zoomable} onPainted={() => setPainted(fresh ? layout : undefined)} onClick={(item, additive, event) => {
                         const hit = item?.selection;
                         if (!hit) { if (!additive && selection.size && (!item || item.layer === 'body')) select(new Map()); return; }
                         const next = new Map(additive ? selection : []);
                         if (additive && next.has(hit.id)) next.delete(hit.id); else next.set(hit.id, hit);
                         select(next);
-                        if (!additive) markClick.current?.(hit, event);
+                        if (!additive) markClick.current?.(hit, event, model && markQuery(model, hit));
                     }} />
                 </div>
             </div>

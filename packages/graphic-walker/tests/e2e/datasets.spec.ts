@@ -178,3 +178,55 @@ test('a late group response cannot replace the newly selected box', async ({ pag
     await expect(dialog.locator('tbody tr')).toHaveCount(1);
     await expect(dialog.locator('tbody')).toContainText('Plums');
 });
+
+for (const channel of ['color', 'size', 'opacity']) {
+    test(`aggregate ${channel} identifies the clicked box without leaking into source filters`, async ({ page }) => {
+        await page.goto('/tests/e2e/datasets.html?split=' + channel + (channel === 'size' ? '&unfiltered' : ''));
+        await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('Alicia');
+        const svg = page.getByTestId('worksheet-scroll').locator('svg');
+        const positions = await svg.locator('.mark-rect').nth(1).locator('path').evaluateAll(paths => {
+            const frame = paths[0].closest('svg')!.getBoundingClientRect();
+            return paths.map(p => p.getBoundingClientRect()).filter(b => b.width > 10 && b.height > 2)
+                .sort((a, b) => a.left - b.left)
+                .map(b => ({ x: b.left - frame.left + b.width / 4, y: b.top - frame.top + b.height / 2 }));
+        });
+        expect(positions).toHaveLength(2);
+        const dialog = page.getByRole('dialog');
+        const picker = dialog.getByRole('combobox', { name: 'Matching group' });
+        for (const i of [0, 1]) {
+            await svg.click({ position: positions[i] });
+            await page.getByText('View Data', { exact: true }).click();
+            expect(await page.evaluate(() => window.datasets.selection())).toEqual({
+                mark: { 'wvjl67o803.name': 'Alicia' }, filters: { 'wvjl67o803.name': ['Alicia'] },
+            });
+            await expect(picker.locator('option')).toHaveCount(2);
+            await expect(picker.locator('option:checked')).toContainText('mean(Total) = ' + (i ? 30 : 15));
+            const rows = dialog.locator('tbody tr');
+            await expect(rows).toHaveCount(2);
+            await expect(rows.first()).toContainText(i ? 'West' : 'East');
+            await expect(rows.last().locator('td').last()).toHaveText(i ? '40' : '20');
+            await picker.selectOption({ index: 1 });
+            await expect(rows).toHaveCount(i ? 3 : 4);
+            await expect(rows.first()).toContainText(i ? 'East' : 'West');
+            await expect(rows.first()).toContainText('Limes');
+            if (!i) {
+                await page.keyboard.press('Escape');
+                await expect(dialog).toBeHidden();
+            }
+        }
+        const requests = await page.evaluate(() => window.datasets.queries);
+        const details = requests.filter(q => q.workflow.some(s => s.type === 'view' && s.query.some(v => v.op === 'raw')));
+        expect(details.length).toBeGreaterThanOrEqual(4);
+        for (const q of details) {
+            expect(q.workflow[0].type).toBe('join');
+            expect(JSON.stringify(q)).not.toContain('__ws_');
+        }
+        // Even a second chart with exactly the same dimensions and channels needs its own click.
+        await page.evaluate(() => window.datasets.selectChart(1));
+        await expect(dialog.getByText(/does not identify a single group/)).toBeVisible();
+        await expect(dialog.locator('tbody')).toHaveCount(0);
+        await page.evaluate(() => window.datasets.selectChart(0));
+        await expect(dialog.getByText(/does not identify a single group/)).toBeVisible();
+        await expect(dialog.locator('tbody')).toHaveCount(0);
+    });
+}

@@ -4,11 +4,11 @@ import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { isBin, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
-import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
+import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { boxFields, normalizedAxis, stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
-import { memberLabel as labelMember, periodEnd, positionValue, timeLabel } from './time';
-import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
+import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
+import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
 export interface Viewport { x: number; y: number; width: number; height: number }
@@ -39,6 +39,8 @@ export interface Primitive {
     symbol?: string;
     align?: 'left' | 'center' | 'right'; angle?: number; size?: number; fontSize?: number; fontWeight?: number; opacity?: number;
     selection?: Selection; tooltip?: string;
+    /** Geometry for a sector and visibility of transparent series hit targets in live SVG. */
+    sector?: Sector; aria?: boolean;
 }
 export interface Scene {
     width: number; height: number; items: Primitive[]; visiblePanes: number;
@@ -109,7 +111,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const { spec } = model.plan;
     const { rows, columns, frame } = model;
     const { left, top } = frame;
-    const ink = state.theme ?? lightTheme;
+    const theme = state.theme ?? lightTheme;
+    const palette = model.plan.colorMapping?.range;
+    const ink = palette?.length ? { ...theme, category: palette } : theme;
     setFont(ink.font);
     const { format } = model, { words } = format;
     const memberLabel = (field: FieldInstance | undefined, value: Value) => labelMember(field, value, format);
@@ -183,6 +187,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
     const sizeRange = sizeScale?.range, opacityRange = opacityScale?.range;
+    const areaAt = (level: number) => sizeRange ? Math.max(1, inRange(sizeRange, level)) : pointArea(level);
     // Fit an explicit pixel range into a slot without mapping all large sizes to one width.
     const fitSize = (step: number, t: number) => {
         const low = Math.min(...sizeRange!), high = Math.max(...sizeRange!);
@@ -196,8 +201,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // A trail can vary in width, but a single filled path has one color and opacity.
     // Group both channels by their returned values, including aggregate aliases.
     const seriesFields = encodingFields.filter(f => isTrail
-        ? f.id === spec.color || f.id === spec.opacity || (f.display === 'discrete' && spec.detail?.includes(f.id))
-        : f.display === 'discrete' && f !== textField);
+        ? f.id === spec.color || f.id === spec.opacity || (groupsMarks(f) && spec.detail?.includes(f.id))
+        : groupsMarks(f) && f !== textField);
     const trailWidth = (t: number, scale = sizeScale) => {
         if (!Number.isFinite(t)) return spec.size ? 1 : 2;
         const count = scale?.members?.length;
@@ -273,22 +278,28 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const boxPredicates = groups.filter(f => !f.aggregate);
         const outlierKeys = spec.mark === 'boxplot' ? [...dimensions, ...groups.filter(f => f.aggregate)] : dimensions;
         // What a value of a field reads as: a moment or a period for a time field, a number for a continuous one, the member's name otherwise.
-        const read = (f: FieldInstance, value: unknown, number = format.number): string =>
-            f.display === 'continuous' && f.scale !== 'time' && typeof value === 'number' ? number(value) : memberLabel(f, value as Value);
+        const read = (f: FieldInstance, value: unknown, number = format.number): string => {
+            if (f.display === 'continuous' && f.scale !== 'time') {
+                const n = numberValue(value);
+                if (Number.isFinite(n)) return number(n);
+            }
+            return memberLabel(f, value as Value);
+        };
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value, format.tooltipNumber)}`;
         const endpoint = normalizedAxis(spec, xField, yField);
         const lengthAxis = endpoint ?? valueAxis(spec.mark, xField, yField);
         const noAxes = !xField && !yField;
         const isLine = spec.mark === 'line' && !noAxes, isArea = spec.mark === 'area' && !noAxes, joined = isLine || isArea || isTrail;
-        // A line runs along x unless x is the only value axis. An area runs across its value axis.
-        const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && xContinuous && !yContinuous;
+        // Trails follow X. Lines follow their date axis, and areas run across the value axis.
+        const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && lineOrderAxis(xField, yField) === 'y';
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
         // Complete a sparse stack at every continuous position. A missing
         // series adds zero to the underlying stack, without creating a record.
         const stack = stackMode(model.plan, xField, yField);
         const stackedArea = isArea && stack && lengthAxis && xContinuous && yContinuous;
         const levels = ((isLine && endpoint) || stackedArea) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
-        const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
+        type Vertex = { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number; hit?: Primitive };
+        const lines = new Map<string, { selected: boolean; transparent: boolean; points: Vertex[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
@@ -414,6 +425,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const xValue = mark.box && lengthAxis === 'x' ? mark.box.median : endpoint === 'x' ? mark.end : xContinuous ? positionValue(xField!, record) : 0;
             const yValue = mark.box && lengthAxis === 'y' ? mark.box.median : endpoint === 'y' ? mark.end : yContinuous ? positionValue(yField!, record) : 0;
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue, record)) || (yContinuous && !placed(rowLeaf, yValue, record));
+            // An unknown position has no order in a line. A missing measure at
+            // a known position still breaks the line at that point.
+            if (missing && (!joined || !Number.isFinite(alongY ? yValue : xValue))) continue;
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
             const xBin = binX ? binBand(columnLeaf, record[xField!.field], px) : undefined;
@@ -448,8 +462,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const label = labelField && !mark.outlier ? labelOf(record) : '';
             const labelWidth = label ? textWidth(label, 10) : 0;
             const keys = mark.box ? groups : mark.outlier ? outlierKeys : dimensions;
-            const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
+            const id = missing ? '' : JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
             const selected = selecting && state.selected!.has(id);
+            let vertex: Vertex | undefined;
             if (joined) {
                 const order = alongY ? (yContinuous ? (isArea ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
                 if (Number.isFinite(order)) {
@@ -457,8 +472,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         levels.set(order, isArea ? { x: bx, y: by } : endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
                     }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
-                    const line = lines.get(key) ?? { selected: false, points: [] };
-                    line.points.push({ order, x, y, bx, by, missing, color, size: sizeLevel, alpha });
+                    const line = lines.get(key) ?? { selected: false, points: [], transparent: false };
+                    vertex = { order, x, y, bx, by, missing, color, size: sizeLevel, alpha };
+                    line.transparent ||= alpha === 0;
+                    line.points.push(vertex);
                     line.selected ||= selected;
                     lines.set(key, line);
                 }
@@ -489,7 +506,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // fill of a thin ring or sliver, especially in a raw chart.
                 const outline = outer - inner >= 2 && (end - start) * 2 * Math.PI * outer >= 2
                     ? { stroke: ink.paper, strokeWidth: 1 } : {};
-                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, ...outline, ...extra });
+                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), sector: mark.sector, fill: color, ...outline, ...extra });
                 if (labelField && outer > inner && end > start && fade > 0) {
                     const key = `${mark.row}|${mark.column}`;
                     const sectors = sectorLabels.get(key) ?? [];
@@ -649,7 +666,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const f = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
                 const raw = f ? record[resultKey(f)] : undefined;
                 const cell = !xContinuous && !yContinuous;
-                const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
+                const shown = !f ? '•' : raw == null ? '' : read(f, raw, n =>
+                    cell || (n !== 0 && Math.abs(n) < 1) ? format.number(n) : format.tick(n));
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
                 const list = noAxes && (f?.display === 'discrete' || columnLeaf.size > bodyRight - left);
                 text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown,
@@ -667,19 +685,24 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const width = (xContinuous ? 10 : columnLeaf.size - 1) * share, height = (yContinuous ? 10 : rowLeaf.size - 1) * share;
                 bar(x - width / 2, y - height / 2, width, height, color, extra);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
-            } else if (isArea || isTrail) {
+            } else if (joined) {
                 // Keep each vertex selectable independently of the series outline.
                 const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
-                items.push({ kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined });
-                if (label) write(label, labelWidth, [{ x, y: y - 6, align: 'center' }]);
-            } else if (isLine) {
-                items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
-                if (label) write(label, labelWidth, [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]);
+                const hit: Primitive = isLine ? { kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra }
+                    : { kind: 'symbol', layer: 'body', x, y, size: diameter ** 2, fill: 'transparent', ...extra, opacity: undefined };
+                if (alpha === 0 && vertex) {
+                    hit.aria = false;
+                    vertex.hit = hit;
+                }
+                items.push(hit);
+                if (label) write(label, labelWidth, isLine
+                    ? [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]
+                    : [{ x, y: y - 6, align: 'center' }]);
             } else {
                 // With no axis a line becomes a dot. The line range specifies
                 // its diameter, while a point range measures area.
                 const area = !sized ? 44 : noAxes && spec.mark === 'line' && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) ** 2
-                    : sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) : pointArea(sizeLevel);
+                    : areaAt(sizeLevel);
                 const reach = Math.sqrt(area / Math.PI) + 3;
                 // A point is hollow, with a transparent fill so the inside still takes the pointer. A circle is filled.
                 items.push(spec.mark === 'point' && !ink.pointFilled ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: ink.pointStrokeWidth ?? 1.5, ...extra }
@@ -775,7 +798,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
         const areaOpacity = stack ? 0.85 : 0.5;
         let neighbors: ReturnType<typeof areaNeighbors> | undefined;
-        for (const { points, selected } of lines.values()) {
+        for (const { points, selected, transparent } of lines.values()) {
             type Point = typeof points[number];
             let vertices = points;
             // Each populated area run tapers to zero at its immediate neighbours.
@@ -803,7 +826,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     }
                     for (const order of adjacent ?? levels.keys()) if (!present.has(order)) {
                         const pos = levels.get(order)!;
-                        vertices.push({ ...points[0], ...pos, bx: pos.x, by: pos.y, order, missing: false, size: NaN, alpha: NaN });
+                        vertices.push({ ...points[0], ...pos, hit: undefined, bx: pos.x, by: pos.y, order, missing: false, size: NaN, alpha: NaN });
                     }
                 }
             }
@@ -842,13 +865,18 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 continue;
             }
             // A line or an area has one color. With a measure on color only its points are tinted.
-            const color = model.colorScale ? ink.mark : points[0].color;
+            const color = colorField?.display === 'continuous' && !colorField.dimension ? ink.mark : points[0].color;
             // It has one width and one opacity too: the average over its points, which for a dimension is the member's own.
             const drawn = segments.flat();
             const mean = (values: number[]) => { const finite = values.filter(Number.isFinite); return finite.length ? finite.reduce((a, b) => a + b, 0) / finite.length : NaN; };
             const sizeLevel = mean(drawn.map(p => p.size));
             const alpha = mean(drawn.map(p => p.alpha));
             const faded = (selecting && !selected ? dimmed : 1) * (Number.isFinite(alpha) ? alpha : 1);
+            // A nonzero series average paints the entire area or line. An
+            // isolated line vertex has no stroke to reveal a transparent point.
+            if (transparent && faded > 0) for (const segment of segments) {
+                if (isArea || segment.length > 1) for (const p of segment) if (p.hit) p.hit.aria = true;
+            }
             const at = (x: number, y: number) => `${x.toFixed(1)},${y.toFixed(1)}`;
             if (isArea) for (const segment of segments) {
                 const [only] = segment;
@@ -1011,13 +1039,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         let y = 0;
         for (const block of model.legends) {
             const room = viewport.height - y - legendTitleHeight - 2;
-            if (block.kind === 'ramp' ? room < 36 : room < block.step) break;
+            if (block.kind === 'ramp' ? y + block.height > viewport.height : room < block.step) break;
             text('legend', x + 12, y + 17, fitText(block.title, inner, metrics.fontSize, 600), { fontWeight: 600, tooltip: block.title });
             if (block.kind === 'ramp' && model.colorScale) {
                 const [low, high] = model.colorScale.domain, steps = 40;
                 for (let i = 0; i < steps; i++) rect('legend', x + 12 + i * inner / steps, y + 28, inner / steps + .5, 10, continuousColor(model.colorScale, low + (high - low) * (i + .5) / steps, ink, cells));
-                text('legend', x + 12, y + 52, block.entries[0].label, { fontSize: 10, fill: ink.muted });
-                text('legend', x + 12 + inner, y + 52, block.entries[1].label, { fontSize: 10, fill: ink.muted, align: 'right' });
+                const [first, last] = block.entries;
+                text('legend', x + 12, y + 52, fitText(first.label, inner, 10), { fontSize: 10, fill: ink.muted, tooltip: first.label });
+                if (last) text('legend', x + 12 + inner, y + block.height - 12, fitText(last.label, inner, 10), { fontSize: 10, fill: ink.muted, align: 'right', tooltip: last.label });
                 y += block.height;
                 continue;
             }
@@ -1032,10 +1061,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     const width = Math.min(block.step - 2, trailWidth(entry.level));
                     rect('legend', x + 12, middle - width / 2, 18, width, ink.muted);
                 }
-                else if (block.channel === 'size') items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size: (4 + 14 * entry.level) ** 2 * Math.PI / 4, fill: ink.muted });
-                else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
+                else if (block.channel === 'size') {
+                    const size = sizeScale?.domain && (spec.mark === 'circle' || spec.mark === 'point')
+                        ? areaAt(entry.level) * Math.min(1, 256 / Math.max(areaAt(0), areaAt(1)))
+                        : (4 + 14 * entry.level) ** 2 * Math.PI / 4;
+                    items.push({ kind: 'symbol', layer: 'legend', x: x + 21, y: middle, size, fill: ink.muted });
+                } else if (block.channel === 'opacity') rect('legend', x + 12, middle - 5, 10, 10, colorField ? ink.text : ink.mark, { opacity: opacityRange ? Math.min(1, Math.max(0, inRange(opacityRange, entry.level))) : opacityAt(entry.level) });
                 else items.push({ kind: 'symbol', layer: 'legend', x: x + 17, y: middle, size: 60, symbol: shapes[entry.level % shapes.length], ...(spec.mark === 'point' ? { fill: 'transparent', stroke: ink.text, strokeWidth: 1.5 } : { fill: ink.text }) });
-                text('legend', x + 12 + gutter, middle + 4, fitText(entry.label, inner - gutter), { tooltip: entry.label });
+                const fontSize = textWidth(entry.label) > inner - gutter ? 10 : metrics.fontSize;
+                text('legend', x + 12 + gutter, middle + 4, fitText(entry.label, inner - gutter, fontSize), { tooltip: entry.label, fontSize });
             });
             if (shown < block.entries.length) text('legend', x + 12, y + legendTitleHeight + shown * block.step + block.step / 2, words.more(block.entries.length - shown), { fill: ink.muted });
             y += legendTitleHeight + Math.min(block.entries.length, shown + (shown < block.entries.length ? 1 : 0)) * block.step + 6;
