@@ -128,7 +128,10 @@ export class VizSpecStore {
         const disposer = reaction(
             () => this.currentVis,
             () => {
-                markSources.delete(this.selectedMarkObject);
+                const previous = markSources.get(this.selectedMarkObject);
+                // A replacement chart must not reinterpret the previous Vega selection.
+                if (previous === 'expired' || previous?.markType) markSources.set(this.selectedMarkObject, 'expired');
+                else markSources.delete(this.selectedMarkObject);
                 document.dispatchEvent(
                     new CustomEvent('edit-graphic-walker', {
                         detail: {
@@ -921,14 +924,18 @@ export function renderSpec(spec: Specification, meta: IMutField[], name: string,
     if ((spec.geomType?.length ?? 0) > 0) {
         chart.config.geoms = spec.geomType?.map((g) => geomAdapter(g)) ?? ['tick'];
     }
-    if ((spec.facets?.length ?? 0) > 0) {
+    const pie = chart.config.geoms[0] === 'arc';
+    if (spec.facets?.length || (pie && spec.highFacets?.length)) {
         const facets = (spec.facets || []).concat(spec.highFacets || []);
         for (let facet of facets) {
             const f = fields.find((f) => f.fid === facet);
             f && (chart.encodings.rows = chart.encodings.rows.concat([f]));
         }
+        if (pie && chart.encodings.rows.some((field) => field.analyticType === 'dimension')) {
+            chart.layout = { ...chart.layout, pieFacets: true };
+        }
     }
-    if (spec.position) {
+    if (spec.position && !chart.layout.pieFacets) {
         const [cols, rows] = spec.position;
         if (cols) {
             const f = fields.find((f) => f.fid === cols);

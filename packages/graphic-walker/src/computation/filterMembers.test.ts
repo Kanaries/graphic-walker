@@ -1,9 +1,20 @@
 import type { IDataQueryPayload } from '../interfaces';
+import { filterCacheKey } from '../utils';
 import { rowsOf, sourceOf } from '../../tests/queryHelpers';
 import { executeWorkflow } from './executeWorkflow';
 import { runQuery } from './engine/query';
 
 jest.mock('lodash-es', () => jest.requireActual('lodash'));
+
+test('the cache keeps typed filter members distinct from JSON lookalikes and tag strings', () => {
+    const members = [null, undefined, NaN, Infinity, -Infinity, 1, '1', BigInt(1), new Date(1), new Date(NaN), new Date(1).toISOString(),
+        '@number:NaN', '@date:1', '@undefined', '@bigint:1', '@@date:1'];
+    const keys = members.map(member => filterCacheKey({ rule: { type: 'one of', value: [member] } }));
+    expect(new Set(keys).size).toBe(members.length);
+    expect(filterCacheKey([new Date(1)])).toBe(filterCacheKey([new Date(1)]));
+    expect(filterCacheKey([{ key: undefined }])).not.toBe(filterCacheKey([{}]));
+    expect(filterCacheKey([{ key: null }])).not.toBe(filterCacheKey([{ key: NaN }]));
+});
 
 // A member chosen in a legend, a filter or the detail view has the type
 // of the value in the record. Its printed form can itself be a member.
