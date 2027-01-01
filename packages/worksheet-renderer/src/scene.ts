@@ -567,6 +567,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0)
                         || (intervalPosition && !!stack && (counts.get(intervalOnY ? yValue : xValue) ?? 0) > 1);
                 const forward = mark.end >= mark.start;
+                // A zero at the far edge may only have room for its label on
+                // the other side of the baseline, especially with a custom format.
+                const zero = !piled && mark.start === mark.end;
                 // Zero on a log axis is drawn at the edge nearest zero. Test the true end
                 // before giving an in-range bar a minimum half pixel of length inward.
                 const { type, domain } = (lengthAxis === 'x' ? columnLeaf : rowLeaf).scale!;
@@ -575,7 +578,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (horizontal) {
                     const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end);
                     const width = Math.max(.5, Math.abs(b - a));
-                    const inward = (dateBar || binY) && a === b && mark.start === domain[1];
+                    const inward = clip && a === b && mark.start === domain[1];
                     const visible = bar((logBase && !forward) || inward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
                     if (label && visible) {
@@ -583,6 +586,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         const beside = !fits && width >= labelWidth + 8;
                         write(label, labelWidth, [
                             !piled && { x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' },
+                            zero && { x: end - 4, y: y + 4, align: 'right' },
                             piled && fits && { x: at, y: y + 4, align: 'center', fill: inkOn(color) },
                             !piled && fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) },
                             beside && besideDate(date, 0, thickness, 12, at, y) && { x: at, y: y - thickness / 2 - 3, align: 'center' },
@@ -592,9 +596,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 } else {
                     const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end);
                     const height = Math.max(.5, Math.abs(b - a));
-                    // At an automatic zero baseline the half-pixel hit target
-                    // must extend into the plotting range to survive clipping.
-                    const inward = (aggregateBar || dateBar || binX) && a === b && mark.start === domain[0];
+                    // At a clipped baseline the half-pixel hit target must
+                    // grow into the range so that both it and its label remain.
+                    const inward = clip && a === b && mark.start === domain[0];
                     const visible = bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
                     if (label && visible) {
@@ -602,6 +606,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                         const beside = !fits && height >= 14;
                         write(label, labelWidth, [
                             !piled && { x, y: forward ? end - 4 : end + 12, align: 'center' },
+                            zero && { x, y: end + 12, align: 'center' },
                             fits && { x, y: at + 4, align: 'center', fill: inkOn(color) },
                             beside && besideDate(date, 1, thickness, labelWidth, x, at) && { x: x + thickness / 2 + 4, y: at + 4, align: 'left' },
                             beside && besideDate(date, 0, thickness, labelWidth, x, at) && { x: x - thickness / 2 - 4, y: at + 4, align: 'right' },

@@ -168,3 +168,31 @@ test('thousands of nested date pairs retain every mark without labelling hidden 
     assert.equal(bars.length, data.length);
     assert.equal(labels.length, 0);
 });
+
+for (const horizontal of [false, true]) {
+    test(`zero category bars keep their label and hit target on the edge of fixed or zoomed axes, horizontal = ${horizontal}`, async () => {
+        const axis = horizontal ? 'columns' : 'rows';
+        const base: WorksheetSpec = {
+            ...pair, columns: field(horizontal ? 'sum' : 'segment'), rows: field(horizontal ? 'segment' : 'sum'),
+        };
+        for (const sign of [1, -1]) {
+            const rows = [0, 50, 100].map((value, i) => ({ segment: 'ABC'[i], value: sign * value }));
+            const [min, max] = sign > 0 ? [0, 80] : [-80, 0];
+            for (const limits of [{ min, max }, { max }, undefined]) {
+                const plan = compileWorksheet(limits ? { ...base, scales: { [axis]: limits } } : base);
+                const result = await executePlan(plan, reference(rows));
+                const key = buildModel(plan, result)[axis].leaves[0].scale!.key!;
+                const zoom: Zoom | undefined = limits ? undefined : { [key]: [min, max] };
+                for (const number of [undefined, (n: number) => n.toFixed(2)]) {
+                    const { bars, labels } = marks(fullScene(buildModel(plan, result, undefined, { number }, zoom)).items);
+                    const zero = bars.find(b => b.selection!.values.segment === 'A');
+                    const label = labels.find(p => p.text === (number ? '0.00' : '0'));
+                    assert.ok(label, 'zero label ' + JSON.stringify({ sign, limits }));
+                    assert.ok(zero, 'zero target ' + JSON.stringify({ sign, limits }));
+                    assert.equal(horizontal ? zero.width : zero.height, .5);
+                    assert.ok(horizontal ? near(label.y - 4, zero.y + zero.height! / 2) : near(label.x, zero.x + zero.width! / 2));
+                }
+            }
+        }
+    });
+}
