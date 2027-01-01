@@ -147,7 +147,7 @@
         "reasons": {
             "box_axis": "A box plot needs at least one continuous axis, such as a number or a date.",
             "bar_axis": "Bar marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.",
-            "area_axis": "For this area chart, put a measure on one axis and a dimension or date on the other.",
+            "area_axis": "Area charts need at least one measure or continuous date axis.",
             "arc_axis": "Arc marks take dimensions on rows and columns. The measure goes on angle.",
             "box_raw_channels": "Use unaggregated fields on Color, Size and Opacity for a box plot of individual records.",
             "shape_dimension": "Shape takes a dimension.",

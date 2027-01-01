@@ -160,3 +160,45 @@ test('ISO year angle spans from actual Monday timestamps abut across both 52 and
         { start: 105 / 157, end: 1 },
     ]);
 });
+
+for (const horizontal of [false, true]) {
+    test(`drilled date bars cover the calendar period and retain stack labels, horizontal = ${horizontal}`, async () => {
+        for (const [timeUnit, months] of [['month', 1], ['quarter', 3], ['year', 12]] as const) {
+            const rows = [0, 1, 3].flatMap(i => ['a', 'b'].map(segment => ({ date: Date.UTC(2024, i * months, 1), segment, value: 10 })));
+            const date = { ...instances.date, timeUnit };
+            const spec: WorksheetSpec = { ...base, instances: { ...instances, date }, mark: 'bar', color: 'segment', text: 'sum',
+                rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date'), pane: { width: 360, height: 360 } };
+            const m = await model(spec, rows);
+            const scene = fullScene(m);
+            const bars = scene.items.filter(p => p.selection && p.kind === 'rect');
+            assert.equal(bars.length, 6);
+            assert.deepEqual(horizontal ? m.panes[0].yDomain : m.panes[0].xDomain, [rows[0].date, Date.UTC(2024, 4 * months, 1)]);
+            assert.ok(bars.every(p => (horizontal ? p.height! : p.width!) > 60));
+            assert.equal(scene.items.filter(p => p.layer === 'body' && p.kind === 'text' && p.text === '10').length, 6);
+            const spans = [0, 2, 4].map(i => {
+                const p = bars.find(p => p.selection!.values.date === rows[i].date)!;
+                return horizontal ? [-p.y - p.height!, p.height!] : [p.x, p.width!];
+            });
+            assert.ok(near(spans[1][0] - spans[0][0], spans[0][1] + 1, 1e-6));
+            assert.ok(spans[2][0] - spans[1][0] > spans[1][1] + 60);
+        }
+    });
+}
+
+for (const horizontal of [true, false]) {
+    test(`date stack labels keep their space and drilled categorical cells use real periods, horizontal = ${horizontal}`, async () => {
+        const rows = [0, 1, 3].flatMap(i => ['a', 'b'].map(segment => ({ date: Date.UTC(2024, i, 1), segment, value: 10 })));
+        const bars: WorksheetSpec = { ...base, mark: 'bar', color: 'segment', text: 'sum', pane: { width: 380, height: 380 },
+            rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date') };
+        const exact = fullScene(await model(bars, rows)).items;
+        assert.equal(exact.filter(p => p.layer === 'body' && p.kind === 'text' && p.text === '10').length, 6);
+        for (const other of [field('segment'), { kind: 'empty' as const }]) {
+            const chart = await model({ ...bars, color: undefined, text: undefined, instances: { ...instances, date: { ...instances.date, timeUnit: 'month' } },
+                rows: horizontal ? field('date') : other, columns: horizontal ? other : field('date') }, rows);
+            const cells = fullScene(chart).items.filter(p => p.selection && p.kind === 'rect');
+            assert.equal(cells.length, other.kind === 'empty' ? 3 : 6);
+            assert.ok(cells.every(p => (horizontal ? p.height! : p.width!) > 60));
+            assert.deepEqual(horizontal ? chart.panes[0].yDomain : chart.panes[0].xDomain, [rows[0].date, Date.UTC(2024, 4, 1)]);
+        }
+    });
+}
