@@ -60,15 +60,17 @@ const spacings: { unit: Unit; count: number; size: number }[] = [
 ];
 // All calendar arithmetic and labels are in UTC, so a sheet looks the same on every machine.
 const two = (n: number) => String(n).padStart(2, '0');
+// Date.UTC treats years 0 through 99 as offsets from 1900.
+const calendarDay = (year: number, month: number, date: number) => new Date(0).setUTCFullYear(year, month, date);
 // ISO 8601 week: weeks start on Monday and week 1 holds the year's first Thursday.
 function isoWeek(ms: number): [number, number] {
     const date = new Date(ms);
-    const thursday = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 3 - (date.getUTCDay() + 6) % 7);
+    const thursday = calendarDay(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 3 - (date.getUTCDay() + 6) % 7);
     const year = new Date(thursday).getUTCFullYear();
-    return [year, 1 + Math.round((thursday - Date.UTC(year, 0, 4)) / (7 * day))];
+    return [year, 1 + Math.round((thursday - calendarDay(year, 0, 4)) / (7 * day))];
 }
 function isoYearStart(year: number) {
-    const jan4 = Date.UTC(year, 0, 4);
+    const jan4 = calendarDay(year, 0, 4);
     return jan4 - (new Date(jan4).getUTCDay() + 6) % 7 * day;
 }
 
@@ -89,7 +91,7 @@ function periodIndex(ms: number, unit: TimeUnit): number {
 function periodStart(index: number, unit: TimeUnit): number {
     switch (unit) {
         case 'iso_year': return isoYearStart(index);
-        case 'year': return Date.UTC(index, 0, 1);
+        case 'year': return calendarDay(index, 0, 1);
         case 'quarter': return Date.UTC(1970, index * 3 - 1970 * 12, 1);
         case 'month': return Date.UTC(1970, index - 1970 * 12, 1);
         default: return index * duration[unit] + origin(unit);
@@ -109,7 +111,7 @@ export function formatPeriod(ms: number, unit: TimeUnit): string {
         case 'month': return `${year}-${two(date.getUTCMonth() + 1)}`;
         case 'week': {
             // Sunday starts week 01. Days preceding the first Sunday belong to week 00.
-            const days = (Date.UTC(year, date.getUTCMonth(), date.getUTCDate()) - Date.UTC(year, 0, 1)) / day;
+            const days = (calendarDay(year, date.getUTCMonth(), date.getUTCDate()) - calendarDay(year, 0, 1)) / day;
             return `${year} W${two(Math.floor((days + 7 - date.getUTCDay()) / 7))}`;
         }
         case 'day': return ymd;
@@ -125,7 +127,7 @@ export function timeLabel(ms: number, unit: TimeUnit | undefined, format: Format
         // Keep the first Monday for positions. January 4 is always in the named
         // year under both the Gregorian (%Y) and ISO (%G) calendar conventions.
         const year = isoWeek(ms)[0];
-        return format.time(Date.UTC(year, 0, 4), String(year));
+        return format.time(calendarDay(year, 0, 4), String(year));
     }
     return format.time(ms, unit ? formatPeriod(ms, unit) : undefined);
 }
@@ -176,7 +178,7 @@ export function timeScale(min: number, max: number, pixels: number, gap: number,
         // also need a non-negative month within the floor-divided year.
         const monthStart = (month: number) => {
             const year = Math.floor(month / 12);
-            return new Date(0).setUTCFullYear(year, month - year * 12, 1);
+            return calendarDay(year, month - year * 12, 1);
         };
         if (monthStart(index) < min) index += months;
         for (let t = monthStart(index); t <= max; index += months, t = monthStart(index)) ticks.push(t);

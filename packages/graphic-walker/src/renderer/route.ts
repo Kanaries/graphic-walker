@@ -2,6 +2,12 @@ import type { IChart } from '../interfaces';
 import { CLASSIC_CROSS_LIMIT } from '../lib/gog';
 import type { NativeRenderer, NativeUnsupported } from './nativeTypes';
 
+/** Raw previews may predate the renderer setting. They retain their original
+ * Vega route unless the chart explicitly names the worksheet renderer. */
+export function isWorksheetPreview(config: IChart['config'], layout: IChart['layout']): boolean {
+    return layout.renderer === 'native' && config.geoms[0] !== 'table' && config.coordSystem !== 'geographic';
+}
+
 /** A shelf that holds more dimensions than the chart's renderer shows. */
 export interface ShelfOverflow {
     shelf: 'rows' | 'columns';
