@@ -6,7 +6,7 @@ import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { stackMode } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
-import { fieldTime, memberLabel as labelMember, positionValue } from './time';
+import { fieldTime, memberLabel as labelMember, numberValue, positionValue } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
 /** x and y are the scroll offsets, width and height the size of the visible window. */
@@ -189,13 +189,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // A field that is on a shelf twice, such as a measure that is both the axis and the label, is described once.
         const described = used.filter((f, i) => used.findIndex(g => g.field === f.field && g.aggregate === f.aggregate) === i);
         // What a value of a field reads as: a moment or a period for a time field, a number for a continuous one, the member's name otherwise.
-        const read = (f: FieldInstance, value: unknown): string => f.display === 'continuous' && f.scale === 'time' ? format.time(fieldTime(f, value))
-            : f.display === 'continuous' && typeof value === 'number' ? format.number(value) : memberLabel(f, value as Value);
+        const read = (f: FieldInstance, value: unknown): string => {
+            if (f.display === 'continuous') {
+                if (f.scale === 'time') return format.time(fieldTime(f, value));
+                const n = numberValue(value);
+                if (Number.isFinite(n)) return format.number(n);
+            }
+            return memberLabel(f, value as Value);
+        };
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value)}`;
         const lengthAxis = valueAxis(spec.mark, xField, yField);
         const isLine = spec.mark === 'line', isArea = spec.mark === 'area', joined = isLine || isArea;
-        // A line runs along x unless x is the only value axis. An area runs across its value axis.
-        const alongY = isArea ? lengthAxis === 'x' : xContinuous && !yContinuous;
+        // Follow the date axis in either orientation so a gap stays at its date.
+        // Otherwise a line runs along x unless x is the only value axis.
+        const alongY = isArea ? lengthAxis === 'x' : xContinuous && (!yContinuous || (yField?.scale === 'time' && xField?.scale !== 'time'));
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
         const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
@@ -254,6 +261,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const xValue = xContinuous ? positionValue(xField!, record) : 0;
             const yValue = yContinuous ? positionValue(yField!, record) : 0;
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue)) || (yContinuous && !placed(rowLeaf, yValue));
+            // An unknown position has no order in a line. A missing measure at
+            // a known position still breaks the line at that point.
+            if (missing && (!joined || !Number.isFinite(alongY ? yValue : xValue))) continue;
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
             let bx = x, by = y;
@@ -275,7 +285,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const labelWidth = label ? textWidth(label, 10) : 0;
             // A box stands for all its records, so only its dimensions identify it.
             const keys = mark.box ? dimensions.filter(f => f.display === 'discrete') : dimensions;
-            const id = JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[f.field]))]);
+            const id = missing ? '' : JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[f.field]))]);
             const selected = selecting && state.selected!.has(id);
             if (joined) {
                 const order = alongY ? (yContinuous ? y : mark.row) : (xContinuous ? x : mark.column);

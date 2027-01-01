@@ -1,5 +1,6 @@
 import { valueKey } from './keys';
-import { resultKey, type FieldInstance, type Row, type Value } from './types';
+import { positionValue } from './time';
+import type { FieldInstance, Row, Value } from './types';
 import { position, type ScaleType } from './warp';
 
 /**
@@ -41,8 +42,7 @@ export function level(scale: ChannelScale, record: Row, fromZero = false): numbe
         const index = memberIndex(scale, record[scale.field.field]);
         return index < 0 ? NaN : (index + 1) / scale.members.length;
     }
-    const raw = record[resultKey(scale.field)];
-    return raw == null ? NaN : levelOf(scale, Number(raw), fromZero);
+    return levelOf(scale, positionValue(scale.field, record), fromZero);
 }
 export function levelOf(scale: ChannelScale, value: number, fromZero = false): number {
     if (!Number.isFinite(value) || !scale.domain) return NaN;

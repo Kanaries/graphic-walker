@@ -330,16 +330,17 @@ export interface Frame {
     columnCaptionHeight: number;
     yAxisWidth: number;
 }
-export interface WorksheetWarning {
-    code: 'log-axis-omitted';
+export type WorksheetWarning = {
     axis: 'x' | 'y';
     /** Source field id and the label of this axis, including its aggregation. */
     field: string;
     label: string;
-    /** How many mark values cannot be drawn on this side of zero. */
-    reason: 'zero' | 'negative' | 'positive';
+    /** How many mark values were omitted for this reason. */
     count: number;
-}
+} & (
+    | { code: 'log-axis-omitted'; reason: 'zero' | 'negative' | 'positive' }
+    | { code: 'axis-value-omitted'; reason: 'missing' | 'invalid-number' | 'invalid-date' }
+);
 export interface WorksheetModel {
     /** Data-dependent omissions, counted over the whole result before clipping and zoom. */
     warnings?: WorksheetWarning[];

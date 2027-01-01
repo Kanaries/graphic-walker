@@ -110,7 +110,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Marks pile up where they share a member, or a position along a continuous field.
     const pile = (item: CellItem) => (axis === 'x' ? item.row : item.column) + (along ? `|${positionValue(along, item.record)}` : '');
     const valueOf = (item: CellItem) => {
-        if (rawBar && !Number.isFinite(positionValue(x!, item.record))) return NaN;
+        if (along && !Number.isFinite(positionValue(along, item.record))) return NaN;
         return measure ? positionValue(measure, item.record) : 0;
     };
     if (mode === 'normalize' || mode === 'center') {
@@ -169,6 +169,10 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     // A log axis can show one sign. Keep the negative extent separately until every
     // pane sharing this scale has contributed, so the choice is independent of row order.
     const logs = new Map<string, { field: string; label: string; extent: [number, number]; zero: number; negative: number; positive: number }>();
+    // Validate while gathering extents. Count omissions per field across all its
+    // facets, so an unreadable facet cannot fail its neighbours or repeat reports.
+    const omissions = new Map<string, { field: string; label: string; time: boolean; missing: number; invalid: number; example?: unknown }>();
+    let hasValue = false;
     const positions = new Map<string, Set<number>>();
     // Bars and areas run from where their pile has reached to where they end, boxes from whisker to
     // whisker. Their axis covers those intervals, not the values of single records.
@@ -186,6 +190,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const key = local ? pane.id : keyOf(leaf);
         if (local) targets.push({ leaf, key, pane });
         const time = f.scale === 'time';
+        const counts = omissions.get(f.id) ?? { field: f.field, label: f.label, time, missing: 0, invalid: 0 };
+        omissions.set(f.id, counts);
         const log = !time && options?.type === 'log' ? logs.get(key) ?? {
             field: f.field, label: f.label, extent: [Infinity, -Infinity] as [number, number], zero: 0, negative: 0, positive: 0,
         } : undefined;
@@ -196,17 +202,21 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
             const value = positionValue(f, mark.record);
-            // A number that is not finite, such as the logarithm of zero, is a missing value and leaves no mark.
-            // Anything that is not a number at all means the field is not continuous, which is the caller's mistake.
-            if (raw != null && (time ? Number.isNaN(value) : typeof raw !== 'number')) {
-                throw new Error(time ? `Time field ${f.label} returned a value that is not a date: ${String(raw)}`
-                    : `Continuous field ${f.label} returned a value that is not a number: ${String(raw)}`);
+            if (!Number.isFinite(value)) {
+                if (raw == null || (typeof raw === 'string' && !raw.trim()) || (typeof raw === 'number' && !Number.isFinite(raw))) counts.missing++;
+                else {
+                    counts.invalid++;
+                    counts.example ??= raw;
+                }
+                continue;
             }
-            if (Number.isFinite(value)) {
-                distinct?.add(value);
-                // Count real values only. The zero where a bar starts is not an omitted record.
-                if (log) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
-            }
+            hasValue = true;
+            // A point with no position on the other axis must not stretch this one.
+            // Lines and areas still need the position of a gap in their sequence.
+            if (!Number.isFinite(mark.end) && (carriesValue || (plan.spec.mark !== 'line' && plan.spec.mark !== 'area'))) continue;
+            distinct?.add(value);
+            // Count real values only. The zero where a bar starts is not an omitted record.
+            if (log) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             for (const v of spans && carriesValue ? [mark.start, mark.end] : [value]) {
                 if (!Number.isFinite(v) || (log && v === 0)) continue;
                 const range = log && v < 0 ? log.extent : extent;
@@ -218,6 +228,15 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         extents.set(key, extent);
         if (shares && carriesValue) shared.add(key);
         if (distinct) positions.set(key, distinct);
+    }
+    for (const { field, label, time, missing, invalid, example } of omissions.values()) {
+        // Keep the explicit field error when this shelf has no usable values at all.
+        if (!hasValue && invalid) {
+            throw new Error(time ? `Time field ${label} returned a value that is not a date: ${String(example)}`
+                : `Continuous field ${label} returned a value that is not a number: ${String(example)}`);
+        }
+        if (missing) warnings.push({ code: 'axis-value-omitted', axis, field, label, reason: 'missing', count: missing });
+        if (invalid) warnings.push({ code: 'axis-value-omitted', axis, field, label, reason: time ? 'invalid-date' : 'invalid-number', count: invalid });
     }
     for (const [key, log] of logs) {
         // A maximum at or below zero excludes positives. A negative minimum alone
@@ -233,6 +252,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
     return () => { for (const { leaf, key, pane } of targets) {
         const time = leaf.branch.position!.scale === 'time';
         let [min, max] = extents.get(key) ?? [0, 1];
+        const emptyTime = time && min > max;
         if (min > max) [min, max] = time ? [0, 86_400_000] : [0, 1];
         const type = time ? undefined : options?.type;
         const negative = type === 'log' && min < 0;
@@ -259,6 +279,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const pixels = leaf.size - metrics.scalePadStart - metrics.scalePadEnd;
         // Every axis carries its labels: dates from the time scale, shares in percent, other numbers as ticks.
         const make = (gap: number, least = 2) => {
+            // Keep a finite internal scale for empty panes without labelling them as January 1970.
+            if (emptyTime) return { domain: [min, max] as [number, number], ticks: [], labels: [] };
             const scale = time ? timeScale(min, max, pixels, gap, format) : tickScale(min, max, pixels, gap, least);
             if (type === 'log') scale.ticks = logTicks(min, max, Math.max(2, Math.floor(pixels / gap))) ?? scale.ticks;
             if (!time) scale.labels = shared.has(key) ? scale.ticks.map(format.share) : format.ticks(scale.ticks);
@@ -471,14 +493,14 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         for (const span of spans) {
             if (span.field.display === 'discrete') span.members.set(valueKey(record[span.field.field]), record[span.field.field]);
             else {
-                const raw = record[resultKey(span.field)];
-                if (typeof raw === 'number' && Number.isFinite(raw)) { span.domain[0] = Math.min(span.domain[0], raw); span.domain[1] = Math.max(span.domain[1], raw); }
+                const value = positionValue(span.field, record);
+                if (Number.isFinite(value)) { span.domain[0] = Math.min(span.domain[0], value); span.domain[1] = Math.max(span.domain[1], value); }
             }
         }
         if (color?.display === 'discrete') colors.set(valueKey(record[color.field]), record[color.field]);
         if (color?.display === 'continuous') {
-            const raw = record[resultKey(color)];
-            if (raw != null && Number.isFinite(Number(raw))) { extent[0] = Math.min(extent[0], Number(raw)); extent[1] = Math.max(extent[1], Number(raw)); }
+            const value = positionValue(color, record);
+            if (Number.isFinite(value)) { extent[0] = Math.min(extent[0], value); extent[1] = Math.max(extent[1], value); }
         }
     }
     const palette = [...colors.values()].sort(compareValue);
@@ -517,8 +539,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         for (const pane of panes) {
             const own: [number, number] = [Infinity, -Infinity];
             for (const record of pane.records) {
-                const raw = record[resultKey(field)];
-                if (typeof raw === 'number' && Number.isFinite(raw)) { own[0] = Math.min(own[0], raw); own[1] = Math.max(own[1], raw); }
+                const value = positionValue(field, record);
+                if (Number.isFinite(value)) { own[0] = Math.min(own[0], value); own[1] = Math.max(own[1], value); }
             }
             const range = continuousRange(own, spec.scales[channel]).domain;
             if (range) (pane.domains ??= {})[channel] = range;
