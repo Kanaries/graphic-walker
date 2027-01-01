@@ -328,6 +328,7 @@ const RendererSwitch = forwardRef<IReactVegaHandler, RendererProps>(function (pr
     const sheet = (
         <Native
             {...worksheet}
+            colorScale={props.scales?.color}
             locale={i18n.language}
             fill={size.mode !== 'auto'}
             onMarkClick={onMarkClick}
