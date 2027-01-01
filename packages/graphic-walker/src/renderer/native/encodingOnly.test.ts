@@ -78,9 +78,14 @@ test('only inactive shelves leave the canvas blank, while active unsupported inp
     expect(chartToWorksheet(chart({ text: [mea('Sales')] }, { geoms: ['auto'] })).empty).toBe(true);
     expect(chartToWorksheet(chart({ size: [mea(MEA_VAL_ID)] }, { geoms: ['point'] })).error).toMatch(/Measure values/);
     expect(chartToWorksheet(chart({ radius: [mea(MEA_VAL_ID)] }, { geoms: ['point'] })).empty).toBe(true);
-    const invalid = chartToWorksheet(chart({ shape: [mea('Sales')] }, { geoms: ['point'] }));
-    expect(invalid.empty).toBeUndefined();
-    expect(invalid.error).toMatch(/Shape/);
+});
+
+test('a lone measure on Shape draws a symbol with its aggregate and one CSV column', async () => {
+    const result = await drawn(chart({ shape: [mea('Sales')] }, { geoms: ['point'] }), data);
+    expect(result.model.channels.shape?.members).toEqual([75]);
+    expect(body(result)).toHaveLength(1);
+    expect(body(result)[0].tooltip).toContain('sum(Sales): 75');
+    expect(result.csv).toEqual(['sum(Sales)\n75']);
 });
 
 const costDimension = { ...dim('Cost'), semanticType: 'quantitative' as const };
@@ -96,7 +101,7 @@ test.each([true, false])('an unpositioned quantitative dimension retains its gro
 });
 
 test.each([true, false])('a sorted facet never requests the sum of a quantitative angle dimension, aggregated = %s', async defaultAggregated => {
-    const c = chart({ rows: [sortedRegion], theta: [costDimension] }, { geoms: ['arc'], defaultAggregated });
+    const c = chart({ rows: [sortedRegion], theta: [costDimension] }, { geoms: ['arc'], defaultAggregated }, { pieFacets: true });
     const { plan, sent, marks } = await drawn(c, data);
     expect(plan.rankings).toEqual([]);
     expect(sent).toHaveLength(1);
@@ -105,7 +110,7 @@ test.each([true, false])('a sorted facet never requests the sum of a quantitativ
 });
 
 test('a sorted facet uses the actual measure when the angle is a quantitative dimension', async () => {
-    const c = chart({ rows: [sortedRegion], theta: [costDimension], color: [mea('Sales')] }, { geoms: ['arc'] });
+    const c = chart({ rows: [sortedRegion], theta: [costDimension], color: [mea('Sales')] }, { geoms: ['arc'] }, { pieFacets: true });
     const { plan, model } = await drawn(c, data);
     expect(plan.rankings.map(r => [r.by.field, r.by.aggregate])).toEqual([['Sales', 'sum']]);
     expect(model.rows.leaves.map(leaf => leaf.path[0].value)).toEqual(['East', 'West']);

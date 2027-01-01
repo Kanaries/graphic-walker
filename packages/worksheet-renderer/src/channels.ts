@@ -1,10 +1,10 @@
 import { valueKey } from './keys';
 import { positionValue } from './time';
-import type { FieldInstance, Row, Value } from './types';
+import { resultKey, type ColorScale, type FieldInstance, type Pane, type Row, type Value, type WorksheetSpec } from './types';
 import { position, type ScaleType } from './warp';
 
 /**
- * What a field on size or opacity spans. A discrete field has members, ranked in value order; a
+ * Shape has members. For size and opacity, a discrete field has members, ranked in value order; a
  * continuous field has a range. Both come from the complete result, like an axis range.
  */
 export interface ChannelScale {
@@ -21,6 +21,16 @@ export interface ChannelScale {
 export interface LegendBlock {
     channel: 'color' | 'size' | 'opacity' | 'shape';
     title: string;
+    /** Independent size and shape symbols follow the mark in their own view. */
+    mark?: WorksheetSpec['mark'];
+    /** The facet headers that identify the scope of an independent channel. */
+    facets: string[];
+    /** Top of this block in the unscrolled legend. */
+    offset: number;
+    /** The exact ramp used for this block's marks. */
+    colorScale?: ColorScale;
+    /** One color per member when a scheme is sampled independently. */
+    palette?: string[];
     /** 'ramp' is a continuous color band from the first entry to the last; 'list' has one row per entry. */
     kind: 'list' | 'ramp';
     /** `level` is where the entry sits on its channel, from 0 to 1. */
@@ -30,6 +40,18 @@ export interface LegendBlock {
     height: number;
 }
 export const legendTitleHeight = 28;
+export const legendFacetHeight = 16;
+
+/** Both the legend and the marks use the same local scale. */
+export function paneChannel(channel: 'size' | 'opacity' | 'shape', scale?: ChannelScale, pane?: Pane): ChannelScale | undefined {
+    const members = pane?.members?.[channel];
+    const domain = channel !== 'shape' && pane?.domains?.[channel];
+    return !scale ? undefined : members ? { ...scale, members } : domain ? { ...scale, domain } : scale;
+}
+export function paneColor(scale?: ColorScale, pane?: Pane): ColorScale | undefined {
+    const domain = pane?.domains?.color;
+    return scale && domain ? { ...scale, domain, diverging: scale.diverging && domain[0] < 0 && domain[1] > 0 } : scale;
+}
 
 /**
  * Where a record sits on a channel, from 0 to 1. NaN when it has no value there.
@@ -39,7 +61,7 @@ export const legendTitleHeight = 28;
  */
 export function level(scale: ChannelScale, record: Row, fromZero = false): number {
     if (scale.members) {
-        const index = memberIndex(scale, record[scale.field.field]);
+        const index = memberIndex(scale, record[resultKey(scale.field)]);
         return index < 0 ? NaN : memberLevel(scale, index);
     }
     return levelOf(scale, positionValue(scale.field, record), fromZero);
@@ -65,15 +87,17 @@ export function levelOf(scale: ChannelScale, value: number, fromZero = false): n
     if (high === low) return scale.field.dimension || scale.field.scale === 'time' ? .5 : 1;
     return Math.min(1, Math.max(0, position([low, high], value, scale.type)));
 }
-const indices = new WeakMap<ChannelScale, Map<string, number>>();
+// A pane keeps its members across scrolls, even when it takes a local copy of the scale.
+const indices = new WeakMap<Value[], Map<string, number>>();
 export function memberIndex(scale: ChannelScale, value: Value): number {
-    let index = indices.get(scale);
-    if (!index) indices.set(scale, index = new Map(scale.members!.map((member, i) => [valueKey(member), i])));
+    const members = scale.members!;
+    let index = indices.get(members);
+    if (!index) indices.set(members, index = new Map(members.map((member, i) => [valueKey(member), i])));
     return index.get(valueKey(value)) ?? -1;
 }
 
 /** Symbol outlines in the order members take them. They start over when the members outnumber them. */
-export const shapes = ['circle', 'square', 'triangle-up', 'diamond', 'cross', 'triangle-down', 'triangle-right', 'triangle-left'] as const;
+export const shapes = ['circle', 'square', 'triangle-up', 'cross', 'diamond', 'triangle-right', 'triangle-down', 'triangle-left'] as const;
 /** Area of a point mark at a size level, in square px. */
 export const pointArea = (t: number) => 12 + t * 244;
 /** Share of the default thickness a bar or the default length a tick takes at a size level. */

@@ -1,5 +1,5 @@
 import { pathKey, valueKey } from './keys';
-import type { AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, HeaderSpan, PathPart, Value, WorksheetSpec } from './types';
+import type { WorksheetModel, AxisBranch, AxisGroup, AxisLayout, AxisLeaf, AxisScale, HeaderSpan, PathPart, Value, WorksheetSpec } from './types';
 
 /** The only place layout sizes are defined. CSS px. */
 export const metrics = {
@@ -189,7 +189,7 @@ export function buildAxis(axis: 'row' | 'column', drafts: Iterable<LeafDraft>, c
         group.size += size;
         offset += size;
     }
-    const depth = Math.max(0, ...leaves.map(leaf => leaf.path.length));
+    const depth = leaves.reduce((depth, leaf) => Math.max(depth, leaf.path.length), 0);
     const levels: HeaderSpan[][] = [];
     const captions: string[] = [];
     for (let level = 0; level < depth; level++) {
@@ -257,7 +257,18 @@ export function stretchAxis(layout: AxisLayout, room: number, floor: number) {
     resizeAxis(layout, leaf => leaf.kind === 'continuous' ? size : leaf.size);
 }
 
-function lowerBound(length: number, before: (index: number) => boolean): number {
+// When the legend is taller than the chart, scrolling through its last
+// entries leaves the bottom row of panes in view. Hit testing uses this too.
+export function plotScrollTop(model: WorksheetModel, y: number, height: number) {
+    const content = model.frame.top + model.rows.size + model.frame.bottom;
+    return model.legendHeight > content ? Math.min(y, Math.max(0, content - height)) : y;
+}
+
+export function legendPinned(model: WorksheetModel, width: number) {
+    return model.width <= width || width - model.frame.left - model.frame.right >= Math.max(120, width * .3);
+}
+
+export function lowerBound(length: number, before: (index: number) => boolean): number {
     let low = 0;
     let high = length;
     while (low < high) {

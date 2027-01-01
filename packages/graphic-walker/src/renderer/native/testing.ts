@@ -55,5 +55,5 @@ export async function drawn(c: IChart, data: IRow[], host: (payload: IDataQueryP
     };
     const results = await executePlan(plan, run);
     const model = buildModel(plan, results);
-    return { plan, around, having: around.having, sent, model, marks: model.panes.flatMap((pane) => pane.records), csv: resultTables(plan, results).map(tableToCSV) };
+    return { plan, around, having: around.having, sent, results, model, marks: model.panes.flatMap((pane) => pane.records), csv: resultTables(plan, results).map(tableToCSV) };
 }

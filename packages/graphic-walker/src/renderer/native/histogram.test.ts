@@ -1,3 +1,4 @@
+import { scaleInsets } from '../../../../worksheet-renderer/src/layout';
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
 import type { IViewField } from '../../interfaces';
 import { createCountField } from '../../utils';
@@ -80,6 +81,29 @@ describe.each([false, true])('histogram, transposed = %s', horizontal => {
         expect(new Set(bars.map(bar => horizontal ? bar.y : bar.x)).size).toBe(3);
     });
 
+    test.each([true, false])('Auto shares the bin edges between bars and points, aggregated = %s', async defaultAggregated => {
+        const rating = { ...mea('Rating', 'mean'), semanticType: 'ordinal' as const };
+        const cost = mea('Cost');
+        const other = horizontal ? [rating, cost] : [cost, rating];
+        const shelves = { rows: horizontal ? [bin] : other, columns: horizontal ? other : [bin], dimensions: [bin], measures: [mea('Sales'), cost, rating] };
+        const { model, sent, csv } = await drawn(chart(shelves, { geoms: ['auto'], defaultAggregated }),
+            sparse.map((Sales, i) => ({ Sales, Cost: i + 1, Rating: i + 1 })));
+        expect(sent).toHaveLength(1);
+        const n = defaultAggregated ? 3 : sparse.length;
+        expect(csv[0].split('\n')).toHaveLength(n + 1);
+        expect(csv[0]).toContain('50 – 60');
+        expect(model.panes.map(p => horizontal ? p.yDomain : p.xDomain)).toEqual([[0, 60], [0, 60]]);
+        const items = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }).items.filter(i => i.selection);
+        const bars = items.filter(i => i.kind === 'rect'), points = items.filter(i => i.kind === 'symbol');
+        expect(bars).toHaveLength(n);
+        expect(points).toHaveLength(n);
+        const centers = bars.map(b => horizontal ? b.y + b.height! / 2 : b.x + b.width! / 2);
+        points.forEach((p, i) => expect(horizontal ? p.y : p.x).toBeCloseTo(centers[i]));
+        const [a, b, c] = [...new Set(centers)];
+        expect((c - b) / (b - a)).toBeCloseTo(1.5);
+        expect(horizontal ? bars[0].height : bars[0].width).toBeCloseTo(Math.abs(b - a) / 2 - 1);
+    });
+
     test('automatic bars use negative bin boundaries and constant data still has a visible bar', async () => {
         const negative = await histogram(sparse.map(value => value - 80), horizontal, true, 'auto');
         expect(negative.bounds).toEqual([-80, -20]);
@@ -93,11 +117,12 @@ describe.each([false, true])('histogram, transposed = %s', horizontal => {
     });
 });
 
-test('a bin on a header or color still identifies members by their complete ranges', async () => {
+test('a header groups whole bins while color interpolates between their lower bounds', async () => {
     const shelves = { rows: [bin, dim('Product')], columns: [count], dimensions: [bin, dim('Product')], measures: [mea('Sales'), count], color: [bin] };
     const { model, plan } = await drawn(chart(shelves, { geoms: ['bar'] }), sparse.map(Sales => ({ Sales, Product: 'A' })));
     expect(plan.rows[0].facets[0].display).toBe('discrete');
-    expect(plan.spec.instances[plan.spec.color!].display).toBe('discrete');
+    expect(plan.spec.instances[plan.spec.color!].display).toBe('continuous');
+    expect(model.colorScale?.domain).toEqual([0, 50]);
     expect(model.rows.leaves.map(leaf => leaf.path[0].value)).toEqual([[0, 10], [20, 30], [50, 60]]);
 });
 
@@ -106,4 +131,32 @@ test('a missing-only histogram retains its query result without inventing a zero
     expect(pane.records).toHaveLength(1);
     expect(bars).toHaveLength(0);
     expect(csv).toBe('Bin,sum(Count)\n,2');
+});
+
+describe.each([false, true])('bar intervals without a quantity, transposed = %s', horizontal => {
+    test.each(['lone', 'category', 'time', 'both'])('uses both edges on %s axes', async mode => {
+        const other = mode === 'lone' ? [] : mode === 'category' ? [dim('Cat')] : mode === 'both' ? [bin]
+            : [{ ...dim('Date'), semanticType: 'temporal' as const }];
+        const spec = chart({
+            rows: horizontal ? [bin] : other, columns: horizontal ? other : [bin],
+            dimensions: mode === 'both' ? [bin] : [bin, ...other], measures: [mea('Sales')],
+        }, { geoms: ['bar'] });
+        const { model } = await drawn(spec, [0, 22, 60].map((Sales, i) => ({ Sales, Cat: 'A', Date: Date.UTC(2026, 0, i + 1) })));
+        const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+        const bars = items.filter(p => p.kind === 'rect' && p.selection);
+        expect(bars).toHaveLength(3);
+        const intervalWidth = (layout: typeof model.columns) => {
+            const { start, end } = scaleInsets(layout.leaves[0]);
+            return (layout.size - start - end) / 6 - 1;
+        };
+        for (const p of bars) {
+            if (!horizontal || mode === 'both') expect(p.width).toBeCloseTo(intervalWidth(model.columns));
+            if (horizontal || mode === 'both') expect(p.height).toBeCloseTo(intervalWidth(model.rows));
+        }
+        if (mode === 'time') {
+            const lengths = bars.map(b => horizontal ? b.width! : b.height!).sort((a, b) => a - b);
+            expect(lengths[0]).toBeCloseTo(1);
+            expect(lengths[1] * 2).toBeCloseTo(lengths[2]);
+        }
+    });
 });

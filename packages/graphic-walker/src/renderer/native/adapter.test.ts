@@ -53,8 +53,8 @@ describe('chartToWorksheet', () => {
         const mark = (encodings: Partial<IChart['encodings']>) => chartToWorksheet(chart(encodings)).spec!.mark;
         expect(mark({ rows: [mea('Sales')], columns: [mea('Profit')] })).toBe('point');
         expect(mark({ rows: [dim('Region')], columns: [mea('Sales')] })).toBe('bar');
-        expect(mark({ rows: [dim('Region')], columns: [dim('Segment')], text: [mea('Sales')] })).toBe('text');
-        expect(mark({ rows: [dim('Region')], columns: [dim('Segment')], color: [mea('Sales')] })).toBe('rect');
+        expect(mark({ rows: [dim('Region')], columns: [dim('Segment')], text: [mea('Sales')] })).toBe('point');
+        expect(mark({ rows: [dim('Region')], columns: [dim('Segment')], color: [mea('Sales')] })).toBe('point');
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { geoms: ['area'] })).spec!.mark).toBe('area');
         // With every record drawn, bars would pile up; the editor's own renderer draws ticks there too.
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { defaultAggregated: false })).spec!.mark).toBe('tick');
@@ -67,7 +67,7 @@ describe('chartToWorksheet', () => {
         const { spec, notes, viewMeasures } = chartToWorksheet(chart({
             rows: [dim('Region'), dim('Order Date', 'temporal'), mea('Sales')], columns: [dim('Category')],
             theta: [mea('Profit', 'mean')], color: [dim('Segment')], radius: [mea('Quantity')],
-        }, { geoms: ['arc'] }));
+        }, { geoms: ['arc'] }, { pieFacets: true }));
         expect(spec!.mark).toBe('arc');
         expect(ids(spec!.rows).map((id) => spec!.instances[id])).toMatchObject([{ field: 'Region', display: 'discrete' }, { field: 'Order Date', display: 'discrete' }]);
         expect(ids(spec!.columns).map((id) => spec!.instances[id].field)).toEqual(['Category']);
@@ -160,7 +160,10 @@ describe('chartToWorksheet', () => {
         const box = chartToWorksheet(chart({ ...shelves, size: [dim('Segment')], text: [dim('Segment')] }, { geoms: ['boxplot'], defaultAggregated: false }));
         expect([box.spec!.size, box.spec!.opacity, box.spec!.text].map((id) => box.spec!.instances[id!].field)).toEqual(['Segment', 'Segment', 'Segment']);
         expect(box.notes).toEqual([]);
-        expect(chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] })).notes).toEqual(['Profit on Shape is ignored: only a dimension picks symbols.']);
+        const circle = chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] }));
+        expect(circle.notes).toEqual(['Profit on Shape uses a symbol per distinct value. Use Size to show magnitude.']);
+        expect(circle.spec!.instances[circle.spec!.shape!]).toMatchObject({ field: 'Profit', aggregate: 'sum' });
+        expect(circle.spec!.tooltip).toBeUndefined();
         expect(chartToWorksheet(chart({ color: [dim('Segment')], theta: [mea('Sales')], radius: [mea('Profit')] }, { geoms: ['arc'] })).notes).toEqual([]);
     });
     test('a stored date is shifted to the display time zone by the kind of value it holds', () => {
@@ -189,12 +192,11 @@ describe('chartToWorksheet', () => {
             rows: { type: 'pow' },
             color: { type: 'symlog', min: -5, max: 5, independent: true },
             size: { range: [4, 80], independent: true },
-            // Opacity is on a dimension: its range applies, a scale type and independence do not.
-            opacity: { range: [0.3, 0.9] },
+            // A discrete opacity retains its range and is ranked separately within each pane.
+            opacity: { range: [0.3, 0.9], independent: true },
         });
         expect(notes).toEqual([
             'The opacity scale type and domain apply to a measure, not to a dimension.',
-            'An independent opacity scale applies to a measure; each member of a dimension keeps its opacity in every pane.',
             'The theta scale is not applied.',
         ]);
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).spec!.scales).toBeUndefined();

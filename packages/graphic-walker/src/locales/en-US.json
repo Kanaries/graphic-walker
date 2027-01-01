@@ -1,5 +1,7 @@
 {
     "config": {
+        "split_paths_by_details": "Split paths by Details",
+        "pie_facets": "Split pies by rows and columns",
         "scheme": "Scheme",
         "primary_color": "Primary Color",
         "color_palette": "Color Palette",
@@ -146,10 +148,11 @@
         "unsupported_desc": "Adjust the fields or chart type to continue.",
         "reasons": {
             "box_axis": "A box plot needs at least one continuous axis, such as a number or a date.",
+            "bar_axis": "Add a field to an axis or an encoding to draw bars.",
             "area_axis": "Area charts need at least one measure or continuous date axis.",
             "arc_axis": "Arc marks take dimensions on rows and columns. The measure goes on angle.",
             "box_raw_channels": "Use unaggregated fields on Color, Size and Opacity for a box plot of individual records.",
-            "shape_dimension": "Shape takes a dimension.",
+            "shape_dimension": "Use a continuous aggregate or a dimension on Shape.",
             "angle_numeric": "Only a numeric angle can be aggregated.",
             "concat_limit": "An axis supports up to 256 branches. Reduce the number of concatenated fields.",
             "cross_limit": "An axis supports up to 256 branches. Reduce the number of crossed fields.",

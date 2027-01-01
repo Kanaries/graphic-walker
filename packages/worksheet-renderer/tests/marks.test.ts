@@ -461,3 +461,56 @@ test('a size range wider than the slot still distinguishes box widths in either 
         assert.ok(a.x + a.width! <= b.x);
     }
 });
+
+test('a bin paired with a drilled date ends at that month, not half a period later', async () => {
+    const data = [0, 1, 2].map(month => ({ bin: [month, month + 1], date: Date.UTC(2024, month, 1) }));
+    for (const transpose of [false, true]) {
+        const m = await model({
+            ...histogram,
+            rows: field(transpose ? 'interval' : 'date'), columns: field(transpose ? 'date' : 'interval'),
+            instances: { ...histogram.instances, date: {
+                id: 'date', label: 'Date', field: 'date', display: 'continuous', scale: 'time', timeUnit: 'month',
+            } },
+        }, data);
+        const span = (transpose ? m.columns : m.rows).size - metrics.scalePadStart - metrics.scalePadEnd;
+        const lengths = fullScene(m).items.filter(p => p.selection && p.kind === 'rect')
+            .map(p => transpose ? p.width! : p.height!).sort((a, b) => a - b);
+        assert.equal(lengths.length, 3);
+        assert.equal(lengths[0], 1);
+        assert.ok(near(lengths[1], 31 / 60 * span, 1e-6));
+        assert.ok(near(lengths[2], span, 1e-6));
+    }
+});
+
+test('a bin opposite a raw measure keeps duplicate contributions to the stack', async () => {
+    const data = [{ bin: [0, 10], value: 3 }, { bin: [0, 10], value: 3 }];
+    const m = await model({ ...histogram, rows: field('value') }, data);
+    assert.deepEqual(m.panes[0].marks.map(mark => mark.end), [3, 6]);
+});
+
+test('zero sums keep their selection on either side of a histogram baseline', async () => {
+    for (const horizontal of [false, true]) for (const value of [3, -3]) {
+        const rows = [{ bin: [0, 10], value: 0 }, { bin: [10, 20], value }];
+        const m = await model(horizontal ? { ...histogram, rows: histogram.columns, columns: histogram.rows } : histogram, rows);
+        const marks = fullScene(m).items.filter(p => p.selection && p.kind === 'rect');
+        assert.equal(marks.length, 2);
+        const zero = marks.find(p => (p.selection!.values.bin as number[])[0] === 0)!;
+        assert.equal(horizontal ? zero.width : zero.height, .5);
+    }
+});
+
+test('a missing interval does not extend the date or bin on the opposite axis', async () => {
+    const spec: WorksheetSpec = { ...histogram, rows: field('other'), instances: {
+        ...histogram.instances, other: { id: 'other', field: 'other', label: 'Other', display: 'continuous' },
+    } };
+    for (const scale of ['time', 'bin'] as const) {
+        const rows = [2010, 2020, 2021].map((year, i) => ({
+            bin: i === 0 ? null : [i, i + 1],
+            other: scale === 'time' ? Date.UTC(year, 0, 1) : [year, year + 1],
+        }));
+        const m = await model({ ...spec, instances: { ...spec.instances, other: { ...spec.instances.other, scale } } }, rows);
+        assert.deepEqual(m.panes[0].yDomain, scale === 'time' ? [Date.UTC(2020, 0, 1), Date.UTC(2021, 0, 1)] : [2020, 2022]);
+        assert.equal(m.panes[0].records.length, 3);
+        assert.equal(fullScene(m).items.filter(p => p.selection).length, 2);
+    }
+});

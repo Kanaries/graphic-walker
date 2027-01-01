@@ -41,6 +41,18 @@ export function compileAxis(expr: AxisExpr, instances: WorksheetSpec['instances'
     });
 }
 
+/** The original branch positions survive faceting, sorting and single-view image exports. */
+export function viewSpec(spec: WorksheetSpec, row: AxisBranch, column: AxisBranch): WorksheetSpec {
+    const view = spec.views?.[row.order]?.[column.order];
+    if (!view) return spec;
+    const scales = view.sizeRange ? { ...spec.scales, size: { ...spec.scales?.size, range: view.sizeRange } } : spec.scales;
+    const { tooltipOnly } = view;
+    const shape = spec.shape && tooltipOnly?.includes(spec.shape) ? undefined : spec.shape;
+    const detail = tooltipOnly ? spec.detail?.filter(id => !tooltipOnly.includes(id)) : spec.detail;
+    const tooltip = tooltipOnly ? [...(spec.tooltip ?? []), ...tooltipOnly] : spec.tooltip;
+    return { ...spec, views: undefined, mark: view.mark, detail, tooltip, shape, scales };
+}
+
 export function branchFields(branch: AxisBranch): FieldInstance[] {
     return branch.position ? [...branch.facets, branch.position] : branch.facets;
 }
@@ -92,12 +104,12 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (!f) throw new Error(`Unknown field instance on ${role}: ${id}`);
         return f;
     };
-    const details = (spec.detail ?? []).map(id => {
-        const f = instance(id, 'Detail');
-        if (f.aggregate && f.display !== 'continuous') throw new Error('Detail takes a dimension or a continuous field, not a discrete aggregate.');
+    const encodingFields = (ids: string[] | undefined, role: string) => (ids ?? []).map(id => {
+        const f = instance(id, role);
+        if (f.aggregate && f.display !== 'continuous') throw new Error(`${role} takes a dimension or a continuous field, not a discrete aggregate.`);
         return f;
     });
-    const encodings = [...details];
+    const encodings = encodingFields(spec.detail, 'Detail');
     if (spec.color) {
         const f = instance(spec.color, 'Color');
         if (f.aggregate && f.display !== 'continuous') throw new Error('Color takes a dimension or a continuous field, not a discrete aggregate.');
@@ -109,7 +121,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     if (spec.shape) {
         const f = instance(spec.shape, 'Shape');
-        if (f.aggregate || f.display !== 'discrete') throw new WorksheetValidationError('shape_dimension', 'Shape takes a dimension.');
+        if (f.aggregate && f.display !== 'continuous') throw new WorksheetValidationError('shape_dimension', 'Use a continuous aggregate or a dimension on Shape.');
         encodings.push(f);
     }
     if (spec.angle && spec.mark === 'arc') {
@@ -122,6 +134,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new Error('Only a numeric radius can be aggregated.');
         encodings.push(f);
     }
+    // Keep projected values after the drawn measures in the query and CSV.
+    encodings.push(...encodingFields(spec.tooltip, 'Tooltip'));
     const tasks = new Map<string, QueryTask>();
     const bindings: Binding[] = [];
     // Separate projections can arrive in different orders and source rows need not have
@@ -138,19 +152,19 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         tasks.set(shared.id, shared);
     }
     for (const row of rows) for (const column of columns) {
+        const { mark } = viewSpec(spec, row, column);
         const axes = [row.position, column.position];
         const continuous = axes.filter(isScalarAxis);
-        const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
         const unpositioned = !row.position && !column.position;
         const cell = unpositioned && encodings.length > 0;
-        if (spec.mark === 'bar' && unpositioned && !cell) {
+        if (mark === 'bar' && unpositioned && !cell) {
             throw new WorksheetValidationError('bar_axis', 'Bar marks need one measure axis or an encoding.');
         }
-        if (!cell && spec.mark === 'area' && !continuous.length) {
+        if (!cell && mark === 'area' && !continuous.length) {
             throw new WorksheetValidationError('area_axis', 'Area marks need one measure axis or a continuous date axis.');
         }
-        if (spec.mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
-        if (spec.mark === 'boxplot' && !continuous.length) {
+        if (mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
+        if (mark === 'boxplot' && !continuous.length) {
             throw new WorksheetValidationError('box_axis', 'A box plot needs at least one continuous axis, such as a number or a date.');
         }
         if (shared) {
@@ -159,14 +173,15 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         }
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
-        // Each source row contributes its own bar segment or observation to a box.
-        // With dimensions alone the usual group-by query returns distinct tuples.
-        // A host in raw mode requests those fields per row, as it does for points.
-        const rawBox = spec.mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
+        // A distinct-tuple query would collapse equal contributions to a stack.
+        // Two dimensions (including a pair of dates) still identify groups.
+        const rawInterval = (mark === 'bar' || mark === 'area') && axes.every(f => f?.display === 'continuous')
+            && continuous.some(f => isRawNumber(f) && !f!.dimension) && !used.some(f => f.aggregate);
+        const rawBox = mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
         const rawCell = cell && used.some(f => isRawNumber(f) && !f.dimension);
-        const raw = ((rawBar || rawCell) && !used.some(f => f.aggregate)) || rawBox;
+        const raw = rawInterval || (rawCell && !used.some(f => f.aggregate)) || rawBox;
         // Only fields used to split boxes have to exist on each raw observation.
-        if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
+        if (mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
             throw new WorksheetValidationError('box_raw_channels', 'A box plot of individual records takes unaggregated fields on its channels.');
         }
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);

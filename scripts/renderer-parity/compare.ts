@@ -15,11 +15,12 @@ import { toVegaSpec } from '../../packages/graphic-walker/src/lib/vega';
 import { addMissingTooltipFormat, formatNumberOrNull, formatTimeOrNull } from '../../packages/graphic-walker/src/vis/spec/tooltip';
 import { chartToWorksheet } from '../../packages/graphic-walker/src/renderer/native/adapter';
 import { worksheetRenderer } from '../../packages/graphic-walker/src/renderer/native';
+import { chartColorScale } from '../../packages/graphic-walker/src/renderer/native/colorScale';
 import { chartFormats } from '../../packages/graphic-walker/src/renderer/native/formats';
 import { local } from '../../packages/graphic-walker/src/renderer/native/testing';
 import { routeChart } from '../../packages/graphic-walker/src/renderer/route';
 import { composeWorkflow, splitWorkflow } from '../../packages/graphic-walker/src/renderer/native/having';
-import { buildModel, buildScene, compileWorksheet, executePlan, resultTables, sceneToSVG, tableToCSV, resultKey } from '../../packages/worksheet-renderer/src';
+import { buildModel, buildScene, compileWorksheet, executePlan, withColorScale, resultTables, sceneToSVG, tableToCSV, resultKey } from '../../packages/worksheet-renderer/src';
 import type { IRow } from '../../packages/graphic-walker/src/interfaces';
 
 // Match the custom tooltip functions registered by src/vis/react-vega.tsx in the browser.
@@ -154,7 +155,7 @@ async function classic({ chart, queryRows, scales }: RenderInput): Promise<Evide
     };
 }
 
-async function native({ chart, queryRows }: RenderInput): Promise<Evidence> {
+async function native({ chart, queryRows, scales }: RenderInput): Promise<Evidence> {
     const { encodings: e, config: c, layout: l } = chart;
     const { spec, notes, viewDimensions, viewMeasures } = chartToWorksheet(chart);
     const route = routeChart(chart, worksheetRenderer);
@@ -172,7 +173,8 @@ async function native({ chart, queryRows }: RenderInput): Promise<Evidence> {
         return queryRows(workflow, payload.limit);
     });
     const target = l.size.mode === 'fixed' ? l.size : { width: 540, height: 360 };
-    const model = buildModel(plan, results, target, chartFormats(l.format, 'en-US').formats);
+    const colored = withColorScale(plan, results, chartColorScale(chart, spec, scales?.color, 'light'));
+    const model = buildModel(colored, results, target, chartFormats(l.format, 'en-US').formats);
     const scene = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
     await sceneToSVG(scene);
     const body = scene.items.filter((i) => i.layer === 'body' && !i.under && i.opacity !== 0);

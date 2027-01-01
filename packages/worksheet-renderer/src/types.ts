@@ -50,7 +50,7 @@ export interface ScaleOptions {
      * the length of a tick, the width of a line, the font size of text.
      */
     range?: [number, number];
-    /** Channels with a continuous field only: every pane ranges over its own values, and the legend names no numbers. */
+    /** Each populated pane gets its own members or numeric range and a labelled legend. */
     independent?: boolean;
 }
 /** Polar ranges are in radians for theta and pixels for radius. Either end can follow the cell size. */
@@ -99,6 +99,13 @@ export interface WorksheetSpec {
      * boxplot summarises one continuous axis at each position of the other axis.
      */
     mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'trail' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
+    /** Repeated views can select different automatic marks. Indexed by row and column branch, before faceting. */
+    views?: {
+        mark: 'bar' | 'point' | 'tick' | 'line';
+        sizeRange?: [number, number];
+        /** Detail or Shape fields used only for identification in this view. */
+        tooltipOnly?: string[];
+    }[][];
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
     color?: string;
     /**
@@ -107,6 +114,8 @@ export interface WorksheetSpec {
      * grain while color, size and opacity separate boxes.
      */
     detail?: string[];
+    /** Fields retained in the query, tooltip, selection and export that do not split paths or encode mark appearance. */
+    tooltip?: string[];
     /**
      * A number sizes a slice. A category gives one sector per distinct member,
      * a date sets the angle from the origin, and a bin sets both bounds.
@@ -131,10 +140,12 @@ export interface WorksheetSpec {
     size?: string;
     /** Makes marks more or less opaque by value on a continuous scale or by rank for discrete members. */
     opacity?: string;
-    /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
+    /** One symbol per distinct result value, including numeric measures. Applies to points, circles, line and trail vertices. */
     shape?: string;
+    /** String order for inferred discrete channel domains. Axes and explicit palettes retain their own order. */
+    categoryOrder?: 'natural' | 'lexical';
     /** `rows` and `columns` set bounds for each continuous axis on the shelf. Time bounds are display timestamps in ms. A time axis ignores the scale type. */
-    scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
+    scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; shape?: Pick<ScaleOptions, 'independent'>; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
     /**
      * How bars and areas that share a position pile up. They stack end to end unless this is
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
@@ -201,7 +212,7 @@ export interface QueryPayload {
     /** Number of result rows to return, counted after every step. */
     limit?: number;
 }
-/** 'raw' returns the listed fields of every source row, duplicates included. Raw numeric bars and unaggregated box plots need every observation. */
+/** 'raw' returns the listed fields of every source row, duplicates included. Unaggregated intervals and box plots need every observation. */
 export type ViewQuery =
     | { op: 'aggregate'; groupBy: string[]; measures: { field: string; agg: Aggregate; asFieldKey: string }[] }
     | { op: 'raw'; fields: string[] };
@@ -237,6 +248,8 @@ export interface Ranking {
     taskId: string;
 }
 export interface Plan {
+    /** Bound to the query result, so resizing, scrolling and image exports share the same mapping. */
+    colorMapping?: ColorMapping;
     spec: WorksheetSpec;
     rows: AxisBranch[];
     columns: AxisBranch[];
@@ -250,7 +263,7 @@ export interface AxisScale {
     ticks: number[];
     /** Tick labels when they are not plain numbers, as on a time axis. */
     labels?: string[];
-    /** Smallest gap between continuous bar or box positions, in scale units for boxes and domain units for bars. */
+    /** Minimum data gap for continuous bars, or mean projected gap for continuous boxes. */
     step?: number;
     /** Names the range this axis shows. Every leaf that shares the range has the same key; a zoom is stored under it. */
     key?: string;
@@ -360,16 +373,42 @@ export interface Pane {
     yAxis?: AxisLeaf;
     xDomain: [number, number];
     yDomain: [number, number];
+    /** Independent categorical channels restart their ordering in each populated pane. */
+    members?: Partial<Record<import('./channels').LegendBlock['channel'], Value[]>>;
+    /** Colors sampled using this pane's category count. */
+    palette?: string[];
     /** The pane's own range on a channel that is set to range independently. */
     domains?: { color?: [number, number]; size?: [number, number]; opacity?: [number, number] };
 }
+/** A host may order the members on color, supply their palette, or define a continuous ramp. */
+export interface ColorMapping {
+    domain?: Value[];
+    range?: string[];
+    /** A continuous scheme sampled at one position per category. */
+    sample?: (count: number) => string[];
+    min?: number;
+    max?: number;
+    /** Interior values of a numeric domain, such as the center of a diverging scale. */
+    stops?: number[];
+    interpolate?: (fraction: number) => string;
+}
+export type ColorSource = ColorMapping | ((values: Value[]) => ColorMapping | undefined);
+export interface ColorScale {
+    field: FieldInstance;
+    domain: [number, number];
+    diverging: boolean;
+    type?: import('./warp').ScaleType;
+    /** A host-specified domain runs in its declared order, even for negative measures. */
+    ordered?: boolean;
+    stops?: number[];
+    interpolate?: ColorMapping['interpolate'];
+}
 /** Fixed chrome around the scrolling body, in CSS px. */
-export interface ColorScale { field: FieldInstance; domain: [number, number]; diverging: boolean; type?: import('./warp').ScaleType }
 export interface Frame {
     left: number;
     top: number;
     bottom: number;
-    /** Width of the legend strip, 0 without a color field. */
+    /** Width of the complete legend strip. Zero when no channel needs a legend. */
     right: number;
     /** Height of the innermost column header level when it is drawn under the body, else 0. */
     bottomHeaderHeight: number;
@@ -400,6 +439,7 @@ export interface WorksheetModel {
     channels: { size?: import('./channels').ChannelScale; opacity?: import('./channels').ChannelScale; shape?: import('./channels').ChannelScale };
     /** What the legend strip shows, top to bottom. */
     legends: import('./channels').LegendBlock[];
+    legendHeight: number;
     plan: Plan;
     rows: AxisLayout;
     columns: AxisLayout;

@@ -105,3 +105,44 @@ test('a trail with a categorical y axis still connects points in x order', async
     const horizontal = fullScene(await model({ ...spec, columns: field('sales'), rows: field('category') }, data));
     assert.deepEqual(radii(outlines(horizontal)[0].path!), [2, .3143, .3429, 2]);
 });
+
+test('a coincident trail segment draws both halves at the arriving vertex width', () => {
+    const small = { x: 5, y: 3, width: 2 }, large = { ...small, width: 4 };
+    for (const clip of [undefined, { x0: 5, x1: 10, y0: 0, y1: 6 }]) {
+        assert.equal(trailPath([small, large], clip), trailPath([large], clip));
+        assert.equal(trailPath([large, small], clip), trailPath([small], clip));
+    }
+});
+
+for (const channel of ['color', 'opacity'] as const) for (const aggregate of [true, false]) {
+    test(`trails group by the returned ${channel} measure and vary Size within a path, aggregate = ${aggregate}`, async () => {
+        const measures = fields([], { tint: ['tint', 'sum'] });
+        const instances = { ...spec.instances, ...measures };
+        if (!aggregate) for (const id of ['sales', 'weight', 'tint']) instances[id] = { ...instances[id], aggregate: undefined };
+        const scene = fullScene(await model({ ...spec, instances, [channel]: 'tint' }, data.map((row, i) => ({ ...row, tint: i === 1 ? 8 : 4 }))));
+        const paths = outlines(scene);
+        assert.equal(paths.length, 2);
+        const key = channel === 'color' ? 'fill' : 'opacity';
+        assert.notEqual(paths[0][key], paths[1][key]);
+        assert.equal(scene.items.filter(p => p.selection).length, 3);
+    });
+}
+
+test('a zero or missing size retains the one-pixel trail, and a trail without Size uses two', async () => {
+    const instances = { ...spec.instances, weight: { ...spec.instances.weight, aggregate: undefined }, sales: { ...spec.instances.sales, aggregate: undefined } };
+    for (const edge of [0, null]) {
+        const rows = data.map((row, i) => ({ ...row, weight: i ? edge : 10 }));
+        const scene = fullScene(await model({ ...spec, instances, shareRawRows: true }, rows));
+        assert.deepEqual(radii(outlines(scene)[0].path!), [.5, .5, 2, .5]);
+        assert.equal(scene.items.filter(item => item.selection).length, 3);
+    }
+    assert.deepEqual(radii(outlines(fullScene(await model({ ...spec, size: undefined }, data)))[0].path!), [1, 1, 1, 1]);
+});
+
+test('only visible trail segments are sent to the viewport, while a full image keeps every segment', async () => {
+    const rows = Array.from({ length: 101 }, (_, date) => ({ date, weight: 4, sales: 1 + date % 3 }));
+    const m = await model({ ...spec, pane: { width: 2000 } }, rows);
+    const path = outlines(buildScene(m, { x: 800, y: 0, width: 320, height: m.height }))[0].path!;
+    assert.equal(outlines(fullScene(m))[0].path!.split('M').length - 1, 100);
+    assert.ok(path.includes('M') && path.split('M').length < 22);
+});

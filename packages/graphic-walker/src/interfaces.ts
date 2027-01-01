@@ -463,6 +463,10 @@ export interface IVisualLayout {
      * @default "native"
      */
     renderer?: 'vega-lite' | 'observable-plot' | 'native';
+    /** Give each combination of dimensions on Details its own native line, area or trail. */
+    splitPathsByDetails?: boolean;
+    /** Use dimensions on Rows and Columns to split native pies. Older charts retain those shelves when switching marks. */
+    pieFacets?: boolean;
 }
 
 export interface IVisualConfigNew {

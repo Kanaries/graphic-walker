@@ -191,7 +191,15 @@ for (const horizontal of [true, false]) {
         const bars: WorksheetSpec = { ...base, mark: 'bar', color: 'segment', text: 'sum', pane: { width: 380, height: 380 },
             rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date') };
         const exact = fullScene(await model(bars, rows)).items;
-        assert.equal(exact.filter(p => p.layer === 'body' && p.kind === 'text' && p.text === '10').length, 6);
+        const labels = exact.filter(p => p.layer === 'body' && p.kind === 'text' && p.text === '10');
+        assert.equal(labels.length, 6);
+        const plain = fullScene(await model({ ...bars, text: undefined }, rows)).items;
+        const geometry = (items: typeof plain) => items.filter(p => p.selection).map(p => [p.x, p.y, p.width!, p.height!]);
+        const positions = geometry(exact);
+        assert.deepEqual(positions, geometry(plain));
+        for (const p of labels) assert.ok(positions.some(([x, y, w, h]) => horizontal
+            ? near(p.x, x + w / 2) && near(p.y, y - 4)
+            : near(p.x, x + w + 4) && near(p.y, y + h / 2 + 4)), 'the label stays beside its own stack segment');
         for (const other of [field('segment'), { kind: 'empty' as const }]) {
             const chart = await model({ ...bars, color: undefined, text: undefined, instances: { ...instances, date: { ...instances.date, timeUnit: 'month' } },
                 rows: horizontal ? field('date') : other, columns: horizontal ? other : field('date') }, rows);
@@ -222,6 +230,14 @@ test('unlabelled daily bars fit within the smallest gap on a dense time axis', a
     assert.ok(bars.slice(1).every((bar, i) => bar.x >= bars[i].x + bars[i].width!));
 });
 
+test('a dense stack leaves off date labels that would run into the next observation', async () => {
+    const data = Array.from({ length: 50 }, (_, i) => ['a', 'b'].map(segment => ({ date: i * day, segment, value: 10 }))).flat();
+    const spec: WorksheetSpec = { ...base, mark: 'bar', rows: field('sum'), columns: field('date'), color: 'segment', text: 'sum', pane: { width: 380 } };
+    const items = fullScene(await model(spec, data)).items;
+    assert.equal(items.filter(p => p.selection).length, data.length);
+    assert.equal(items.filter(p => p.layer === 'body' && p.kind === 'text').length, 0);
+});
+
 test('nearly coincident timestamps cannot collapse other aggregate bars on a long time axis', async () => {
     for (const horizontal of [false, true]) {
         const spec: WorksheetSpec = {
@@ -246,3 +262,26 @@ test('drilled year boundaries keep years below 100 in order and zoom can omit al
     assert.deepEqual(zoom.ticks, [utc('2024-08-05')]);
     assert.deepEqual(zoom.labels, ['2024 Q3']);
 });
+
+for (const horizontal of [false, true]) {
+    test(`raw date labels stay next to their own segment at both domain edges, horizontal = ${horizontal}`, async () => {
+        const raw: WorksheetSpec = {
+            ...base, mark: 'bar', pane: { width: 420, height: 420 }, text: 'amount',
+            rows: field(horizontal ? 'date' : 'amount'), columns: field(horizontal ? 'amount' : 'date'),
+            instances: { ...instances, amount: { id: 'amount', field: 'value', label: 'Value', display: 'continuous' } },
+        };
+        const data = [0, 3, 5].flatMap(i => ['a', 'b'].map((segment, j) => ({ date: i * day, segment, value: 10 + i + j })));
+        for (const color of ['segment', undefined]) {
+            const items = fullScene(await model({ ...raw, color }, data)).items;
+            const bars = items.filter(p => p.selection && p.kind === 'rect');
+            const labels = items.filter(p => p.kind === 'text' && p.layer === 'body');
+            assert.equal(bars.length, 6);
+            assert.equal(labels.length, 6);
+            for (const bar of bars) {
+                const label = labels.find(p => p.text === String(bar.selection!.values.value))!;
+                assert.ok(label);
+                assert.ok(horizontal ? near(label.x, bar.x + bar.width! / 2) : near(label.y - 4, bar.y + bar.height! / 2));
+            }
+        }
+    });
+}
