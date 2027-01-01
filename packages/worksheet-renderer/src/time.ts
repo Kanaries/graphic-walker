@@ -105,6 +105,15 @@ function periodStart(index: number, unit: TimeUnit): number {
         default: return index * duration[unit] + origin(unit);
     }
 }
+/** Sample a continuous legend at a real period boundary, keeping adjacent periods distinct. */
+export function periodSamples(low: number, high: number, unit: TimeUnit): number[] {
+    if (low === high) return [low];
+    const a = periodIndex(low, unit), b = periodIndex(high, unit);
+    if (a === b) return [low];
+    if (Math.abs(a - b) === 1) return [low, high];
+    return [low, periodStart(Math.floor((a + b) / 2), unit), high];
+}
+
 export function periodEnd(ms: number, unit: TimeUnit): number {
     return periodStart(periodIndex(ms, unit) + 1, unit);
 }

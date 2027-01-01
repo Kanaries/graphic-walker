@@ -129,7 +129,7 @@ export interface WorksheetSpec {
      * zero; a dimension gives each member its own step.
      */
     size?: string;
-    /** Makes marks more or less opaque by a field. A dimension gives each member its own step. */
+    /** Makes marks more or less opaque by value on a continuous scale or by rank for discrete members. */
     opacity?: string;
     /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
     shape?: string;
@@ -428,4 +428,5 @@ export interface WorksheetModel {
 export const field = (instanceId: string): AxisExpr => ({ kind: 'field', instanceId });
 export const nest = (...items: AxisExpr[]): AxisExpr => ({ kind: 'nest', items });
 export const concat = (...items: AxisExpr[]): AxisExpr => ({ kind: 'concat', items });
+export const groupsMarks = (field: FieldInstance) => !field.aggregate && (field.display === 'discrete' || field.dimension === true);
 export const resultKey = (instance: FieldInstance) => instance.aggregate ? `__ws_${instance.id}` : instance.field;

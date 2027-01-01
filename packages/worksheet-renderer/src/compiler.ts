@@ -105,10 +105,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     if (spec.text) encodings.push(instance(spec.text, 'Text'));
     for (const [id, role] of [[spec.size, 'Size'], [spec.opacity, 'Opacity']] as const) {
-        if (!id) continue;
-        const f = instance(id, role);
-        if (f.scale === 'time' && f.display === 'continuous') throw new WorksheetValidationError(role === 'Size' ? 'size_date' : 'opacity_date', `${role} takes a dimension or a measure, not a date axis.`);
-        encodings.push(f);
+        if (id) encodings.push(instance(id, role));
     }
     if (spec.shape) {
         const f = instance(spec.shape, 'Shape');

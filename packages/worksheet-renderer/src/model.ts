@@ -5,10 +5,10 @@ import { compareValue, isBin, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
 import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { acceptsRange, logTicks, position, warp } from './warp';
-import { memberLabel, periodEnd, positionValue, rankingValue, timeScale } from './time';
+import { memberLabel, periodEnd, periodSamples, positionValue, rankingValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { legendTitleHeight, levelOf, memberLevel, type ChannelScale, type LegendBlock } from './channels';
-import { resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type MarkQuery, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Selection, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
+import { groupsMarks, resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type MarkQuery, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Selection, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
     const facets = branch.facets.map(f => ({ instanceId: f.id, value: record[f.field] as Value }));
@@ -132,7 +132,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     const along = other?.display === 'continuous' ? other : undefined;
     const series = plan.spec.mark === 'boxplot' ? slots?.fields ?? boxChannels(plan.spec)
         : [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.mark === 'trail' ? undefined : plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
-            .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
+            .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(groupsMarks);
     const mode = endpoint ? 'normalize' : stackMode(plan, x, y);
     const rawBar = isRawNumericBar(plan.spec.mark, x, y);
     // Preserve the existing order for raw numeric bars and for an aggregate
@@ -539,7 +539,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
 }
 
 // The range of a continuous channel: the extent of the data, with the ends set by hand in their place.
-function continuousRange(extent: [number, number], options?: ScaleOptions, size = false): { domain?: [number, number]; type?: ScaleOptions['type']; fixed?: boolean } {
+function continuousRange(field: FieldInstance, extent: [number, number], options?: ScaleOptions, size = false): { domain?: [number, number]; type?: ScaleOptions['type']; fixed?: boolean } {
     const fixed = options?.min !== undefined || options?.max !== undefined;
     let [low, high] = extent[0] <= extent[1] ? extent : [NaN, NaN];
     // Specifying only the upper size bound leaves the natural zero baseline in place.
@@ -549,10 +549,13 @@ function continuousRange(extent: [number, number], options?: ScaleOptions, size 
     }
     if (options?.min !== undefined) low = options.min;
     if (options?.max !== undefined) high = options.max;
-    const type = options?.type && options.type !== 'linear' ? options.type : undefined;
+    const type = field.scale !== 'time' && options?.type && options.type !== 'linear' ? options.type : undefined;
     // A log range needs a positive start.
     if (type === 'log' && !(low > 0) && high > 0) low = high / 1000;
-    return { domain: Number.isFinite(low) && Number.isFinite(high) && low <= high ? [low, high] : undefined, ...(type ? { type } : {}), ...(fixed ? { fixed } : {}) };
+    // A manual bound can pass the far end of the data. Keep that reversed domain
+    // distinct from the invalid extent of an entirely missing field.
+    const valid = Number.isFinite(low) && Number.isFinite(high) && (type !== 'log' || (low < 0 ? high < 0 : low > 0 && high > 0));
+    return { domain: valid ? [low, high] : undefined, ...(type ? { type } : {}), ...(fixed ? { fixed } : {}) };
 }
 
 // What explains each channel, in the order the strip shows it: color, size, opacity, shape.
@@ -563,9 +566,16 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
     const color = spec.color ? spec.instances[spec.color] : undefined;
     // A channel whose range differs from pane to pane has no numbers to show, only which end is which.
     const ends = [format.words.low, format.words.high];
-    if (color && colorScale) blocks.push({ channel: 'color', title: color.label, kind: 'ramp', step: 0, height: 64,
-        entries: (spec.scales?.color?.independent ? ends : format.ticks(colorScale.domain)).map((label, level) => ({ label, level })) });
-    else if (color) list('color', color.label, colors.map((value, i) => ({ label: memberLabel(color, value, format), level: i })));
+    // The domains already include the display offset. Applying it again would move the labels.
+    const labels = (field: FieldInstance, values: number[]) => field.scale === 'time' ? values.map(v => timeLabel(v, field.timeUnit, format)) : format.ticks(values);
+    if (color && colorScale) {
+        const [low, high] = colorScale.domain;
+        const entries = (spec.scales?.color?.independent ? ends : labels(color, low === high ? [low] : [low, high]))
+            .map((label, level) => ({ label, level }));
+        // Dates with times may need a second line under the gradient.
+        const height = entries.length > 1 && rampWidth(entries) > metrics.legendMaxWidth - 24 ? 78 : 64;
+        blocks.push({ channel: 'color', title: color.label, kind: 'ramp', step: 0, height, entries });
+    } else if (color?.display === 'discrete') list('color', color.label, colors.map((value, i) => ({ label: memberLabel(color, value, format), level: i })));
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const scale = channels[channel];
         if (!scale) continue;
@@ -575,17 +585,21 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
             // The ends of the range and the middle are enough to read a size or an opacity against.
             const [low, high] = scale.domain;
             const own = spec.scales?.[channel as 'size' | 'opacity']?.independent;
-            const samples = own ? [0, 1] : low === high ? [low] : [low, (low + high) / 2, high];
+            const samples = own ? [0, 1] : scale.field.timeUnit ? periodSamples(low, high, scale.field.timeUnit)
+                : low === high ? [low] : [low, low / 2 + high / 2, high];
             list(channel, scale.field.label, own ? samples.map((level, i) => ({ label: ends[i], level }))
-                : format.ticks(samples).map((label, i) => ({ label, level: levelOf(scale, samples[i], channel === 'size') })), channel === 'size' ? 22 : 18);
+                : labels(scale.field, samples).map((label, i) => ({ label, level: levelOf(scale, samples[i], channel === 'size') })), channel === 'size' ? 22 : 18);
         }
     }
     return blocks;
 }
+function rampWidth(entries: LegendBlock['entries']): number {
+    return Math.max(110, entries.reduce((sum, entry) => sum + textWidth(entry.label, 10), 10));
+}
 function legendWidth(blocks: LegendBlock[]): number {
     if (!blocks.length) return 0;
     const widest = Math.max(...blocks.map(block => Math.max(textWidth(block.title, metrics.fontSize, 600),
-        block.kind === 'ramp' ? 110 : Math.max(0, ...block.entries.map(entry => textWidth(entry.label))) + (block.channel === 'size' ? 26 : 18))));
+        block.kind === 'ramp' ? rampWidth(block.entries) : Math.max(0, ...block.entries.map(entry => textWidth(entry.label))) + (block.channel === 'size' ? 26 : 18))));
     return Math.ceil(Math.min(metrics.legendMaxWidth, Math.max(metrics.legendMinWidth, widest + 24)));
 }
 
@@ -781,7 +795,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
                 if (Number.isFinite(value)) { span.domain[0] = Math.min(span.domain[0], value); span.domain[1] = Math.max(span.domain[1], value); }
             }
         }
-        if (color?.display === 'discrete') colors.set(valueKey(record[color.field]), record[color.field]);
+        if (color && (color.display === 'discrete' || spec.mark === 'boxplot')) colors.set(valueKey(record[color.field]), record[color.field]);
         if (color?.display === 'continuous') {
             const value = colorValue(color, record);
             if (Number.isFinite(value)) { extent[0] = Math.min(extent[0], value); extent[1] = Math.max(extent[1], value); }
@@ -791,7 +805,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
         const scale: ChannelScale = span.field.display === 'discrete' ? { field: span.field, members: [...span.members.values()].sort(compareValue) }
-            : { field: span.field, ...continuousRange(span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
+            : { field: span.field, ...continuousRange(span.field, span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
@@ -850,10 +864,11 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const scales = () => { scaleColumns(); scaleRows(); };
     scales();
     // A color range comes from the complete result, like an axis range.
-    const colorRange = continuousRange(extent, spec.scales?.color);
-    // A range across zero diverges from it, unless its ends or its spread were set by hand.
-    const colorScale: ColorScale | undefined = source ? source.colorScale : color?.display === 'continuous'
-        ? { field: color, domain: colorRange.domain ?? [0, 1], type: colorRange.type, diverging: !colorRange.fixed && !colorRange.type && extent[0] < 0 && extent[1] > 0 } : undefined;
+    const colorRange = color?.display === 'continuous' ? continuousRange(color, extent, spec.scales?.color) : undefined;
+    // A dimension always runs from low to high. Only a measure diverges around zero.
+    const colorScale: ColorScale | undefined = source ? source.colorScale : color && colorRange?.domain
+        ? { field: color, domain: colorRange.domain, type: colorRange.type,
+            diverging: !color.dimension && color.scale !== 'time' && !colorRange.fixed && !colorRange.type && extent[0] < 0 && extent[1] > 0 } : undefined;
     // Channels set to range independently: every pane gets the extent of its own records.
     for (const channel of ['color', 'size', 'opacity'] as const) {
         const field = spec[channel] ? spec.instances[spec[channel]!] : undefined;
@@ -865,7 +880,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
                 const value = channel === 'color' ? colorValue(field, record) : positionValue(field, record);
                 if (Number.isFinite(value)) { own[0] = Math.min(own[0], value); own[1] = Math.max(own[1], value); }
             }
-            const range = continuousRange(own, spec.scales[channel], channel === 'size' && field.scale !== 'time').domain;
+            const range = continuousRange(field, own, spec.scales[channel], channel === 'size' && field.scale !== 'time').domain;
             if (range) (pane.domains ??= {})[channel] = range;
         }
     }
@@ -905,7 +920,9 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         if (round === 0) frame = measure();
     }
     // A short table still leaves room for its legend.
-    const legendHeight = legends.reduce((sum, block) => sum + Math.min(block.height, legendTitleHeight + 16 * block.step + 6), 0);
+    // The row cap applies only to lists. A gradient has no rows but still needs both endpoint labels.
+    const legendHeight = legends.reduce((sum, block) => sum + (block.kind === 'ramp' ? block.height
+        : Math.min(block.height, legendTitleHeight + 16 * block.step + 6)), 0);
     const stretch = target && !spec.fit ? spec.stretch : undefined;
     if (target && stretch && columns.leaves.length && rows.leaves.length) {
         const { width: windowWidth, height: windowHeight } = target;
