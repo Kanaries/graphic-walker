@@ -374,14 +374,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             if (options.type || options.min !== undefined || options.max !== undefined) notes.push(`The ${to} scale type and domain apply to a measure, not to a dimension.`);
             delete options.type; delete options.min; delete options.max;
         }
-        // Independent: each pane ranges over its own continuous values.
-        if (channel && layout.resolve?.[to]) {
-            if (continuous(id)) options.independent = true;
-            else if (id) notes.push(`An independent ${to} scale applies to a measure; each member of a dimension keeps its ${to} in every pane.`);
-        }
+        if (channel && id && layout.resolve?.[to]) options.independent = true;
         if (Object.keys(options).length) scales[to] = options;
     }
-    if (layout.resolve?.shape && channels.shape) notes.push('An independent shape scale is not applied; each member keeps its symbol in every pane.');
+    if (layout.resolve?.shape && channels.shape) scales.shape = { independent: true };
     for (const [channel, id] of [['theta', angle], ['radius', radius]] as const) {
         const set = layout.scale?.[channel] ?? {};
         if (!id) {
@@ -414,6 +410,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
         mark, color, detail, text, angle, radius, ...channels,
         ...(tooltip.length ? { tooltip } : {}),
+        categoryOrder: 'lexical',
         ...(fold ? { fold } : {}),
         // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.
         stack: geom === 'trail' || layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,

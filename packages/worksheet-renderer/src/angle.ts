@@ -1,4 +1,4 @@
-import { compareOrdinal, isBin, valueKey } from './keys';
+import { compareCategory, compareValue, isBin, valueKey } from './keys';
 import { fieldTime, periodEnd } from './time';
 import { position as scaled } from './warp';
 import type { FieldInstance, PaneMark, PolarScaleOptions, Row, Value } from './types';
@@ -9,7 +9,7 @@ export const positionedAngle = (field?: FieldInstance) => field?.display === 'di
 // Stacks and their color legend use the same order, including dates
 // stored as strings and nominal values containing digits.
 export function polarOrder(field: FieldInstance, a: Value, b: Value) {
-    return field.scale === 'time' ? fieldTime(field, a) - fieldTime(field, b) || compareOrdinal(a, b) : compareOrdinal(a, b);
+    return field.scale === 'time' ? fieldTime(field, a) - fieldTime(field, b) || compareValue(a, b) : compareCategory(a, b);
 }
 
 // A log scale cannot reach zero. Keep one decade of the bin touching
@@ -61,7 +61,7 @@ export function angleDomain(field: FieldInstance, options?: PolarScaleOptions) {
         },
         resolve(): AnglePosition {
             if (members) {
-                const slots = new Map([...members.values()].sort(compareOrdinal).map((value, i) => [valueKey(value), i]));
+                const slots = new Map([...members.values()].sort(compareCategory).map((value, i) => [valueKey(value), i]));
                 return record => {
                     const i = slots.get(valueKey(record[field.field]))!;
                     return { start: i / slots.size, end: (i + 1) / slots.size };

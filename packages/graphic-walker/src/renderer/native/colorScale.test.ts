@@ -197,3 +197,61 @@ test.each([[100, 0], [100, 1], [-1, -10], [-10, -1]])('the theme ramp follows ex
     const { colors } = await draw(bars(cost), { domain: [a, b] }, 'light', rows);
     expect(colors).toEqual(['rgb(205,222,242)', 'rgb(28,74,150)']);
 });
+
+function facetedBars(field: IViewField) {
+    const c = bars(field);
+    c.encodings.columns = [region, cat];
+    c.layout.resolve = { ...c.layout.resolve, color: true };
+    return c;
+}
+
+test('a host sees all values once and its continuous scheme is sampled for each ordinal facet', async () => {
+    const rows = [...'ABCDKLM'].map((Cat, i) => ({ Cat, Sales: 10, Region: i < 4 ? 'East' : 'West' }));
+    const callback = jest.fn(() => ({ scheme: 'blues' as const }));
+    const { model, colors, swatches } = await draw(facetedBars(cat), callback, 'dark', rows);
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith({ semanticType: 'nominal', theme: 'dark', values: rows.map(row => row.Cat) });
+    expect(model.legends.map(b => b.facets)).toEqual([['Region = East'], ['Region = West']]);
+    expect(colors).toEqual([
+        'rgb(168, 206, 229)', 'rgb(116, 178, 215)', 'rgb(69, 146, 198)', 'rgb(32, 111, 178)',
+        'rgb(156, 200, 226)', 'rgb(91, 163, 207)', 'rgb(41, 120, 184)',
+    ]);
+    expect(swatches).toEqual(colors);
+});
+
+test('independent legends preserve brush assignments and an explicit host palette, including unused keys', async () => {
+    const c = facetedBars(paint(false));
+    const { model, marks, swatches, colors, scene } = await draw(c);
+    expect(model.legends.map(b => b.entries.map(e => e.label))).toEqual([['Cool', 'Warm'], ['Cool', 'Warm']]);
+    expect(swatches).toEqual(['#02abce', '#ee1166', '#02abce', '#ee1166']);
+    expect(colors).toEqual(['#ee1166', '#02abce', '#ee1166', '#ee1166']);
+    expect(marks[1].selection!.predicates).toContainEqual({ field: 'Paint', value: 'Cool' });
+    const svg = await sceneToSVG(scene);
+    for (const key of ['Cool', 'Warm']) expect(svg.split('>' + key + '</text>')).toHaveLength(3);
+    const override = await draw(c, { domain: ['Warm', 'Cool', 'Missing'], range: ['red', 'blue', 'green'] });
+    expect(override.swatches).toEqual(['red', 'blue', 'green', 'red', 'blue', 'green']);
+    expect(override.colors).toEqual(['red', 'blue', 'red', 'red']);
+});
+
+test('facet ramps retain the same explicit numeric stops as the marks', async () => {
+    const rows = [-10, 0, 0, 100].map((Cost, i) => ({ Cost, Sales: 10, Cat: 'c' + i, Region: i < 2 ? 'East' : 'West' }));
+    const range = ['#011029', '#673399', '#ccd666'];
+    const { model, colors } = await draw(facetedBars(cost), () => ({ domain: ['-10', '0', '100'], range }), 'dark', rows);
+    expect(model.legends.map(b => b.colorScale?.domain)).toEqual([[-10, 100], [-10, 100]]);
+    expect(model.legends.map(b => b.colorScale?.stops)).toEqual([[0], [0]]);
+    expect(colors).toEqual(['rgb(1, 16, 41)', 'rgb(103, 51, 153)', 'rgb(103, 51, 153)', 'rgb(204, 214, 102)']);
+});
+
+test.each([true, false])('Vega nominal domains use lexical order without reordering the axis (independent = %s)', async independent => {
+    const c = facetedBars(cat);
+    c.config.geoms = ['point'];
+    c.encodings.size = c.encodings.shape = c.encodings.opacity = [cat];
+    c.layout.resolve = { ...c.layout.resolve, color: independent, size: independent, shape: independent, opacity: independent };
+    const rows = ['group-10', 'group-2', 'group-11', 'group-4'].map((Cat, i) => ({ Cat, Sales: 5, Region: i < 2 ? 'East' : 'West' }));
+    const { model, marks } = await draw(c, { range: ['red', 'blue', 'green', 'orange'] }, 'light', rows);
+    const expected = independent ? [['group-10', 'group-2'], ['group-11', 'group-4']] : [['group-10', 'group-11', 'group-2', 'group-4']];
+    expect(model.legends).toHaveLength(expected.length * 4);
+    model.legends.forEach((block, i) => expect(block.entries.map(e => e.label)).toEqual(expected[i % expected.length]));
+    expect(marks.map(p => p.selection!.values.Cat)).toEqual(['group-2', 'group-10', 'group-4', 'group-11']);
+    expect(marks.map(p => p.stroke)).toEqual(independent ? ['blue', 'red', 'blue', 'red'] : ['green', 'red', 'orange', 'blue']);
+});
