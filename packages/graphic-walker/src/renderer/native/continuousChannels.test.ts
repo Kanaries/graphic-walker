@@ -119,10 +119,15 @@ test('drilled dates use the distance between calendar periods and still group th
     const month = await result(drill('month'));
     expect(month.plan.tasks[0].groupBy).toEqual(['Cat', 'Period']);
     expect(spacing(points(month.model).map(p => p.size!))).toBeCloseTo(31 / 91, 10);
+    expect(month.model.legends.map(b => b.entries.map(e => e.label))).toEqual([
+        ['2024-01', '2024-04'], ['2024-01', '2024-02', '2024-04'], ['2024-01', '2024-02', '2024-04'],
+    ]);
+    expect(points(month.model).map(p => p.tooltip)).toEqual(['01', '02', '04'].map(m => expect.stringContaining('Period: 2024-' + m)));
     expect(month.csv[0]).toContain('B,' + Date.parse('2024-02-01') + ',11');
     const year = await result(drill('year'));
     expect(year.model.legends.map(b => b.entries.length)).toEqual([1, 1, 1]);
     for (const p of points(year.model)) {
+        expect(p.tooltip).toContain('Period: 2024');
         expect(p.opacity).toBe(.625);
         expect(p.size).toBe(134);
         expect(p.fill).toBe('rgb(117,148,196)');

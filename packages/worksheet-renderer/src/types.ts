@@ -12,14 +12,16 @@ export interface FieldInstance {
     field: string;
     label: string;
     display: 'discrete' | 'continuous';
-    /** A continuous dimension on a visual channel groups marks by its original value, even on a gradient. */
+    /** A continuous dimension still groups the query and is exported with the
+     * dimensions, even when its values supply box plot statistics. */
     dimension?: boolean;
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
-     * calendar axis or uses the elapsed time on a channel. A discrete field labels its members as dates.
+     * calendar axis; a discrete one labels its members as dates instead of raw values.
+     * 'bin' positions a mark between the two numeric bounds of a [lower, upper] pair.
      */
-    scale?: 'linear' | 'time';
-    /** The calendar unit a time field was truncated to. Names the period when labelling its members. */
+    scale?: 'linear' | 'time' | 'bin';
+    /** Calendar unit used for grouping, tick boundaries, member labels and date sectors. */
     timeUnit?: TimeUnit;
     /**
      * Milliseconds added to every time of this field before it is placed or labelled. Labels are
@@ -27,9 +29,9 @@ export interface FieldInstance {
      * Stored times come in three kinds that a host may need to shift differently: `epoch` for
      * numbers and Dates, `date` for text that names a day, month or year only, which is read
      * as UTC, and `dateTime` for any other text, which is read in the machine's own zone
-     * unless it names one.
+     * unless it names one. 'local' uses the machine's offset at the given instant.
      */
-    timeOffset?: number | { epoch: number; date: number; dateTime: number };
+    timeOffset?: number | 'local' | { epoch: number; date: number; dateTime: number };
     /** Whether a linear axis for this field starts from zero. Defaults to true; a time axis never does. */
     zero?: boolean;
     aggregate?: Aggregate;
@@ -44,11 +46,17 @@ export interface ScaleOptions {
     max?: number;
     /**
      * Channels only: what the lowest and the highest value turn into. For opacity, two numbers
-     * between 0 and 1. For size, px: the area of a point in square px, the thickness of a bar,
+     * between 0 and 1. For size, px: the area of a point in square px, the thickness of a bar or box,
      * the length of a tick, the width of a line, the font size of text.
      */
     range?: [number, number];
     /** Channels with a continuous field only: every pane ranges over its own values, and the legend names no numbers. */
+    independent?: boolean;
+}
+/** Polar ranges are in radians for theta and pixels for radius. Either end can follow the cell size. */
+export interface PolarScaleOptions extends Omit<ScaleOptions, 'range'> {
+    range?: [number?, number?];
+    /** Resolve numeric domains and category bands per cell instead of across the sheet. */
     independent?: boolean;
 }
 export type TimeUnit = 'year' | 'quarter' | 'month' | 'week' | 'day' | 'hour' | 'minute' | 'second' | 'iso_year' | 'iso_week';
@@ -64,51 +72,75 @@ export type AxisExpr =
  * pane: a separate range and visible ticks for each populated facet intersection.
  */
 export type ScaleScope = 'shared' | 'independent' | 'prefix' | 'pane';
+/** Fields read in one wide query, then expanded to a series name and value per measure. */
+export interface MeasureFold {
+    key: string;
+    value: string;
+    fields: { field: string; label: string; aggregate?: Aggregate }[];
+}
 export interface WorksheetSpec {
     kind: 'worksheet';
     specVersion: 2;
     instances: Record<string, FieldInstance>;
+    fold?: MeasureFold;
     rows: AxisExpr;
     columns: AxisExpr;
     /**
+     * Draw all branches from one projection of the source rows. The axes and mark
+     * channels must be unaggregated. A field list sets the preferred column order,
+     * limited to the fields actually drawn. Member ordering can still ask for totals.
+     */
+    shareRawRows?: boolean | string[];
+    /**
      * point is a hollow circle, circle a filled one, tick a short line across the value axis.
+     * trail joins positions with a width set separately at each vertex.
      * area fills from the start of each mark's interval to its end, joined along the other axis.
      * arc draws one pie per cell of the table; rows and columns then take dimensions only.
-     * boxplot summarises the records of each member along the one continuous axis.
+     * boxplot summarises one continuous axis at each position of the other axis.
      */
-    mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
+    mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'trail' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
     color?: string;
     /**
-     * Dimensions that split marks without coloring them. For a box plot they only set the
-     * grain of the records a box summarises; boxes are split by color alone.
+     * Dimensions split marks without coloring them. Measures add values to tooltips
+     * and exports without splitting series. On a box plot, Details sets the observation
+     * grain while color, size and opacity separate boxes.
      */
     detail?: string[];
-    /** The measure that sizes the slices of arc marks. Without it every slice gets the same share. */
+    /**
+     * A number sizes a slice. A category gives one sector per distinct member,
+     * a date sets the angle from the origin, and a bin sets both bounds.
+     * Without angle or radius every record gets the same share.
+     */
     angle?: string;
+    /** A number gives a radial extent. Categories form concentric bands. With an angle,
+     * two numeric fields draw overlapping sectors, one numeric field stacks within the other. */
+    radius?: string;
     /**
      * The value written by text marks; without it a text mark shows the measure it is positioned
-     * by. On any other mark it is a label written next to the mark, or inside it where it fits.
+     * by. On a box plot it sets the observation grain like detail. On other marks it is a label
+     * written next to the mark, or inside it where it fits.
      * Labels that would run into each other are left out.
      */
     text?: string;
     /**
-     * Sizes marks by a field: the area of points, the thickness of bars, the length of ticks, the
-     * width of lines, the font size of text, the side of heat map cells. Numbers size from
-     * zero by default, dates from the start of their range and discrete members by rank.
+     * Sizes marks by a field: the area of points, the thickness of bars and boxes, the length of ticks, the
+     * width of lines, the font size of text, the side of heat map cells. A measure sizes from
+     * zero; a dimension gives each member its own step.
      */
     size?: string;
     /** Makes marks more or less opaque by value on a continuous scale or by rank for discrete members. */
     opacity?: string;
     /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
     shape?: string;
-    /** `rows` and `columns` apply to every value axis on that shelf, time axes excepted. */
-    scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions };
+    /** `rows` and `columns` set bounds for each continuous axis on the shelf. Time bounds are display timestamps in ms. A time axis ignores the scale type. */
+    scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
     /**
      * How bars and areas that share a position pile up. They stack end to end unless this is
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
      * the pile, so every pile runs from 0 to 100%. 'center' stacks them end to end with the
      * pile centered on zero. Both of those pile magnitudes, whatever the sign.
+     * Lines, points, circles, ticks and text use the cumulative endpoint for 'normalize'.
      */
     stack?: boolean | 'normalize' | 'center';
     /**
@@ -125,8 +157,9 @@ export interface WorksheetSpec {
     /**
      * Keeps only the first `rows` records of each result, as a query limit does. With `by`
      * the records are first ordered by that field, which makes it a top or bottom N.
+     * Ties use each instance in `thenBy` in turn, in the same direction.
      */
-    limit?: { rows: number; by?: string; direction?: 'ascending' | 'descending' };
+    limit?: { rows: number; by?: string; thenBy?: string[]; direction?: 'ascending' | 'descending' };
     /** Where the innermost column headers go. By default at the bottom when rows carry a value axis, as in Tableau. */
     innerColumnHeader?: 'top' | 'bottom';
     filters?: { field: string; values: Value[] }[];
@@ -179,6 +212,8 @@ export interface QueryTask {
     measures: FieldInstance[];
     /** Every source row is wanted, not one row per group. */
     raw?: boolean;
+    /** Projection from source columns to the logical grain of a folded sheet. */
+    fold?: { key: string; values: string[]; sources: { label: string; keys: string[] }[]; rankTotal: boolean };
     payload: QueryPayload;
 }
 export interface Binding {
@@ -211,7 +246,7 @@ export interface AxisScale {
     ticks: number[];
     /** Tick labels when they are not plain numbers, as on a time axis. */
     labels?: string[];
-    /** Smallest distance between two positions on this axis, in domain units. Sizes bars drawn at continuous positions. */
+    /** Smallest gap between continuous bar or box positions, in scale units for boxes and domain units for bars. */
     step?: number;
     /** Names the range this axis shows. Every leaf that shares the range has the same key; a zoom is stored under it. */
     key?: string;
@@ -286,15 +321,22 @@ export interface PaneMark {
     column: number;
     /**
      * Value interval on the continuous axis. NaN when the record has no value.
-     * For an arc, the slice as shares of a full turn. For a box, the whisker ends.
+     * For an arc, shares of a full turn, or of the radial span when only radius is set.
+     * For a box, the whisker ends.
      */
     start: number;
     end: number;
+    /** Inner and outer shares of the radial scale when both polar coordinates are present. */
+    radii?: [number, number];
+    /** A slice's share of its stack, independent of any chosen angular domain or range. */
+    angleShare?: number;
     /** Sum of the raw Y values at this X position in this pane. */
     stackTotal?: number;
+    /** Sum of absolute angle values for a signed pie, or zero if the pie has no angular extent. */
+    magnitudeTotal?: number;
     /** Under a normalized stack: the mark's share of its pile, between 0 and 1. */
     share?: number;
-    /** Set on the one mark that stands for a whole box. Its record holds the dimensions and the median. */
+    /** Set on the one mark that stands for a whole box. Its record holds the grouping values and the median. */
     box?: BoxSummary;
     /** A record outside the whiskers of its box, drawn on its own. */
     outlier?: boolean;
@@ -355,7 +397,7 @@ export interface Frame {
     yAxisWidth: number;
 }
 export type WorksheetWarning = {
-    axis: 'x' | 'y';
+    axis: 'x' | 'y' | 'theta' | 'radius';
     /** Source field id and the label of this axis, including its aggregation. */
     field: string;
     label: string;
@@ -384,6 +426,10 @@ export interface WorksheetModel {
     height: number;
     colors: Value[];
     colorScale?: ColorScale;
+    /** Largest number of side-by-side boxes at a member. Size uses one width scale across members. */
+    boxSlotCount?: number;
+    /** Categorical box positions shared by the full sheet and each exported view. */
+    boxSlots?: { fields: FieldInstance[]; positions: Map<string, number> };
 }
 export const field = (instanceId: string): AxisExpr => ({ kind: 'field', instanceId });
 export const nest = (...items: AxisExpr[]): AxisExpr => ({ kind: 'nest', items });

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { unstable_batchedUpdates } from 'react-dom';
 import type { IFilterField, IRow, IViewField, IDataQueryWorkflowStep, IComputationFunction } from '../interfaces';
 import { useAppRootContext } from '../components/appRoot';
@@ -30,7 +30,6 @@ interface UseRendererResult {
 export const useRenderer = (props: UseRendererProps): UseRendererResult => {
     const { allFields, viewDimensions, viewMeasures, filters, defaultAggregated, sort, limit, computationFunction, folds, timezoneDisplayOffset } = props;
     const [computing, setComputing] = useState(false);
-    const taskIdRef = useRef(0);
 
     const workflow = useMemo(() => {
         return toWorkflow(filters, allFields, viewDimensions, viewMeasures, defaultAggregated, sort, folds, limit > 0 ? limit : undefined, timezoneDisplayOffset);
@@ -42,13 +41,13 @@ export const useRenderer = (props: UseRendererProps): UseRendererResult => {
     const appRef = useAppRootContext();
 
     useEffect(() => {
-        const taskId = ++taskIdRef.current;
+        let cancelled = false;
         appRef.current?.updateRenderStatus('computing');
         setComputing(true);
         dataQuery(computationFunction, workflow, limit > 0 ? limit : undefined)
             .then((res) => fold2(res, defaultAggregated, allFields, viewMeasures, viewDimensions, folds))
             .then((data) => {
-                if (taskId !== taskIdRef.current) {
+                if (cancelled) {
                     return;
                 }
                 appRef.current?.updateRenderStatus('rendering');
@@ -59,7 +58,7 @@ export const useRenderer = (props: UseRendererProps): UseRendererResult => {
                 });
             })
             .catch((err) => {
-                if (taskId !== taskIdRef.current) {
+                if (cancelled) {
                     return;
                 }
                 appRef.current?.updateRenderStatus('error');
@@ -70,6 +69,11 @@ export const useRenderer = (props: UseRendererProps): UseRendererResult => {
                     setParsedWorkflow([]);
                 });
             });
+        // A renderer switch can unmount this hook without starting another query here.
+        // Its late result must not overwrite the new chart's idle or error status.
+        return () => {
+            cancelled = true;
+        };
     }, [computationFunction, workflow]);
 
     const parseResult = useMemo(() => {
