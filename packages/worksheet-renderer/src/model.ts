@@ -471,14 +471,27 @@ function buildLegends(spec: WorksheetSpec, colors: Value[], colorScale: ColorSca
 }
 function legendWidth(blocks: LegendBlock[]): number {
     if (!blocks.length) return 0;
-    const widest = Math.max(...blocks.map(block => Math.max(textWidth(block.title, metrics.fontSize, 600),
-        block.kind === 'ramp' ? 110 : Math.max(0, ...block.entries.map(entry => textWidth(entry.label))) + (block.channel === 'size' ? 26 : 18))));
+    // A raw shape field can have one member per row. Do not pass a whole
+    // legend or shelf as function arguments, even when the viewport is small.
+    let widest = 0;
+    for (const block of blocks) {
+        widest = Math.max(widest, textWidth(block.title, metrics.fontSize, 600));
+        if (block.kind === 'ramp') widest = Math.max(widest, 110);
+        else {
+            const gutter = block.channel === 'size' ? 26 : 18;
+            for (const entry of block.entries) {
+                widest = Math.max(widest, textWidth(entry.label) + gutter);
+                if (widest + 24 >= metrics.legendMaxWidth) return metrics.legendMaxWidth;
+            }
+        }
+    }
     return Math.ceil(Math.min(metrics.legendMaxWidth, Math.max(metrics.legendMinWidth, widest + 24)));
 }
 
 function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: WorksheetSpec, right: number, format: Format, headerBudget?: number): Frame {
     const pad = metrics.headerPadding * 2;
-    const widest = (layout: AxisLayout, level: number) => Math.max(0, ...layout.levels[level].map(span => textWidth(memberLabel(spec.instances[span.part.instanceId], span.part.value, format))));
+    const widest = (layout: AxisLayout, level: number) => layout.levels[level].reduce((width, span) =>
+        Math.max(width, textWidth(memberLabel(spec.instances[span.part.instanceId], span.part.value, format))), 0);
     const rowHeaderWidths = rows.levels.map((_, level) => Math.min(metrics.headerMaxWidth,
         Math.max(metrics.headerMinWidth, Math.ceil(Math.max(widest(rows, level), textWidth(rows.captions[level], metrics.fontSize, 600)) + pad))));
     // Deep row headers must not push the marks out of a narrow window. Over budget, every level
@@ -706,12 +719,13 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         }
     }
     const legends = buildLegends(spec, palette, colorScale, channels, format);
+    const legendSpace = legendWidth(legends);
     // Reserve space between facets for their own tick labels. The first Y and last X
     // axes use the fixed strips on the edges, so these gaps never duplicate the frame.
     const localY = panes.some(pane => pane.yAxis) && columns.groups.length > 1;
     const localX = panes.some(pane => pane.xAxis) && rows.groups.length > 1;
     const measure = () => {
-        const next = buildFrame(rows, columns, panes, spec, legendWidth(legends), format, target?.headerWidth);
+        const next = buildFrame(rows, columns, panes, spec, legendSpace, format, target?.headerWidth);
         if ((localY && columns.gap !== next.yAxisWidth) || (localX && rows.gap !== next.bottom)) {
             if (localY) {
                 columns.gap = next.yAxisWidth;

@@ -150,6 +150,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         isTrail ? undefined : spec.size, isTrail || spec.mark === 'line' ? undefined : spec.shape]);
     const seriesFields = encodingFields.filter(f => seriesChannels.has(f.id) && f !== textField &&
         (f.display === 'discrete' || (isTrail && f === colorField && !f.aggregate)));
+    const lineWidth = (level: number) => sizeRange ? Math.max(.5, inRange(sizeRange, level)) : 1 + 5 * level;
     const trailWidth = (t: number, scale = sizeScale) => {
         if (!Number.isFinite(t)) return 2;
         const count = scale?.members?.length;
@@ -491,12 +492,13 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 bar(x - width / 2, y - height / 2, width, height, color, extra);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
             } else if (joined) {
-                // Vega draws shape on a symbol layer that shares the trail's size scale.
-                // A transparent stroke keeps narrow vertices easy to pick.
+                // A path width is a length, but a symbol size is an area. Keep a
+                // visible margin around the path and outline the symbol against it.
                 if (symbol && !isArea) {
-                    const size = sized ? trailWidth(sizeLevel, paneSize) : 30;
-                    items.push({ kind: 'symbol', layer: 'body', x, y, symbol, size, fill: color,
-                        stroke: 'transparent', strokeWidth: Math.max(0, 8 - Math.sqrt(size)), ...extra });
+                    const width = isTrail ? trailWidth(sizeLevel, paneSize) : sized ? lineWidth(sizeLevel) : ink.lineWidth ?? 1.8;
+                    const diameter = 8 + Math.min(8, width);
+                    items.push({ kind: 'symbol', layer: 'body', x, y, symbol, size: diameter ** 2, fill: color,
+                        stroke: ink.paper, strokeWidth: 1.25, ...extra });
                 } else if (isLine) items.push({ kind: 'symbol', layer: 'body', x, y, size: 22, fill: color, ...extra });
                 else {
                     const diameter = isTrail ? Math.max(8, trailWidth(sizeLevel, paneSize)) : 8;
@@ -597,7 +599,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
             const strokes = segments.flatMap(segment => { const line = segment.map(p => [p.x, p.y] as [number, number]); return clip ? clipLine(clip, line) : [line]; });
             if (strokes.length) items.push({ kind: 'path', layer: 'body', x: 0, y: 0, path: strokes.map(line => `M${line.map(p => at(p[0], p[1])).join('L')}`).join(' '), stroke: color,
-                ...(isLine && Number.isFinite(sizeLevel) ? { strokeWidth: sizeRange ? Math.max(.5, inRange(sizeRange, sizeLevel)) : 1 + 5 * sizeLevel } : ink.lineWidth ? { strokeWidth: ink.lineWidth } : {}),
+                ...(isLine && Number.isFinite(sizeLevel) ? { strokeWidth: lineWidth(sizeLevel) } : ink.lineWidth ? { strokeWidth: ink.lineWidth } : {}),
                 ...(faded < 1 ? { opacity: faded } : {}) });
         }
     }

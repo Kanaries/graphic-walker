@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileWorksheet } from '../src/compiler';
+import { buildModel } from '../src/model';
+import { buildScene } from '../src/scene';
 import { opacityAt, pointArea, thicknessShare } from '../src/channels';
 import { metrics } from '../src/layout';
 import { field, nest, type Row, type WorksheetSpec } from '../src/types';
@@ -132,4 +134,21 @@ test('slices, cells, lines and points carry labels; boxes and text marks do not 
     assert.equal(box.length, 0);
     const text = fullScene(await model({ ...base, rows: field('product'), columns: field('segment'), mark: 'text', text: 'sum' }, rows)).items.filter(p => p.layer === 'body' && p.kind === 'text');
     assert.equal(text.length, 3);
+});
+
+test('a raw shape legend and a matching high-cardinality shelf do not exceed the engine argument limit', () => {
+    const weight = { id: 'weight', field: 'weight', label: 'Weight', display: 'continuous' as const };
+    const spec = {
+        ...scatter, instances: { ...instances, weight }, columns: field('weight'), rows: field('product'),
+        shape: 'weight', shareRawRows: true,
+    };
+    const plan = compileWorksheet(spec);
+    const data = Array.from({ length: 135_000 }, (_, i) => ({ product: i, weight: i }));
+    const m = buildModel(plan, new Map([[plan.tasks[0].id, data]]));
+    assert.equal(m.rows.leaves.length, data.length);
+    assert.equal(m.legends[0].entries.length, data.length);
+    assert.equal(m.channels.shape!.members!.at(-1), data.length - 1);
+    const window = buildScene(m, { width: 550, height: 300, x: 0, y: 0 });
+    const symbols = window.items.filter(p => p.layer === 'legend' && p.symbol).map(p => p.symbol);
+    assert.deepEqual(symbols.slice(0, 3), ['circle', 'square', 'triangle-up']);
 });

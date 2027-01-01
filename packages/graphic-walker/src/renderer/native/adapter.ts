@@ -230,6 +230,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     // grouped and ranked by them. Keep those values without starting new series.
     const tooltip: string[] = [];
     const unsized = mark === 'area' || mark === 'arc';
+    // Worksheet circles have always supported filled Shape symbols, including
+    // saved charts whose legacy Vega-Lite counterpart only draws circles.
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
@@ -238,7 +240,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (channel === 'size' && unsized) {
             notes.push(`Size is not drawn on ${mark} marks.`);
             tooltip.push(made.id);
-        } else if (channel === 'shape' && mark !== 'point' && mark !== 'trail' && mark !== 'line') {
+        } else if (channel === 'shape' && mark !== 'point' && mark !== 'circle' && mark !== 'trail' && mark !== 'line') {
             notes.push(`Shape is not drawn on ${mark} marks.`);
             tooltip.push(made.id);
         } else {
