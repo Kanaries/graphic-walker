@@ -411,17 +411,15 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     useImperativeHandle(ref, () => {
         // Relayout lazily once for exports. model.plan already contains the resolved host color
         // scale, so sizing and downloading never rerun a query or call the host's scale function.
-        // The on-screen legend links and chart notices are navigation controls.
-        // Neither should consume any of the exported chart's height.
-        const sameSize = !exportSize || (exportSize.width === viewport.outer && exportSize.height === height && !legendBar);
+        // The frame can regain its full height before the scroll host reports that the
+        // controls' scrollbar is gone. Reserve its width only if the sheet still overflows.
+        const bar = model && exportSize && model.height > exportSize.height ? viewport.outer - viewport.width : 0;
+        const content = exportSize ? exportSize.width - bar : viewport.width;
+        const sameSize = !exportSize || (exportSize.width === viewport.outer && content === viewport.width && exportSize.height === height && !legendBar);
         let imageModel = sameSize ? model : undefined;
         const ready = () => {
             if (!model || loading || result?.key !== queryKey || !result.data) throw new WorksheetExportError('pending', 'Wait for the worksheet query to finish.');
             if (!imageModel && exportSize) {
-                // A vertical scrollbar caused by the controls disappears at the full height.
-                // Keep its width only when the sheet itself (e.g. a tall legend) still overflows.
-                const bar = model.height > exportSize.height ? viewport.outer - viewport.width : 0;
-                const content = exportSize.width - bar;
                 const target = { ...layout.target, width: layoutWidth(exportSize.width, content), height: layoutHeight(exportSize.height), headerWidth: headerLimit(content) };
                 imageModel = buildModel(model.plan, result.data, target, formats, zoom);
             }
