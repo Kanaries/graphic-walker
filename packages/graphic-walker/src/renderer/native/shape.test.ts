@@ -1,4 +1,5 @@
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
+import { MEA_KEY_ID, MEA_VAL_ID } from '../../constants';
 import type { IRow } from '../../interfaces';
 import { chartToQuery } from '../../utils/workflow';
 import { chartToWorksheet, markFields } from './adapter';
@@ -186,4 +187,82 @@ test('independent Shape domains and legends use the aggregate alias in every pan
     for (const [i, pair] of [[4, 2], [10, 7], [30, 40]].entries()) {
         for (const value of pair) expect(byValue.get(value)).toBe(['circle', 'square', 'triangle-up'][i]);
     }
+});
+
+test.each([dim(MEA_KEY_ID), mea(MEA_VAL_ID)])('an unpaired $fid on an undrawn channel cannot block an otherwise complete chart', async orphan => {
+    for (const geom of ['rect', 'arc']) {
+        const partial = geom === 'rect' ? { ...axes, shape: [orphan] } : { theta: [mea('Sales')], color: [dim('Cat')], size: [orphan] };
+        const c = chart(partial, { geoms: [geom] });
+        const adapted = chartToWorksheet(c);
+        expect(adapted.error).toBeUndefined();
+        expect(adapted.notes.join(' ')).toMatch(/not drawn/);
+        expect(adapted.spec?.fold).toBeUndefined();
+        const { marks, csv } = await drawn(c, data);
+        expect(marks).toHaveLength(3);
+        expect(csv[0]).not.toContain(orphan.fid);
+    }
+});
+
+test('an unavailable aggregate on retained Shape leaves the chart and its real grouping key usable', async () => {
+    const missing = { ...mea('Missing'), aggName: 'expr' as const };
+    const c = chart({ ...axes, shape: [missing] }, { geoms: ['rect'] });
+    const { plan, marks } = await drawn(c, data);
+    expect(plan.tasks[0].groupBy).toEqual(['Cat']);
+    expect(marks).toHaveLength(3);
+    expect(chartToWorksheet(c).viewMeasures.map(f => f.fid)).toEqual(['Sales']);
+    expect(chartToWorksheet(chart({ ...axes, shape: [missing] }, { geoms: ['point'] })).error).toMatch(/no expression/);
+});
+
+test.each(['rect', 'point', 'area', 'arc'])('a computed member on %s is evaluated once per group even when its input is a dimension', async geom => {
+    const f = { ...calc('lastRegion', 'Last region', 'max(Region)', 'aggregate'), analyticType: 'dimension' as const, semanticType: 'nominal' as const };
+    const channel = geom === 'area' || geom === 'arc' ? 'size' : 'shape';
+    const c = chart({
+        ...(geom === 'arc' ? { color: [dim('Cat')], theta: [mea('Sales')] } : axes),
+        [channel]: [f], dimensions: [dim('Cat'), dim('Region'), f], measures: [mea('Sales')],
+    }, { geoms: [geom] });
+    const rows = data.filter(row => row.Cat !== 'A' || row.Region !== 'West');
+    const before = JSON.stringify(c);
+    const { model, plan, csv } = await drawn(c, rows);
+    expect(plan.tasks[0].groupBy).toEqual(['Cat']);
+    expect(csv[0].split('\n').sort()).toEqual(['Cat,sum(Sales),Last region', 'A,30,East', 'B,23,West', 'C,16,West'].sort());
+    const items = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }).items.filter(i => i.selection);
+    expect(items).toHaveLength(3);
+    for (const item of items) {
+        const cat = item.selection!.values.Cat;
+        expect(item.tooltip).toContain('Last region: ' + (cat === 'A' ? 'East' : 'West'));
+        expect(item.selection!.predicates).toEqual([{ field: 'Cat', value: cat }]);
+    }
+    expect(JSON.stringify(c)).toEqual(before);
+});
+
+describe.each(['point', 'rect', 'area', 'arc'])('%s dates on symbols and tooltips', geom => {
+    const channel = geom === 'point' || geom === 'rect' ? 'shape' : 'size';
+    const coordinates = geom === 'arc' ? { color: [dim('Cat')], theta: [mea('Sales')] } : axes;
+    const date = { ...mea('Recorded', 'max'), semanticType: 'temporal' as const, offset: 0 };
+    const config = { geoms: [geom], timezoneDisplayOffset: 480 };
+
+    test.each(['epoch', 'ISO'])('formats %s dates in the legend and tooltip and keeps their original values in CSV', async kind => {
+        const stamp = (day: string) => kind === 'epoch' ? Date.parse(day) : day;
+        const recorded = ['2024-01-02', '2024-05-01', '2024-03-01'];
+        const orders = recorded.map((day, i) => ({ Cat: i < 2 ? 'A' : 'B', Sales: i + 1, Recorded: stamp(day) }));
+        const { marks, model, csv } = await scene(chart({ ...coordinates, [channel]: [date] }, config), orders);
+        const text = (day: string) => model.format.time(Date.parse(day) - new Date(day).getTimezoneOffset() * 60000);
+        expect(marks).toHaveLength(2);
+        for (const mark of marks) {
+            const day = recorded[mark.selection!.values.Cat === 'A' ? 1 : 2];
+            expect(mark.tooltip).toContain('max(Recorded): ' + text(day));
+            expect(csv[0]).toContain(String(stamp(day)));
+        }
+        if (geom === 'point') {
+            expect(model.legends.find(l => l.channel === 'shape')!.entries.map(e => e.label)).toEqual([text(recorded[2]), text(recorded[1])]);
+        }
+        const raw = await scene(chart({ ...coordinates, [channel]: [date] }, { ...config, defaultAggregated: false }), orders);
+        expect(raw.marks.map(m => m.tooltip)).toEqual(expect.arrayContaining([expect.stringContaining('Recorded: Jan 1, 2024, 16:00')]));
+    });
+
+    test('a count of dates remains numeric', async () => {
+        const c = chart({ ...coordinates, [channel]: [{ ...date, aggName: 'count' }] }, config);
+        const { marks } = await scene(c, data.map(row => ({ ...row, Recorded: Date.UTC(2024, 0, 1) })));
+        expect(marks.find(mark => mark.selection!.values.Cat === 'A')!.tooltip).toContain('count(Recorded): 3');
+    });
 });
