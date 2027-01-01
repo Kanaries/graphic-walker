@@ -51,8 +51,8 @@ import { getFieldIdentifier, getSort, getSortedEncoding } from '../utils';
 import { getSQLItemAnalyticType, parseSQLExpr } from '../lib/sql';
 import { IPaintMapAdapter } from '../lib/paint';
 import { toChatMessage } from '@/models/chat';
-import { viewEncodingKeys } from '@/models/visSpec';
-import { getAllFields, getViewEncodingFields } from './storeStateLib';
+import { shelfFields, viewEncodingKeys } from '@/models/visSpec';
+import { getAllFields } from './storeStateLib';
 
 const encodingKeys = (Object.keys(emptyEncodings) as (keyof DraggableFieldState)[]).filter((dkey) => !GLOBAL_CONFIG.META_FIELD_KEYS.includes(dkey));
 
@@ -214,14 +214,15 @@ export class VizSpecStore {
 
     get viewEncodings(): Partial<Omit<DraggableFieldState, 'filters'>> {
         const result: Record<string, IViewField[]> = {};
-        viewEncodingKeys(this.config.geoms[0]).forEach((k) => {
-            result[k] = this.currentEncodings[k];
+        const geom = this.config.geoms[0];
+        viewEncodingKeys(geom, this.layout).forEach((k) => {
+            result[k] = shelfFields(geom, k, this.currentEncodings[k]);
         });
         return result;
     }
 
     get viewEncodingFields() {
-        return getViewEncodingFields(this.viewEncodings, this.config.geoms[0]);
+        return Object.values(this.viewEncodings).flat();
     }
 
     get viewDimensions() {

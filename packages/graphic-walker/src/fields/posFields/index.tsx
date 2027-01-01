@@ -1,4 +1,6 @@
 import React, { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { pieFacetsEnabled } from '../../models/visSpec';
 import { observer } from 'mobx-react-lite';
 import { Droppable } from '@kanaries/react-beautiful-dnd';
 import { useVizStore } from '../../store';
@@ -12,8 +14,9 @@ const PosFields: React.FC = (props) => {
     const vizStore = useVizStore();
     const { config, layout } = vizStore;
     const { geoms, coordSystem = 'generic' } = config;
-    // The native worksheet renderer draws one pie per cell of the rows and columns, so those shelves stay in view.
-    const facetedPie = (layout.renderer ?? 'native') === 'native';
+    const { t } = useTranslation();
+    const nativePie = coordSystem !== 'geographic' && geoms[0] === 'arc' && (layout.renderer ?? 'native') === 'native';
+    const facetedPie = pieFacetsEnabled(layout);
 
     const channels = useMemo(() => {
         if (coordSystem === 'geographic') {
@@ -29,6 +32,12 @@ const PosFields: React.FC = (props) => {
     }, [geoms[0], coordSystem, facetedPie]);
     return (
         <div>
+            {nativePie && (
+                <label className="my-1 ml-1 flex w-fit cursor-pointer items-center gap-2 text-xs">
+                    <input type="checkbox" checked={facetedPie} onChange={(e) => vizStore.setVisualLayout('pieFacets', e.target.checked)} />
+                    {t('config.pie_facets')}
+                </label>
+            )}
             {channels.map((dkey, i) => (
                 <FieldListContainer name={dkey.id} key={dkey.id}>
                     <Droppable droppableId={dkey.id} direction="horizontal">

@@ -18,7 +18,8 @@ export interface FieldInstance {
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
      * calendar axis; a discrete one labels its members as dates instead of raw values.
-     * 'bin' positions a mark between the two numeric bounds of a [lower, upper] pair.
+     * 'bin' uses a numeric [lower, upper] pair. Bars and rectangles span the interval.
+     * Text uses its lower bound and other marks use its midpoint.
      */
     scale?: 'linear' | 'time' | 'bin';
     /** Calendar unit used for grouping, tick boundaries, member labels and date sectors. */
@@ -153,8 +154,14 @@ export interface WorksheetSpec {
      * How bars and areas that share a position pile up. They stack end to end unless this is
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
      * the pile, so every pile runs from 0 to 100%. 'center' stacks them end to end with the
-     * pile centered on zero. Both of those pile magnitudes, whatever the sign.
-     * Lines, points, circles, ticks and text use the cumulative endpoint for 'normalize'.
+     * pile centered halfway up the largest pile. Both pile magnitudes, whatever the sign.
+     * Lines, points, circles, ticks and text use cumulative endpoints for both modes.
+     * Arcs stack a single measure within each band of the other channel. With two
+     * measures only explicit 'normalize' and 'center' stack the angle at each radius.
+     * With false each sector or disc spans from its own baseline to the value.
+     * Smaller sectors are painted last within a band. A lone measure centers
+     * within each pie unless its scale is explicitly shared across cells.
+     * Non-linear value scales and other marks keep individual values without stacking.
      */
     stack?: boolean | 'normalize' | 'center';
     /**
@@ -209,7 +216,7 @@ export interface QueryPayload {
     /** Number of result rows to return, counted after every step. */
     limit?: number;
 }
-/** 'raw' returns the listed fields of every source row, duplicates included. Raw numeric bars and unaggregated box plots need every observation. */
+/** 'raw' returns the listed fields of every source row, duplicates included. Unaggregated intervals and box plots need every observation. */
 export type ViewQuery =
     | { op: 'aggregate'; groupBy: string[]; measures: { field: string; agg: Aggregate; asFieldKey: string }[] }
     | { op: 'raw'; fields: string[] };
@@ -260,7 +267,7 @@ export interface AxisScale {
     ticks: number[];
     /** Tick labels when they are not plain numbers, as on a time axis. */
     labels?: string[];
-    /** Smallest gap between continuous bar or box positions, in scale units for boxes and domain units for bars. */
+    /** Minimum data gap for continuous bars, or mean projected gap for continuous boxes. */
     step?: number;
     /** Names the range this axis shows. Every leaf that shares the range has the same key; a zoom is stored under it. */
     key?: string;
@@ -268,6 +275,8 @@ export interface AxisScale {
     full?: [number, number];
     /** How values are spread along the axis. Linear when absent. */
     type?: import('./warp').ScaleType;
+    /** Both ends of the range need clearance for centered labels. */
+    balancedInsets?: boolean;
     /** An end of the range was set by hand, so some marks may lie outside it. */
     fixed?: boolean;
 }
@@ -342,6 +351,8 @@ export interface PaneMark {
     end: number;
     /** Inner and outer shares of the radial scale when both polar coordinates are present. */
     radii?: [number, number];
+    /** Final polar geometry in turns and pixels, shared by all viewports. */
+    sector?: { start: number; end: number; inner: number; outer: number };
     /** A slice's share of its stack, independent of any chosen angular domain or range. */
     angleShare?: number;
     /** Sum of the raw Y values at this X position in this pane. */

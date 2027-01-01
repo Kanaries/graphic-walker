@@ -467,6 +467,8 @@ export interface IVisualLayout {
     splitPathsByDetails?: boolean;
     /** Extend native rectangles to the axis baseline. Turn off to draw compact cells at their coordinates. */
     rectFromBaseline?: boolean;
+    /** Use dimensions on Rows and Columns to split native pies. Older charts retain those shelves when switching marks. */
+    pieFacets?: boolean;
 }
 
 export interface IVisualConfigNew {

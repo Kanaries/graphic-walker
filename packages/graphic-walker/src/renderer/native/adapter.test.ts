@@ -67,7 +67,7 @@ describe('chartToWorksheet', () => {
         const { spec, notes, viewMeasures } = chartToWorksheet(chart({
             rows: [dim('Region'), dim('Order Date', 'temporal'), mea('Sales')], columns: [dim('Category')],
             theta: [mea('Profit', 'mean')], color: [dim('Segment')], radius: [mea('Quantity')],
-        }, { geoms: ['arc'] }));
+        }, { geoms: ['arc'] }, { pieFacets: true }));
         expect(spec!.mark).toBe('arc');
         expect(ids(spec!.rows).map((id) => spec!.instances[id])).toMatchObject([{ field: 'Region', display: 'discrete' }, { field: 'Order Date', display: 'discrete' }]);
         expect(ids(spec!.columns).map((id) => spec!.instances[id].field)).toEqual(['Category']);
