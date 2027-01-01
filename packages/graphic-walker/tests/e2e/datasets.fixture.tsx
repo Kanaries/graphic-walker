@@ -13,16 +13,35 @@ const fields: IMutField[] = [
 ];
 const params = new URLSearchParams(location.search);
 const unlinked = params.has('unlinked');
+const boxes = params.has('boxes');
+if (boxes) fields.push({ ...name, fid: 'region', name: 'Region', dataset: 'orders' });
 if (unlinked) delete fields[3].foreign;
 const changes: { id: string; diff: Partial<IMutField> }[] = [];
 const names = { customers: 'Customers', orders: 'Orders' };
 const compute = getComputation({
     customers: [{ id: 1, name: 'Alicia' }, { id: 2, name: 'Bruno' }],
-    orders: [{ name: 'Figs', customer: 1, total: 10 }, { name: 'Figs', customer: 1, total: 20 }, { name: 'Limes', customer: 2, total: 7 }],
+    orders: boxes ? [
+        ...Array.from({ length: 105 }, (_, i) => ({ name: 'Figs', region: 'East', customer: 1, total: i + 1 })),
+        { name: 'Limes', region: 'West', customer: 1, total: 16 },
+        { name: 'Limes', region: 'West', customer: 1, total: 20 },
+        { name: 'Figs', region: 'West', customer: 1, total: 2 },
+        { name: 'Limes', region: 'East', customer: 1, total: 3 },
+        { name: 'Plums', region: 'East', customer: 2, total: 40 },
+    ] : [{ name: 'Figs', customer: 1, total: 10 }, { name: 'Figs', customer: 1, total: 20 }, { name: 'Limes', customer: 2, total: 7 }],
 });
 const queries: IDataQueryPayload[] = [];
+let nextGroupQuery: 'fail' | 'pause' | undefined;
+let resume: (() => void) | undefined;
 const computation = async (payload: IDataQueryPayload) => {
     queries.push(payload);
+    if (nextGroupQuery && payload.workflow.some(s => s.type === 'view' && s.query.some(q => q.op === 'aggregate' && q.groupBy.length))) {
+        const action = nextGroupQuery;
+        nextGroupQuery = undefined;
+        if (action === 'fail') throw new Error('Group query unavailable');
+        const result = await compute(payload);
+        await new Promise<void>(resolve => { resume = resolve; });
+        return result;
+    }
     return compute(payload);
 };
 const host = React.createRef<IGWHandler>();
@@ -30,6 +49,13 @@ const store = React.createRef<VizSpecStore>();
 const chart = newChart(fields, 'Purchases');
 chart.encodings.rows = [chart.encodings.dimensions[0], { ...chart.encodings.dimensions[2], joinPath: [{ from: 'orders', fid: 'customer', to: 'customers', tid: 'id' }] }];
 chart.encodings.columns = [{ ...chart.encodings.measures[0], joinPath: chart.encodings.rows[1].joinPath }];
+if (boxes || params.has('having')) {
+    chart.config.geoms = [boxes ? 'boxplot' : 'bar'];
+    chart.layout.useSvg = true;
+    chart.encodings.filters = [{ ...chart.encodings.columns[0], enableAgg: true, aggName: 'sum', rule: { type: 'range', value: [30, null] } }];
+    chart.encodings.rows = [chart.encodings.rows[0]];
+    if (boxes) chart.encodings.details = [chart.encodings.dimensions[2], chart.encodings.dimensions.find(f => f.fid === 'region')!];
+}
 if (params.has('vega')) chart.layout = { ...chart.layout, renderer: 'vega-lite' };
 const api = {
     queries,
@@ -39,8 +65,11 @@ const api = {
         store.current!.moveField('dimensions', 2, 'rows', 1);
         store.current!.moveField('measures', 0, 'columns', 0);
     },
-    inspect: () => {
-        store.current!.updateSelectedMarkObject({ 'wvjl67o803.name': 'Alicia' });
+    nextGroup: (action: 'fail' | 'pause') => { nextGroupQuery = action; },
+    resumeGroup: () => { resume?.(); resume = undefined; },
+    paused: () => !!resume,
+    inspect: (customer = 'Alicia') => {
+        store.current!.updateSelectedMarkObject({ 'wvjl67o803.name': customer });
         store.current!.setShowDataBoard(true);
     },
     aggregateFilter: () => {
@@ -59,5 +88,5 @@ window.datasets = api;
 createRoot(document.getElementById('root')!).render(
     params.has('table') ? <TableWalker fields={fields} computation={computation} datasetNames={names} hideProfiling /> :
     params.has('pure') ? <PureRenderer type="remote" computation={computation} visualState={chart.encodings} visualConfig={chart.config} visualLayout={chart.layout} /> :
-    <GraphicWalker ref={host} defaultUIConfig={{ panels: { autoViz: { expanded: false } } }} storeRef={store} fields={fields} datasetNames={names} computation={computation} chart={unlinked ? undefined : [chart]} onMetaChange={(id, diff) => changes.push({ id, diff })} />
+    <GraphicWalker hideProfiling={boxes || params.has('having')} ref={host} defaultUIConfig={{ panels: { autoViz: { expanded: false } } }} storeRef={store} fields={fields} datasetNames={names} computation={computation} chart={unlinked ? undefined : [chart]} onMetaChange={(id, diff) => changes.push({ id, diff })} />
 );
