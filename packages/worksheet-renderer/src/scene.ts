@@ -1,4 +1,4 @@
-import { continuousColor, fillOf, lightTheme, rgb, type Theme } from './color';
+import { continuousColor, fillOf, labelInk, lightTheme, type Theme } from './color';
 import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
 import { position, warp } from './warp';
@@ -209,8 +209,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     // Label boxes already written, so that a later label does not run into them.
     const written: [number, number, number, number][] = [];
-    // White on a dark fill, dark on a light one.
-    const inkOn = (fill: string) => { const [r, g, b] = rgb(fill); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55 ? '#ffffff' : '#1f2937'; };
+    const inkOn = (fill: string) => labelInk(fill, ink);
     const selecting = Boolean(state.selected?.size);
     // Labels of members squeezed below one line of text are thinned out, the members themselves stay.
     const stride = (size: number, room: number) => Math.max(1, Math.ceil(room / size));
