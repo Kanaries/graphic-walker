@@ -147,7 +147,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         return scaleStart(leaf) + (Number.isNaN(share) ? baseline : share) * scaleSpan(leaf);
     };
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
-    const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
+    // Compute the local Y before adding the facet offset. Adding two
+    // fractional row heights first can put pixel zero just outside its facet.
+    const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + (leaf.size - along(leaf, value)));
     // A descending log bar or area starts at the first end of the full
     // scale. Ascending log marks retain their baseline nearest zero.
     const intervalStart = (leaf: AxisLeaf, value: number) => {
@@ -176,6 +178,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // For calendar bands narrower than the minimum, expand each end
         // by half the deficit instead of leaving the one-pixel gap.
         const span = Math.abs(b - a);
+        // Do not let a one-pixel separator consume the entire bar. Keep
+        // its target centered in the actual interval when space is tight.
+        if (span > 0 && span < 2 && (onX ? b > a : a > b)) {
+            return { center: (a + b) / 2, width: Math.max(.25, Math.min(1, span)) };
+        }
         const spacing = span < minimum ? span - minimum : 1;
         return { center: (a + b + 1) / 2, width: Math.abs(b - a + (onX ? -spacing : spacing)) };
     };
@@ -326,7 +333,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     function gridRange(leaf: AxisLeaf, onX: boolean, low: number, high: number) {
         const output = leaf.scale?.output;
         if (!output) return [low, high];
-        const a = onX ? sx(leaf.offset + output.start) : sy(leaf.offset + leaf.size - output.start);
+        const a = onX ? sx(leaf.offset + output.start) : sy(leaf.offset + (leaf.size - output.start));
         const b = a + (onX ? output.span : -output.span);
         return [Math.max(low, Math.min(a, b)), Math.min(high, Math.max(a, b))];
     }
