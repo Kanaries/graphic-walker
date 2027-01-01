@@ -255,6 +255,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const spec: WorksheetSpec = {
         kind: 'worksheet', specVersion: 2, instances,
         rows: rows.expr, columns: columns.expr,
+        // Every repeated raw axis reads the same records, including duplicates.
+        ...(!aggregated && (rows.measures > 1 || columns.measures > 1) ? { shareRawRows: true } : {}),
         mark, color, detail, text, angle, ...channels,
         // 'zero' is the editor's older name for a plain stack. Only bars and areas pile up.
         stack: layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,

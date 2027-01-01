@@ -96,6 +96,18 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     const tasks = new Map<string, QueryTask>();
     const bindings: Binding[] = [];
+    // Separate projections can arrive in different orders and source rows need not have
+    // unique keys. Read each complete record once and bind every branch to its result.
+    let shared: QueryTask | undefined;
+    if (spec.shareRawRows) {
+        const fields = [...columns, ...rows].flatMap(branchFields).concat(encodings);
+        if (fields.some(f => f.aggregate)) throw new Error('Shared source rows require unaggregated axes and mark channels.');
+        // Match the editor's raw table: dimensions first, then measures, in shelf order.
+        const ordered = [...fields.filter(f => f.display === 'discrete'), ...fields.filter(f => f.display === 'continuous')];
+        const groupBy = [...new Set(ordered.map(f => f.field))];
+        shared = { id: 'raw:' + JSON.stringify(groupBy), groupBy, measures: [], raw: true, payload: { workflow: [] } };
+        tasks.set(shared.id, shared);
+    }
     for (const row of rows) for (const column of columns) {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
         const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
@@ -105,6 +117,10 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
         if (spec.mark === 'boxplot' && (continuous.length !== 1 || continuous[0]!.scale === 'time')) {
             throw new Error('A box plot needs exactly one measure axis. The other axis takes dimensions.');
+        }
+        if (shared) {
+            bindings.push({ row, column, taskId: shared.id });
+            continue;
         }
         const used = [...branchFields(row), ...branchFields(column), ...encodings];
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
