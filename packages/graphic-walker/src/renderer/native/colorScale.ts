@@ -67,7 +67,9 @@ function mapping(scale: IColorScale, field: FieldInstance, values: Value[]): Col
             // scales. Other scales use one interior sample per range entry.
             const count = discrete ? (result.domain?.length ?? new Set(values).size) : temporal ? 2 : domain?.length ?? 2;
             if (!discrete && !temporal && count <= 3) return { ...result, interpolate };
-            range = Array.from({ length: count }, (_, i) => interpolate((i + 1) / (count + 1)));
+            const sample = (count: number) => Array.from({ length: count }, (_, i) => interpolate((i + 1) / (count + 1)));
+            if (discrete && !result.domain) result.sample = sample;
+            range = sample(count);
         } else if (Array.isArray(scheme)) range = scheme;
     }
     if (range?.length) {

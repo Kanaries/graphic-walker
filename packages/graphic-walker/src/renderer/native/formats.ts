@@ -8,11 +8,13 @@ import { getVegaTimeFormatRules } from '../../vis/temporalFormat';
 // the editor may report 'zh' as well as 'zh-CN'. Other languages read English.
 const words: Record<string, Partial<Words>> = {
     zh: {
+        legend: { heading: '工作表图例', back: '返回图表', color: '颜色', size: '大小', opacity: '透明度', shape: '形状' },
         stackedBy: (value, position) => `${value}（按${position}堆叠）`, recordValue: field => `${field}（本条记录）`, stackTotal: '此位置的记录合计',
         share: '占比', magnitudeShare: '占绝对值总和的比例', upperWhisker: '上须', upperQuartile: '上四分位数', median: '中位数', lowerQuartile: '下四分位数', lowerWhisker: '下须',
         records: '记录数', low: '低', high: '高', missing: '（空）', more: (count) => `另有 ${count} 项`, empty: '没有符合筛选条件的数据',
     },
     ja: {
+        legend: { heading: 'ワークシートの凡例', back: 'グラフに戻る', color: '色', size: 'サイズ', opacity: '不透明度', shape: '形状' },
         stackedBy: (value, position) => `${value}（${position}別の積み上げ）`, recordValue: field => `${field}（このレコード）`, stackTotal: 'この位置のレコードの合計',
         share: '割合', magnitudeShare: '絶対値の合計に対する割合', upperWhisker: '上ひげ', upperQuartile: '第3四分位数', median: '中央値', lowerQuartile: '第1四分位数', lowerWhisker: '下ひげ',
         records: 'レコード数', low: '低', high: '高', missing: '（空）', more: (count) => `他 ${count} 件`, empty: 'フィルターに一致するデータがありません',

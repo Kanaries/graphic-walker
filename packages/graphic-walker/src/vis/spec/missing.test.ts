@@ -97,6 +97,31 @@ describe('dates', () => {
         expect(items).toHaveLength(2);
     });
 
+    test.each([0, -480])('a joined date-only string drives the time axis and selection at equal offsets (%i)', async offset => {
+        const fid = 'orders.date';
+        const { spec, view, items } = await draw([{ [fid]: '2024-01-05', v_sum: 30 }, { [fid]: '2024-01-06', v_sum: 45 }], {
+            rows: [value], columns: [dimension(fid, 'temporal', { offset })], displayOffset: offset, geomType: 'point',
+        });
+        try {
+            expect(items).toHaveLength(2);
+            expect(view.scale('x').domain().map(Number)).toEqual([Date.UTC(2024, 0, 5), Date.UTC(2024, 0, 6)]);
+            const point = items.find(item => item.datum.v_sum === 30);
+            const fields = view.signal('geom_tuple_fields');
+            const values = spec.params[0].select.fields.map((id: string) => point.datum[id]);
+            await view.change('geom_store', vega.changeset().insert([{ unit: '', fields, values }])).runAsync();
+            expect(selectedMark(restoreSelection(view.signal('geom'), spec.usermeta.gwSelection))[fid]).toBe(Date.UTC(2024, 0, 5));
+        } finally { view.finalize(); }
+    });
+
+    test.each(['orders.date', 'Date [UTC]'])('a grouping date on bar Text keeps its original unshifted string for %s', async fid => {
+        const { spec, view, items } = await draw([{ c: 'East', [fid]: '2024-01-05', v_sum: 30 }], {
+            rows: [category], columns: [value], text: dimension(fid, 'temporal'), geomType: 'bar',
+        });
+        const alias = spec.params[0].select.fields.find((id: string) => spec.usermeta.gwSelection[id] === fid);
+        expect(items[0].datum[alias]).toBe('2024-01-05');
+        view.finalize();
+    });
+
     test('a column without any date is not transformed', () => {
         const [spec] = specsOf([{ d: null, v_sum: 7 }], { rows: [value], columns: [date], displayOffset: localOffset + 60 });
         expect(spec.transform).toBeUndefined();
