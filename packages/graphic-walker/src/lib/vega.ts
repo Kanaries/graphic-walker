@@ -1,6 +1,7 @@
 import { GLOBAL_CONFIG } from '../config';
 import { IChannelScales, IRow, IStackMode, IViewField, VegaGlobalConfig } from '../interfaces';
-import { encodeFid } from '../vis/spec/encode';
+import { viewEncodingKeys } from '../models/visSpec';
+import { selectionProjection, projectSelection } from '../vis/spec/selection';
 import { NULL_FIELD } from '../vis/spec/field';
 import { getSingleView, resolveScales } from '../vis/spec/view';
 
@@ -29,6 +30,7 @@ export function toVegaSpec({
     mediaTheme,
     vegaConfig,
     displayOffset,
+    includeSelection = true,
 }: {
     rows: readonly IViewField[];
     columns: readonly IViewField[];
@@ -52,6 +54,7 @@ export function toVegaSpec({
     mediaTheme: 'dark' | 'light';
     vegaConfig: VegaGlobalConfig;
     displayOffset?: number;
+    includeSelection?: boolean;
 }) {
     const guard = defaultAggregated ? (x?: IViewField) => x ?? NULL_FIELD : (x?: IViewField) => (x ? (x.aggName === 'expr' ? NULL_FIELD : x) : NULL_FIELD);
     const rows = rowsRaw.map(guard).filter((x) => x !== NULL_FIELD);
@@ -70,23 +73,38 @@ export function toVegaSpec({
 
     const rowFacetField = rowLeftFacetFields.length > 0 ? rowLeftFacetFields[rowLeftFacetFields.length - 1] : NULL_FIELD;
     const colFacetField = colLeftFacetFields.length > 0 ? colLeftFacetFields[colLeftFacetFields.length - 1] : NULL_FIELD;
-    const geomFieldIds = [...rows, ...columns, color, opacity, size, ...details]
-        .filter((f) => Boolean(f))
-        .filter((f) => f!.aggName !== 'expr')
-        .map((f) => (f as IViewField).fid);
+    // A chart can keep fields on shelves hidden by the current mark type.
+    // Only add keys that participate in the query, never an aggregated measure as a row filter.
+    const active = viewEncodingKeys(geomType);
+    const channels = { shape, text, theta, radius };
+    const extra = (Object.keys(channels) as (keyof typeof channels)[])
+        .filter(key => active.includes(key))
+        .map(key => channels[key])
+        .filter(field => !defaultAggregated || field?.analyticType === 'dimension');
+    const geomFieldIds = [...rows, ...columns, color, opacity, size, ...details, ...extra]
+        .filter((f): f is IViewField => !!f && f.aggName !== 'expr')
+        .map(f => f.fid);
+    const selectable = includeSelection && geomType !== 'boxplot';
+    const projection = selectionProjection(selectable ? geomFieldIds : [], dataSource);
+    function withSelection(view: any) {
+        // A timestamp calculation needs a safe key even in a non-selectable chart.
+        projectSelection(view, projection);
+        if (projection.transforms.length) {
+            view.usermeta = { ...view.usermeta, gwSelection: projection.aliases };
+        }
+        return view;
+    }
     const spec: any = {
-        data: {
-            values: dataSource,
-        },
+        data: { values: dataSource },
         params:
-            geomType === 'boxplot'
+            !selectable
                 ? undefined
                 : [
                       {
                           name: 'geom',
                           select: {
                               type: 'point',
-                              fields: geomFieldIds.map(encodeFid),
+                              fields: projection.fields,
                           },
                       },
                   ],
@@ -155,7 +173,7 @@ export function toVegaSpec({
                 spec.resolve.legend = { ...spec.resolve.legend, [v]: value };
             }
         }
-        return [spec];
+        return [withSelection(spec)];
     } else {
         if (layoutMode === 'auto') {
         } else if (rowFacetField === NULL_FIELD && colFacetField === NULL_FIELD) {
@@ -204,7 +222,7 @@ export function toVegaSpec({
                 if ('params' in commonSpec) {
                     ans.params = commonSpec.params;
                 }
-                result[index] = ans;
+                result[index] = withSelection(ans);
             }
         }
         return result;

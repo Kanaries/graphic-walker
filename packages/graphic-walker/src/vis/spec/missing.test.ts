@@ -2,6 +2,7 @@ import * as vega from 'vega';
 import { compile } from 'vega-lite';
 import type { IRow, ISemanticType, IViewField } from '../../interfaces';
 import { toVegaSpec } from '../../lib/vega';
+import { restoreSelection, selectedMark } from './selection';
 import { NO_DATA_COLOR } from './missing';
 import { addMissingTooltipFormat, formatNumberOrNull, formatTimeOrNull } from './tooltip';
 
@@ -66,6 +67,21 @@ async function draw(dataSource: IRow[], options: Options) {
     return { spec, view: view as any, items };
 }
 
+test.each(['No.', 'orders.No.', 'a..b', '.x', "customer's", 'a[b]', 'Sales/Cost', 'orders.name'])(
+    'a compiled point selection preserves the literal field %s', async fid => {
+        const { spec, view, items } = await draw([{ [fid]: 'A', v_sum: 7, __gw_selected_0: 'keep' }], {
+            rows: [value], columns: [dimension(fid, 'nominal')], geomType: 'bar',
+        });
+        expect(items).toHaveLength(1);
+        const fields = view.signal('geom_tuple_fields');
+        const values = spec.params[0].select.fields.map((id: string) => items[0].datum[id]);
+        await view.change('geom_store', vega.changeset().insert([{ unit: '', fields, values }])).runAsync();
+        expect(selectedMark(restoreSelection(view.signal('geom'), spec.usermeta?.gwSelection))).toMatchObject({ [fid]: 'A' });
+        expect(items[0].datum.__gw_selected_0).toBe('keep');
+        view.finalize();
+    }
+);
+
 describe('dates', () => {
     test('a chart whose first date is missing still has a time axis', async () => {
         const { view, items } = await draw(
@@ -79,6 +95,31 @@ describe('dates', () => {
         const local = (text: string) => Date.parse(`${text}Z`);
         expect(view.scale('x').domain().map(Number)).toEqual([local('2024-01-01T10:00:00'), local('2024-01-03T10:00:00')]);
         expect(items).toHaveLength(2);
+    });
+
+    test.each([0, -480])('a joined date-only string drives the time axis and selection at equal offsets (%i)', async offset => {
+        const fid = 'orders.date';
+        const { spec, view, items } = await draw([{ [fid]: '2024-01-05', v_sum: 30 }, { [fid]: '2024-01-06', v_sum: 45 }], {
+            rows: [value], columns: [dimension(fid, 'temporal', { offset })], displayOffset: offset, geomType: 'point',
+        });
+        try {
+            expect(items).toHaveLength(2);
+            expect(view.scale('x').domain().map(Number)).toEqual([Date.UTC(2024, 0, 5), Date.UTC(2024, 0, 6)]);
+            const point = items.find(item => item.datum.v_sum === 30);
+            const fields = view.signal('geom_tuple_fields');
+            const values = spec.params[0].select.fields.map((id: string) => point.datum[id]);
+            await view.change('geom_store', vega.changeset().insert([{ unit: '', fields, values }])).runAsync();
+            expect(selectedMark(restoreSelection(view.signal('geom'), spec.usermeta.gwSelection))[fid]).toBe(Date.UTC(2024, 0, 5));
+        } finally { view.finalize(); }
+    });
+
+    test.each(['orders.date', 'Date [UTC]'])('a grouping date on bar Text keeps its original unshifted string for %s', async fid => {
+        const { spec, view, items } = await draw([{ c: 'East', [fid]: '2024-01-05', v_sum: 30 }], {
+            rows: [category], columns: [value], text: dimension(fid, 'temporal'), geomType: 'bar',
+        });
+        const alias = spec.params[0].select.fields.find((id: string) => spec.usermeta.gwSelection[id] === fid);
+        expect(items[0].datum[alias]).toBe('2024-01-05');
+        view.finalize();
     });
 
     test('a column without any date is not transformed', () => {
@@ -97,6 +138,17 @@ describe('dates', () => {
     ])('the details show the day of %s', async (_, d, displayOffset) => {
         const { items } = await draw([{ c: 'a', d, v_sum: 7 }], { rows: [value], columns: [category], details: [date], displayOffset });
         expect(items[0].tooltip.d).toBe('Jan 05, 2024');
+    });
+
+    test('a joined date in Details uses the literal shifted timestamp for selection', async () => {
+        const fid = 'orders.date';
+        const timestamp = Date.UTC(2024, 0, 5, 1);
+        const { spec, items } = await draw([{ c: 'a', [fid]: timestamp, v_sum: 7 }], {
+            rows: [value], columns: [category], details: [dimension(fid, 'temporal')], displayOffset: 480,
+        });
+        const alias = spec.params[0].select.fields.find((name: string) => spec.usermeta.gwSelection[name] === fid);
+        expect(items[0].datum[alias]).toBe(timestamp - 8 * 3600000);
+        expect(items[0].datum[fid]).toBe(timestamp - 8 * 3600000);
     });
 
     test('a mark is selected by the time of a date that is only in the details', async () => {
@@ -250,4 +302,41 @@ test('the bin step is read from the first row that is in a bin', () => {
     const [spec] = specsOf([{ b: null, v_sum: 1 }, { b: [10, 20], v_sum: 2 }], { rows: [value], columns: [bin], geomType: 'bar' });
     expect(spec.encoding.x.bin.step).toBe(10);
     expect(spec.mark).not.toHaveProperty('invalid');
+});
+
+test.each(['Date]', "'24 date", 'Order[', 'orders.No.', 'orders.day'])(
+    'a shifted date field %s is safe as both a channel and a selection field', async fid => {
+        const timestamp = Date.UTC(2024, 0, 5, 1);
+        const { spec, items, view } = await draw([{ [fid]: timestamp, v_sum: 7 }], {
+            rows: [value], columns: [dimension(fid, 'temporal')], displayOffset: 480, geomType: 'point',
+        });
+        expect(items).toHaveLength(1);
+        const alias = spec.params[0].select.fields.find((key: string) => spec.usermeta.gwSelection[key] === fid);
+        expect(items[0].datum[alias]).toBe(timestamp - 8 * 3600000);
+        view.finalize();
+    }
+);
+
+describe.each(['Date]', "'24 date", 'Order[', 'Date [UTC]', 'orders.day'])('offset for %s without a point projection', fid => {
+    const when = dimension(fid, 'temporal');
+    test('the time channel is still usable on a box plot', async () => {
+        const timestamp = Date.UTC(2024, 0, 5, 1);
+        const { spec, view } = await draw([1, 2, 4].map(v => ({ [fid]: timestamp, v, __gw_selected_0: 99 })), {
+            rows: [value], columns: [when], geomType: 'boxplot', displayOffset: 480, defaultAggregated: false,
+        });
+        expect(spec.params).toBeUndefined();
+        const datum = view.data('data_0')[0];
+        expect(datum.__gw_selected_0).toBe(99);
+        expect(+datum[spec.transform[0].as]).toBe(timestamp - 8 * 3600000);
+        view.finalize();
+    });
+
+    test.each([true, false])('the text and missing predicate read the same date when selection is %s', async includeSelection => {
+        const { items, view, spec } = await draw([{ c: 'A', [fid]: '2024/01/05' }, { c: 'B', [fid]: null }], {
+            rows: [category], text: when, geomType: 'text', displayOffset: 480, includeSelection,
+        });
+        expect(spec.encoding.text.condition.test.field).toBe(spec.encoding.text.field);
+        expect(items.map(item => item.text)).toEqual([expect.stringMatching(/\S/), '']);
+        view.finalize();
+    });
 });

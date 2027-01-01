@@ -86,6 +86,26 @@ describe('golden: model-based explainers find planted structure', () => {
         expect(cd.explanations.map((e) => e.field.fid)).not.toContain('noise_dim');
     });
 
+    it.each(['integer objects', 'milliseconds'])('scores %s and distinguishes nested integer categories from text', async kind => {
+        const id = BigInt('9007199254740992');
+        const member = (month: number) => {
+            if (kind === 'milliseconds') return new Date(month);
+            const key = id + BigInt((month - 1) % 6);
+            return { key: month > 6 ? key : `${key}n` };
+        };
+        const rows = makeDataset(true).map(row => ({
+            ...row,
+            month: member(Number(row.month.slice(1))),
+            channel: { id: row.channel === 'online' ? id : `${id}n` },
+        }));
+        const ctx = { ...makeContext('M12'), selectedMark: { month: member(12) } };
+        const results = await explainMarkAll(ctx, getComputation(rows), EXPLAINERS);
+        expect(results.map(result => result.status)).toEqual(['ok', 'ok']);
+        expect(results.flatMap(result => result.explanations.map(explanation => explanation.field.fid))).toEqual(
+            expect.arrayContaining(['channel', 'traffic'])
+        );
+    });
+
     it('results are deterministic across runs (fixed-seed permutation tests)', async () => {
         const run1 = await explainMarkAll(makeContext('M06'), computation, EXPLAINERS);
         const run2 = await explainMarkAll(makeContext('M06'), computation, EXPLAINERS);

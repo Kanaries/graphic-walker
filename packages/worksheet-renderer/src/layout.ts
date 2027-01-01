@@ -115,6 +115,22 @@ export function fitText(text: string, width: number, fontSize = metrics.fontSize
     return result ? `${result}…` : '';
 }
 
+/** Deep IDs often differ at the end. Keep both ends of a structured label,
+ * while the tooltip and selection retain the entire member. */
+export function fitMemberText(label: string, width: number, structured: boolean, fontSize = metrics.fontSize): string {
+    if (!structured) return fitText(label, width, fontSize);
+    if (textWidth(label, fontSize) <= width) return label;
+    const chars = Array.from(label);
+    let start = chars.length, used = 0;
+    while (start > 0) {
+        const next = used + textWidth(chars[start - 1], fontSize);
+        if (next > width / 2) break;
+        used = next;
+        start--;
+    }
+    return fitText(label, width - used, fontSize) + chars.slice(start).join('');
+}
+
 /**
  * Ticks at multiples of 1, 2 or 5 times a power of ten. The domain stays the data range,
  * so marks use the whole slot and the last tick may sit below the maximum.

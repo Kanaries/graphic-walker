@@ -1,20 +1,44 @@
 import { resolveFormats, type Format } from './formats';
-import { displayValue, isBin, isRange } from './keys';
+import { displayValue, isBin, isRange, looksStructured } from './keys';
 import { resultKey, type AxisScale, type FieldInstance, type Row, type TimeUnit, type Value } from './types';
 
-/** Milliseconds since the epoch for a Date, an ISO string or a number. NaN for null or anything unreadable. */
-export function timeValue(raw: unknown): number {
-    if (raw == null) return NaN;
-    if (raw instanceof Date) return raw.getTime();
-    // Date accepts epoch milliseconds within 100 million days of its origin.
-    if (typeof raw === 'number') return Math.abs(raw) <= 8.64e15 ? raw : NaN;
-    if (typeof raw !== 'string') return NaN;
+// Date accepts 100 million days on either side of the epoch. Every integer
+// millisecond in this range can be represented exactly as a number.
+const dateLimit = 8.64e15;
+const validTime = (ms: number) => Math.abs(ms) <= dateLimit ? ms : NaN;
+
+// SQL clients can return epoch milliseconds as bigint or decimal text.
+// Leave short strings (including years and YYYYMMDD) to the calendar parser.
+function timeInput(raw: unknown) {
+    if (typeof raw === 'bigint') return Number(raw);
+    if (typeof raw !== 'string') return raw;
     const text = raw.trim();
+    return /^[+-]?\d{9,}$/.test(text) ? Number(text) : text;
+}
+
+function calendarTime(text: string): number {
     // Date.parse can normalize a day past the end of a month. Validate the ISO
     // day before the timezone is applied, since the offset may change the day.
     const endOfMonth = /^(\d{4}-\d{2}-(29|30|31))(?:[Tt ]|$)/.exec(text);
     if (endOfMonth && new Date(endOfMonth[1]).getUTCDate() !== Number(endOfMonth[2])) return NaN;
     return text ? Date.parse(text) : NaN;
+}
+
+/**
+ * Milliseconds since the epoch, optionally shifted into the display zone.
+ * Normalize just the input to the parser and offset lookup, leaving the record untouched.
+ */
+export function timeValue(raw: unknown, offset: FieldInstance['timeOffset'] = 0): number {
+    const input = timeInput(raw);
+    let ms: number;
+    if (typeof input === 'number') ms = validTime(input);
+    else if (typeof input === 'string') ms = calendarTime(input);
+    else if (input instanceof Date) ms = input.getTime();
+    else return NaN;
+    if (offset === 0) return ms;
+    const shift = typeof offset === 'number' ? offset : offset === 'local' ? -new Date(ms).getTimezoneOffset() * 60000
+        : typeof input !== 'string' ? offset.epoch : /^\d{4}(-\d{2}(-\d{2})?)?$/.test(input) ? offset.date : offset.dateTime;
+    return validTime(ms + shift);
 }
 
 /** Only a complete decimal number can place a mark. In particular, a blank, a boolean and an array are not zero. */
@@ -42,11 +66,7 @@ export function positionValue(field: FieldInstance, record: Row): number {
 }
 /** The time a time field stands for, with the field's own offset applied. */
 export function fieldTime(field: FieldInstance, raw: unknown): number {
-    const offset = field.timeOffset ?? 0;
-    const ms = timeValue(raw);
-    const shift = typeof offset === 'number' ? offset : offset === 'local' ? -new Date(ms).getTimezoneOffset() * 60000
-        : typeof raw !== 'string' ? offset.epoch : /^\d{4}(-\d{2}(-\d{2})?)?$/.test(raw.trim()) ? offset.date : offset.dateTime;
-    const at = ms + shift;
+    const at = timeValue(raw, field.timeOffset);
     if (field.timeUnit !== 'iso_year') return at;
     // Graphic Walker stores the ISO year number as January 1 in display time.
     // Map that key to its actual first Monday, preserving the original value in the record.
@@ -155,6 +175,7 @@ export function timeLabel(ms: number, unit: TimeUnit | undefined, format: Format
 export function memberLabel(field: FieldInstance | undefined, value: Value, format: Format = resolveFormats()): string {
     if (value == null) return format.words.missing;
     if (isRange(value)) return value.map(format.number).join(' – ');
+    if (field && looksStructured(value) && format.hasStructuredMembers?.(resultKey(field))) return JSON.stringify(value);
     if (field?.scale !== 'time') return displayValue(value);
     const ms = fieldTime(field, value);
     if (!Number.isFinite(ms)) return field.display === 'continuous' ? format.words.missing : displayValue(value);
@@ -169,7 +190,7 @@ export function timeScale(min: number, max: number, pixels: number, gap: number,
     }
     const formats = format.date;
     const domain: [number, number] = min === max
-        ? [Math.max(-8.64e15, min - day / 2), Math.min(8.64e15, max + day / 2)] : [min, max];
+        ? [Math.max(-dateLimit, min - day / 2), Math.min(dateLimit, max + day / 2)] : [min, max];
     const wanted = Math.max(2, Math.floor(pixels / gap));
     if (unit) {
         let first = periodIndex(min, unit);
