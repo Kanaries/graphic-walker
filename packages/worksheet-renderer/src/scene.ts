@@ -3,10 +3,9 @@ import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opac
 import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { isBin, valueKey } from './keys';
-import { sectorGeometry } from './polar';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
-import { boxFields, normalizedAxis, stackMode } from './model';
+import { boxFields, cartesianStack } from './model';
 import { fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, scaleSpan, scaleStart, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
@@ -32,6 +31,8 @@ export interface Primitive {
     dash?: [number, number];
     /** Painted before everything else in its layer, whatever its kind: the surface and the grid, which marks cover. */
     under?: boolean;
+    /** Optional paint order for overlapping rectangles. Larger values are on top. */
+    zindex?: number;
     /** Corner radii of a rect: top left, top right, bottom right, bottom left. */
     radius?: [number, number, number, number];
     /** Font family of a text. The system font when absent. */
@@ -56,7 +57,10 @@ const dimmed = 0.25;
  * the central hole is transparent and hit tests reach the marks below it. */
 function sector(inner: number, outer: number, start: number, end: number): string {
     if (end === start || outer === inner) return 'M0,0Z';
-    const point = (r: number, t: number) => `${(Math.sin(t * 2 * Math.PI) * r).toFixed(2)},${(-Math.cos(t * 2 * Math.PI) * r).toFixed(2)}`;
+    // A rounded diameter shorter than 2r shifts an SVG semicircle's center.
+    // Fractional radii are common when centering stacks within a band.
+    const coordinate = (v: number) => v.toFixed(6).replace(/(\.\d{2}\d*?)0+$/, '$1');
+    const point = (r: number, t: number) => `${coordinate(Math.sin(t * 2 * Math.PI) * r)},${coordinate(-Math.cos(t * 2 * Math.PI) * r)}`;
     const arc = (r: number, to: number, large: boolean, sweep: number) => `A${r},${r} 0 ${large ? 1 : 0} ${sweep} ${point(r, to)}`;
     // A one-arc SVG path collapses when both ends round to the same point.
     // Split a near-circle into two arcs before that can happen on either rim.
@@ -168,6 +172,26 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const spacing = span < minimum ? span - minimum : 1;
         return { center: (a + b + 1) / 2, width: Math.abs(b - a + (onX ? -spacing : spacing)) };
     };
+    // The baseline stays attached to the full domain when zooming or panning.
+    // Time and log scales, and axes with zero disabled, start at the first bound.
+    const rectSpan = (leaf: AxisLeaf, project: typeof px) => {
+        const field = leaf.branch.position!;
+        const { domain, full, type } = leaf.scale!;
+        const origin = field.scale === 'time' || type === 'log' || field.zero === false ? (full ?? domain)[0] : 0;
+        const baseline = project(leaf, origin);
+        const a = project(leaf, domain[0]), b = project(leaf, domain[1]);
+        const low = Math.min(a, b), high = Math.max(a, b);
+        return (end: number) => {
+            // Both ends may be off the screen while the interval spans the entire axis.
+            const start = Math.max(low, Math.min(baseline, end));
+            const stop = Math.min(high, Math.max(baseline, end));
+            if (stop < start || (start === stop && (end < low || end > high))) return;
+            // A zero or first date remains selectable. Keep the pixel inside the axis.
+            const size = Math.max(1, stop - start);
+            const center = Math.max(low + size / 2, Math.min(high - size / 2, (start + stop) / 2));
+            return { center, size };
+        };
+    };
     // Project both edges to preserve empty bins and non-linear spacing.
     const binAt = (leaf: AxisLeaf, value: unknown, project: typeof px, gap: boolean) => {
         if (!isBin(value)) return;
@@ -176,8 +200,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (leaf.scale!.output?.span === 0) return { center: a, width: 0 };
         const span = Math.abs(b - a);
         if (!Number.isFinite(span) || (!span && value[0] !== value[1])) return;
-        // Leave a pixel between bins when possible. A constant field has a single zero-width bin.
-        return { center: (a + b) / 2, width: span ? span - Math.min(1, span / 2) : 12 };
+        // Leave a small gap between bars. Rectangles occupy the whole bin.
+        const space = gap ? Math.min(1, span / 2) : 0;
+        return { center: (a + b) / 2, width: span ? span - space : 12 };
     };
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
     // Exact timestamps and aggregate positions use narrow bars. Other continuous fields share a step
@@ -207,7 +232,6 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const textField = spec.mark === 'text' && spec.text ? spec.instances[spec.text] : undefined;
     // On other marks the text field is a label next to the mark. A box stands for many records and gets none.
     const labelField = spec.mark !== 'text' && spec.mark !== 'boxplot' && spec.text ? spec.instances[spec.text] : undefined;
-    const geometry = spec.mark === 'arc' ? sectorGeometry(spec) : undefined;
     const polarFields = spec.mark === 'arc' ? [spec.angle, spec.radius] : [];
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
@@ -318,18 +342,18 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             return memberLabel(f, value as Value);
         };
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value, format.tooltipNumber)}`;
-        const endpoint = normalizedAxis(spec, xField, yField);
-        const lengthAxis = endpoint ?? valueAxis(spec.mark, xField, yField);
+        const stack = cartesianStack(spec, xField, yField);
+        const endpoint = stack?.endpoint ? stack.axis : undefined;
+        const lengthAxis = stack?.axis ?? valueAxis(spec.mark, xField, yField);
         const noAxes = !xField && !yField;
         const isLine = spec.mark === 'line' && !noAxes, isArea = spec.mark === 'area' && !noAxes, joined = isLine || isArea || isTrail;
-        // Trails follow X. Lines follow their date axis, and areas run across the value axis.
-        const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && lineOrderAxis(xField, yField) === 'y';
+        const binX = xContinuous && xField?.scale === 'bin', binY = yContinuous && yField?.scale === 'bin';
+        // Trails follow X. Areas run across the value axis or along Y for two bins.
+        const alongY = isArea || endpoint ? lengthAxis === 'x' || (!lengthAxis && binY) : !isTrail && lineOrderAxis(xField, yField) === 'y';
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
-        // Complete a sparse stack at every continuous position. A missing
-        // series adds zero to the underlying stack, without creating a record.
-        const stack = stackMode(spec, xField, yField);
-        const stackedArea = isArea && stack && lengthAxis && xContinuous && yContinuous;
-        const levels = ((isLine && endpoint) || stackedArea) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
+        // A missing series contributes zero at the previous series' endpoint.
+        // Extra vertices belong only to the path, never to the source data.
+        const levels = joined && stack && (stack.mode !== 'stack' || (isArea && xContinuous && yContinuous)) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
         const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; positive: boolean; color: string; size: number; alpha: number }[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
@@ -337,7 +361,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed || leaf.scale?.output);
         const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
         const dateX = xContinuous && xField?.scale === 'time', dateY = yContinuous && yField?.scale === 'time';
-        const binX = xContinuous && xField?.scale === 'bin', binY = yContinuous && yField?.scale === 'bin';
+        const intervals = spec.mark === 'bar' || spec.mark === 'rect';
+        const interval = spec.mark === 'rect' && spec.rectFromBaseline;
+        const rectX = interval && xContinuous && !binX ? rectSpan(pane.xAxis ?? columns.leaves[pane.column.start], px) : undefined;
+        const rectY = interval && yContinuous && !binY ? rectSpan(pane.yAxis ?? rows.leaves[pane.row.start], py) : undefined;
         const dateBar = spec.mark === 'bar' && (dateX || dateY);
         const unit = dateBar && dateX !== dateY && !binX && !binY ? (dateX ? xField : yField)?.timeUnit : undefined;
         const clip: Box | undefined = aggregateBar || dateBar || binX || binY || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
@@ -353,7 +380,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (leaf.scale!.type !== 'log') return true;
             const negative = leaf.scale!.domain[0] < 0;
             const field = leaf.branch.position;
-            if (field?.scale === 'bin') {
+            if (intervals && field?.scale === 'bin') {
                 const bounds = record[field.field];
                 return isBin(bounds) && (negative ? bounds[0] < 0 : bounds[1] > 0);
             }
@@ -374,6 +401,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const cut = clip ? clipRect(clip, x, y, width, height) : [x, y, width, height] as const;
             // A bar cut short has lost its rounded end.
             if (cut) rect('body', cut[0], cut[1], cut[2], cut[3], fill, extra.radius && (cut[2] < width - 1e-6 || cut[3] < height - 1e-6) ? { ...extra, radius: undefined } : extra);
+            return cut;
         };
         // Marks drawn at one point are either in or out; bars, boxes, ticks and cells are cut to what is inside.
         const pointLike = spec.mark !== 'bar' && spec.mark !== 'boxplot' && spec.mark !== 'tick' && spec.mark !== 'rect';
@@ -392,15 +420,6 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 return;
             }
         };
-        // A stack at an exact time can be thinner than its labels. Use the space
-        // beside it only when the label stays on this side of the next midpoint.
-        const besideDate = (leaf: AxisLeaf, thickness: number, span: number, x: number, y: number) => {
-            if (!dateBar || unit || !leaf.scale?.step || (range && !inside(range, x, y))) return false;
-            const { domain, step } = leaf.scale;
-            const gap = Math.abs(along(leaf, domain[0] + step) - along(leaf, domain[0]));
-            const widest = sizeRange ? Math.max(thickness, ...sizeRange) : thickness;
-            return gap >= widest + 2 * (span + 4);
-        };
         const labelOf = (record: Record<string, unknown>) => {
             const raw = record[resultKey(labelField!)];
             if (raw == null) return '';
@@ -409,44 +428,86 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const sectorLabels = new Map<string, (Sector & { x: number; y: number; color: string; label: string; width: number })[]>();
         // With aggregate positions, Color alone does not imply several bars share a stack.
         const counts = new Map<number, number>();
-        if (aggregateBar && labelField) for (const mark of pane.marks) {
+        const datePosition = dateBar && !!lengthAxis;
+        const intervalPosition = datePosition || ((binX || binY) && !!lengthAxis);
+        const intervalOnY = intervalPosition && lengthAxis === 'x';
+        if ((aggregateBar || intervalPosition) && labelField) for (const mark of pane.marks) {
             if (!Number.isFinite(mark.end)) continue;
-            const at = positionValue(xField!, mark.record);
-            counts.set(at, (counts.get(at) ?? 0) + 1);
+            const at = positionValue(intervalOnY ? yField! : xField!, mark.record);
+            if (Number.isFinite(at)) counts.set(at, (counts.get(at) ?? 0) + 1);
         }
-        const cellsToPaint: { x: number; y: number; width: number; height: number; color: string;
-            label: string; labelWidth: number; extra: Partial<Primitive> }[] = [];
+        // Use the same projected interval for the mark and for label clearance.
+        // A calendar month need not have the same length as its neighbour.
+        const dateBand = (leaf: AxisLeaf, value: number, near: number) => {
+            if (!unit) return;
+            const end = periodEnd(value, unit);
+            if (!Number.isFinite(end)) return;
+            const far = dateX ? px(leaf, end) : py(leaf, end);
+            if (leaf.scale!.output) {
+                const { center, width } = rangedBand(near, far, dateX, .25);
+                return { center, size: width };
+            }
+            return { center: (near + far) / 2, size: Math.max(1, Math.abs(far - near) - 1) };
+        };
+        // Check both sides in screen order. One close pair must not suppress
+        // labels on other dates. Only populated periods reserve space.
+        type DateSlot = { center: number; size?: number; gaps: [number, number] };
+        const dates = new Map<number, DateSlot>();
+        if (datePosition && counts.size) {
+            const leaf = dateY ? pane.yAxis ?? rows.leaves[pane.row.start] : pane.xAxis ?? columns.leaves[pane.column.start];
+            for (const value of counts.keys()) {
+                const center = dateY ? py(leaf, value) : px(leaf, value);
+                const band = dateBand(leaf, value, center);
+                dates.set(value, { center: band?.center ?? center, size: band?.size, gaps: [Infinity, Infinity] });
+            }
+            const ordered = [...dates.values()].sort((a, b) => a.center - b.center);
+            for (let i = 1; i < ordered.length; i++) {
+                const a = ordered[i - 1], b = ordered[i];
+                a.gaps[1] = b.gaps[0] = b.center - a.center - ((a.size ?? 0) + (b.size ?? 0)) / 2;
+            }
+        }
+        const besideDate = (date: DateSlot | undefined, side: 0 | 1, thickness: number, span: number, x: number, y: number) => {
+            // Zoom may cut through the middle of a period. The edge facing
+            // the proposed label must be visible even if the centre is not.
+            const edge = unit ? (side ? 1 : -1) * thickness / 2 : 0;
+            if (!date || (range && !inside(range, dateY ? x : x + edge, dateY ? y + edge : y))) return false;
+            // Drilled gaps already exclude both calendar intervals. An exact
+            // timestamp needs room for the two halves of the neighbouring bars.
+            const occupied = unit ? 0 : sizeRange ? Math.max(thickness, ...sizeRange) : Math.max(thickness, metrics.aggregateBarWidth);
+            // Text spans [baseline - 10, baseline + 2]. A horizontal bar
+            // leaves a pixel above and below its label, including at 20px steps.
+            return date.gaps[side] >= occupied + span + (dateY ? 2 : 8);
+        };
+        type Cell = { x: number; y: number; width: number; height: number; color: string;
+            label: string; labelWidth: number; extra: Partial<Primitive> };
+        const cellsToPaint: Cell[] = [];
         for (const mark of pane.marks) {
             // Points of a line outside the window still shape the visible segments.
             if (!joined && (mark.row < r0 || mark.row >= r1 || mark.column < c0 || mark.column >= c1)) continue;
             if (spec.mark === 'arc' && !Number.isFinite(mark.start)) continue;
             const { record } = mark;
             const rowLeaf = pane.yAxis ?? rows.leaves[mark.row], columnLeaf = pane.xAxis ?? columns.leaves[mark.column];
-            const xValue = mark.box && lengthAxis === 'x' ? mark.box.median : endpoint === 'x' ? mark.end : xContinuous ? positionValue(xField!, record) : 0;
-            const yValue = mark.box && lengthAxis === 'y' ? mark.box.median : endpoint === 'y' ? mark.end : yContinuous ? positionValue(yField!, record) : 0;
+            const xValue = mark.box && lengthAxis === 'x' ? mark.box.median : endpoint === 'x' ? mark.end : xContinuous ? positionValue(xField!, record, spec.mark) : 0;
+            const yValue = mark.box && lengthAxis === 'y' ? mark.box.median : endpoint === 'y' ? mark.end : yContinuous ? positionValue(yField!, record, spec.mark) : 0;
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue, record)) || (yContinuous && !placed(rowLeaf, yValue, record));
             // An unknown position has no order in a line. A missing measure at
             // a known position still breaks the line at that point.
             if (missing && (!joined || !Number.isFinite(alongY ? yValue : xValue))) continue;
-            const xBin = binX ? binAt(columnLeaf, record[xField.field], px, spec.mark === 'bar') : undefined;
-            const yBin = binY ? binAt(rowLeaf, record[yField.field], py, spec.mark === 'bar') : undefined;
-            if ((binX && !xBin) || (binY && !yBin)) continue;
+            // A midpoint must be calculated before scaling. Only interval marks
+            // use the midpoint of the projected edges on a non-linear scale.
+            const xBin = intervals && binX ? binAt(columnLeaf, record[xField.field], px, spec.mark === 'bar') : undefined;
+            const yBin = intervals && binY ? binAt(rowLeaf, record[yField.field], py, spec.mark === 'bar') : undefined;
+            if (intervals && ((binX && !xBin) || (binY && !yBin))) continue;
             let x = xBin?.center ?? (xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2));
             let y = yBin?.center ?? (yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2));
             // A drilled date spans one calendar period, even if the next period is
             // absent or has a different length. This also covers a lone date axis.
-            let band: number | undefined;
-            if (unit) {
-                const end = periodEnd(dateX ? xValue : yValue, unit);
-                if (Number.isFinite(end)) {
-                    const far = dateX ? px(columnLeaf, end) : py(rowLeaf, end);
-                    const near = dateX ? x : y;
-                    const bounds = (dateX ? columnLeaf : rowLeaf).scale!.output ? rangedBand(near, far, dateX, .25) : undefined;
-                    band = bounds?.width ?? Math.max(1, Math.abs(far - near) - 1);
-                    const center = bounds?.center ?? (near + far) / 2;
-                    if (dateX) x = center;
-                    else y = center;
-                }
+            const date = dates.size ? dates.get(dateX ? xValue : yValue) : undefined;
+            const period = unit && (date ?? (dateX ? dateBand(columnLeaf, xValue, x) : dateBand(rowLeaf, yValue, y)));
+            const band = period?.size;
+            if (period) {
+                if (dateX) x = period.center;
+                else y = period.center;
             }
             let bx = x, by = y;
             if (isArea && lengthAxis) {
@@ -454,6 +515,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 missing ||= !Number.isFinite(mark.start) || !Number.isFinite(mark.end);
                 if (lengthAxis === 'x') { bx = intervalPixel(columnLeaf, mark.start, px); x = px(columnLeaf, mark.end); }
                 else { by = intervalPixel(rowLeaf, mark.start, py); y = py(rowLeaf, mark.end); }
+            } else if (isArea && !missing && (binX || binY)) {
+                // Two pre-binned channels form a horizontal ribbon from each X
+                // midpoint to its upper bound. Dates span from their original minimum.
+                if (binX && binY) bx = px(columnLeaf, record[xField.field][1]);
+                else if (dateX) bx = px(columnLeaf, (columnLeaf.scale!.full ?? columnLeaf.scale!.domain)[0]);
+                else if (dateY) by = py(rowLeaf, (rowLeaf.scale!.full ?? rowLeaf.scale!.domain)[0]);
             }
             const color = paneFill(record);
             // Where the record sits on size and opacity. Without a value there it keeps the default look.
@@ -470,10 +537,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const selected = selecting && state.selected!.has(id);
             if (joined) {
                 // Follow the data order even when a continuous axis runs backwards.
-                const order = alongY ? (yContinuous ? (isArea || dateY ? yValue : -yValue) : mark.row) : (xContinuous ? xValue : mark.column);
+                const order = alongY ? (yContinuous ? (isArea || dateY || binY ? yValue : -yValue) : mark.row) : (xContinuous ? xValue : mark.column);
                 if (Number.isFinite(order)) {
                     if (levels && !missing && !levels.has(order)) {
-                        levels.set(order, isArea ? { x: bx, y: by } : endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
+                        levels.set(order, isArea ? { x: bx, y: by } : lengthAxis === 'x' ? { x: px(columnLeaf, mark.start), y } : { x, y: py(rowLeaf, mark.start) });
                     }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
                     const line = lines.get(key) ?? { selected: false, points: [] };
@@ -496,20 +563,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const fade = alpha * (selecting && !selected ? dimmed : 1);
             if (fade < 1) extra.opacity = fade;
             if (spec.mark === 'arc') {
-                const half = Math.min(columnLeaf.size, rowLeaf.size) / 2;
-                const span = geometry!(mark, Math.max(4, half - 10));
-                // A custom range can extend past the usual padding. Keep the
-                // rim, including its stroke, out of neighbouring facets.
-                const limit = rows.leaves.length > 1 || columns.leaves.length > 1 ? half - .5 : Infinity;
-                const inner = Math.min(span.inner, limit), outer = Math.min(span.outer, limit);
-                const { start, end } = span;
+                if (!mark.sector) continue;
+                const { start, end, inner, outer } = mark.sector;
                 if (![inner, outer, start, end].every(Number.isFinite)) continue;
                 if (mark.angleShare !== undefined) {
                     const shareLabel = mark.magnitudeTotal === undefined ? words.share
                         : `${words.magnitudeShare ?? words.share} (${format.tooltipNumber(mark.magnitudeTotal)})`;
                     extra.tooltip += `\n${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.angleShare)}`;
                 }
-                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra });
+                // A paper-coloured stroke on both sides can erase the entire
+                // fill of a thin ring or sliver, especially in a raw chart.
+                const outline = outer - inner >= 2 && (end - start) * 2 * Math.PI * outer >= 2
+                    ? { stroke: ink.paper, strokeWidth: 1 } : {};
+                items.push({ kind: 'shape', layer: 'body', x, y, path: sector(inner, outer, start, end), fill: color, ...outline, ...extra });
                 if (labelField && outer > inner && end > start && fade > 0) {
                     const key = `${mark.row}|${mark.column}`;
                     const sectors = sectorLabels.get(key) ?? [];
@@ -568,7 +634,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A tick is a short line across its value axis. Between two value axes it stands upright.
                 const length = (leafSize: number, continuous: boolean) => sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
                     : (continuous ? 14 : Math.max(3, leafSize * metrics.barFill)) * (sized ? thicknessShare(sizeLevel) : 1);
-                const upright = noAxes || (xContinuous && !(xBin && yContinuous));
+                const upright = noAxes || binY || (xContinuous && !(binX && yContinuous));
                 if (upright) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
                 else { const w = length(columnLeaf.size, xContinuous); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
                 if (label) write(label, labelWidth, upright ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
@@ -621,13 +687,18 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A stack label stays beside its own segment or within it.
                 // A single bar is labelled past its end, or just inside the end when there is no room.
                 const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
-                    : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0);
+                    : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0)
+                        || (intervalPosition && !!stack && (counts.get(intervalOnY ? yValue : xValue) ?? 0) > 1);
                 const leaf = horizontal ? columnLeaf : rowLeaf;
                 const { type, domain, output } = leaf.scale!;
                 const start = intervalStart(leaf, mark.start);
                 // Clip the real interval before giving a zero-length log bar its half-pixel hit target.
                 if (type === 'log' && !output && mark.start === 0
                     && (Math.max(start, mark.end) < Math.min(...domain) || Math.min(start, mark.end) > Math.max(...domain))) continue;
+                if (mark.start === mark.end && (mark.start < Math.min(...domain) || mark.start > Math.max(...domain))) continue;
+                // Flip a zero label only at an edge. A collision in the middle
+                // is another label, so putting this one across zero could misidentify a bar.
+                const zero = !piled && mark.start === mark.end;
                 const project = horizontal ? px : py;
                 const a = intervalPixel(leaf, mark.start, project), b = project(leaf, mark.end);
                 // Caps and labels point away from the baseline. At an endpoint, grow inward.
@@ -635,41 +706,72 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const forward = a === b ? inward : horizontal ? b > a : b < a;
                 const length = Math.max(.5, Math.abs(b - a));
                 // Leave ordinary zero marks at their anchor. Clipped and log axes need the hit target inside.
-                const offset = b < a || (a === b && (range || type === 'log') && forward !== horizontal) ? a - length : a;
+                const offset = b < a || (a === b && (clip || type === 'log') && forward !== horizontal) ? a - length : a;
                 if (horizontal) {
-                    bar(offset, y - thickness / 2, length, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
+                    const visible = bar(offset, y - thickness / 2, length, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = b, out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
-                    if (label) write(label, labelWidth, piled ? [
-                        fits && { x: (a + b) / 2, y: y + 4, align: 'center', fill: inkOn(color) },
-                        !fits && length >= labelWidth + 8 && besideDate(rowLeaf, thickness, 12, (a + b) / 2, y)
-                            && { x: (a + b) / 2, y: y - thickness / 2 - 4, align: 'center' },
-                    ]
-                        : [{ x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' }, fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) }]);
+                    if (label && visible) {
+                        const at = piled ? (a + b) / 2 : end - out * (labelWidth / 2 + 4);
+                        const beside = !fits && length >= labelWidth + 8;
+                        write(label, labelWidth, [
+                            !piled && { x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' },
+                            zero && (forward ? end + labelWidth + 5 > box.x1 : end - labelWidth - 5 < box.x0)
+                                && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left' },
+                            piled && fits && { x: at, y: y + 4, align: 'center', fill: inkOn(color) },
+                            !piled && fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) },
+                            beside && besideDate(date, 0, thickness, 12, at, y) && { x: at, y: y - thickness / 2 - 3, align: 'center' },
+                            beside && besideDate(date, 1, thickness, 12, at, y) && { x: at, y: y + thickness / 2 + 11, align: 'center' },
+                        ]);
+                    }
                 } else {
-                    bar(x - thickness / 2, offset, thickness, length, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
+                    const visible = bar(x - thickness / 2, offset, thickness, length, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = b, fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
-                    if (label) write(label, labelWidth, piled ? [
-                        fits && { x, y: (a + b) / 2 + 4, align: 'center', fill: inkOn(color) },
-                        !fits && length >= 14 && besideDate(columnLeaf, thickness, labelWidth, x, (a + b) / 2)
-                            && { x: x + thickness / 2 + 4, y: (a + b) / 2 + 4, align: 'left' },
-                    ]
-                        : [{ x, y: forward ? end - 4 : end + 12, align: 'center' }, fits && { x, y: forward ? end + 12 : end - 4, align: 'center', fill: inkOn(color) }]);
+                    if (label && visible) {
+                        const at = piled ? (a + b) / 2 : end + (forward ? 8 : -8);
+                        const beside = !fits && length >= 14;
+                        write(label, labelWidth, [
+                            !piled && { x, y: forward ? end - 4 : end + 12, align: 'center' },
+                            zero && (forward ? end - 14 < box.y0 : end + 14 > box.y1)
+                                && { x, y: forward ? end + 12 : end - 4, align: 'center' },
+                            fits && { x, y: at + 4, align: 'center', fill: inkOn(color) },
+                            beside && besideDate(date, 1, thickness, labelWidth, x, at) && { x: x + thickness / 2 + 4, y: at + 4, align: 'left' },
+                            beside && besideDate(date, 0, thickness, labelWidth, x, at) && { x: x - thickness / 2 - 4, y: at + 4, align: 'right' },
+                        ]);
+                    }
                 }
             } else if (spec.mark === 'text') {
                 // In a cell the number is written in full; along a value axis it is abbreviated like a tick.
                 const f = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
                 const raw = f ? record[resultKey(f)] : undefined;
-                const cell = !xContinuous && !yContinuous;
+                // Bins change position on a numeric scale but still identify a text table's cells.
+                const cell = (!xContinuous || binX) && (!yContinuous || binY);
                 const shown = !f ? '•' : raw == null ? '' : typeof raw !== 'number' || f.display !== 'continuous' || f.scale === 'time' ? read(f, raw) : cell || (raw !== 0 && Math.abs(raw) < 1) ? format.number(raw) : format.tick(raw);
                 const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
-                text('body', x, y + fontSize * 0.36, cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown, { align: 'center', fill: colorField ? color : ink.text, fontSize, ...extra });
-            } else if (spec.mark === 'rect' || (noAxes && (spec.mark === 'bar' || spec.mark === 'area'))) {
-                // With no position or length, bars and areas occupy the cell as well.
-                // A cell mark fills its member step; on a value axis it stays a small square.
-                // Sized cells keep their place in the grid and shrink towards their center.
+                const content = cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown;
+                const half = binX ? textWidth(content, fontSize) / 2 : 0;
+                const list = noAxes && (f?.display === 'discrete' || columnLeaf.size > bodyRight - left);
+                const align = list || x - half < box.x0 ? 'left' : x + half > box.x1 ? 'right' : 'center';
+                text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, content, { align, fill: colorField ? color : ink.text, fontSize, ...extra });
+            } else if (noAxes && (spec.mark === 'rect' || spec.mark === 'bar' || spec.mark === 'area')) {
+                // Every record shares this centre. Paint the widest cells first
+                // so smaller records can still be selected and labelled.
+                const side = (step: number) => sized && sizeRange ? fitSize(step, sizeLevel, sizeRange)
+                    : (step - 1) * (sized ? .3 + .7 * sizeLevel : 1);
+                cellsToPaint.push({ x, y, width: side(columnLeaf.size), height: side(rowLeaf.size), color, label, labelWidth, extra });
+            } else if (spec.mark === 'rect') {
+                const xSpan = rectX?.(x), ySpan = rectY?.(y);
+                if ((rectX && !xSpan) || (rectY && !ySpan)) continue;
+                if (xSpan) x = xSpan.center;
+                if (ySpan) y = ySpan.center;
+                // Size shrinks cells about their center. A continuous interval
+                // must still reach its value, even if the other axis is sized.
                 const share = sized ? 0.3 + 0.7 * sizeLevel : 1;
-                const width = (xContinuous ? 10 : columnLeaf.size - 1) * share, height = (yContinuous ? 10 : rowLeaf.size - 1) * share;
-                bar(x - width / 2, y - height / 2, width, height, color, extra);
+                const width = xSpan?.size ?? (xBin?.width ?? (xContinuous ? 10 : columnLeaf.size - 1)) * share;
+                const height = ySpan?.size ?? (yBin?.width ?? (yContinuous ? 10 : rowLeaf.size - 1)) * share;
+                // Draw the smaller of two nested rectangles last so both can
+                // be picked. Keep query and selection order unchanged.
+                const paint = xSpan || ySpan ? { ...extra, zindex: -width * height } : extra;
+                bar(x - width / 2, y - height / 2, width, height, color, paint);
                 if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
             } else if (joined) {
                 // A path width is a length, but a symbol size is an area. Keep a
@@ -688,7 +790,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     ? [{ x, y: y - 7, align: 'center' }, { x, y: y + 15, align: 'center' }]
                     : [{ x, y: y - 6, align: 'center' }]);
             } else {
-                const area = sized ? areaAt(sizeLevel, sizeRange) : 44, reach = Math.sqrt(area / Math.PI) + 3;
+                // With no axis a line becomes a dot. The line range specifies
+                // its diameter, while a point range measures area.
+                const area = !sized ? 44 : noAxes && spec.mark === 'line' && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel)) ** 2
+                    : areaAt(sizeLevel, sizeRange);
+                const reach = Math.sqrt(area / Math.PI) + 3;
                 // A point is hollow, with a transparent fill so the inside still takes the pointer. A circle is filled.
                 items.push(spec.mark === 'point' && !ink.pointFilled ? { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: 'transparent', stroke: color, strokeWidth: ink.pointStrokeWidth ?? 1.5, ...extra }
                     : { kind: 'symbol', layer: 'body', x, y, size: area, symbol, fill: color, ...extra });
@@ -722,14 +828,52 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
         }
         if (cellsToPaint.length) {
-            // The smallest bar is on top. Only that bar may label its centre,
-            // even if its own text is absent or too wide to fit.
-            if (paneSize || xContinuous && yContinuous) cellsToPaint.sort((a, b) => b.width * b.height - a.width * a.height);
-            const top = new Map<string, typeof cellsToPaint[number]>();
+            const overlapping = xContinuous && yContinuous && !(binX && binY);
+            // Keep transparent hit targets behind visible rectangles. The
+            // smallest visible bar owns the label and pointer at their overlap.
+            if (paneSize || paneOpacity || xContinuous && yContinuous) cellsToPaint.sort((a, b) => {
+                if ((a.extra.opacity === 0) !== (b.extra.opacity === 0)) return a.extra.opacity === 0 ? -1 : 1;
+                return b.width * b.height - a.width * a.height;
+            });
+            const top = new Map<string, Cell>();
+            const stacks = new Map<number, Map<Cell, Spot[]>>();
+            const at = (x: number, y: number): Spot => ({ x, y: y + 4, align: 'center' });
             for (const cell of cellsToPaint) {
-                const { x, y, width, height, color, extra } = cell;
-                bar(x - width / 2, y - height / 2, width, height, color, extra);
-                if (labelField) top.set(`${x}|${y}`, cell);
+                const { x, y, width, height, color, extra, label, labelWidth } = cell;
+                const cut = bar(x - width / 2, y - height / 2, width, height, color, extra);
+                if (!labelField || !cut || extra.opacity === 0) continue;
+                if (!overlapping) {
+                    top.set(`${x}|${y}`, cell);
+                    continue;
+                }
+                // A bin paired with a date only overlaps other dates in that bin.
+                const key = binX ? x : binY ? y : 0;
+                let exposed = stacks.get(key);
+                if (!exposed) {
+                    exposed = new Map();
+                    stacks.set(key, exposed);
+                }
+                // Bars anchored at the same baseline overlap even when their
+                // centres differ. Remove covered candidates as we paint, even
+                // if the new bar has no label or is too small to carry one.
+                const [left, topEdge, w, h] = cut;
+                for (const [lower, spots] of exposed) {
+                    const half = lower.labelWidth / 2;
+                    for (let i = spots.length - 1; i >= 0; i--) {
+                        const p = spots[i];
+                        if (p.x + half > left && p.x - half < left + w && p.y + 2 > topEdge && p.y - 10 < topEdge + h) spots.splice(i, 1);
+                    }
+                    if (!spots.length) exposed.delete(lower);
+                }
+                if (!label || w < labelWidth + 4 || h < 12) continue;
+                const dx = labelWidth / 2 + 2, dy = Math.min(8, h / 2);
+                exposed.set(cell, [at(left + w / 2, topEdge + h / 2),
+                    at(left + w - dx, topEdge + dy), at(left + dx, topEdge + dy),
+                    at(left + w - dx, topEdge + h - dy), at(left + dx, topEdge + h - dy)]);
+            }
+            for (const exposed of stacks.values()) for (const [cell, spots] of exposed) {
+                const fill = inkOn(cell.color);
+                write(cell.label, cell.labelWidth, spots.map(spot => ({ ...spot, fill })));
             }
             for (const { x, y, width, height, color, label, labelWidth } of top.values()) {
                 if (!label) continue;
@@ -873,7 +1017,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         });
         const y0 = Math.max(sy(leaf.offset), top), y1 = Math.min(sy(leaf.offset + leaf.size), axisY);
         const yField = leaf.branch.position!;
-        const title = stackColumns?.every(column => isRawNumericBar(viewSpec(spec, leaf.branch, column).mark, column.position, yField))
+        const title = stackColumns?.every(column => {
+            const view = viewSpec(spec, leaf.branch, column);
+            return isRawNumericBar(view.mark, column.position, yField) && cartesianStack(view, column.position, yField);
+        })
             ? words.stackedBy(yField.label, [...new Set(stackColumns.map(column => column.position!.label))].join(', ')) : yField.label;
         if (y1 - y0 > 40) text(layer, edge - frame.yAxisWidth + 11, (y0 + y1) / 2, fitText(title, y1 - y0 - 8, 10, 600), { angle: 270, align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
     }

@@ -101,8 +101,12 @@ for (const axis of ['x', 'y'] as const) {
             const m = await model({ ...options(axis, { type: 'log', range: [10, 100] }), mark: 'bar' },
                 data.map((row, i) => ({ ...row, value: sign * 10 ** (sign === 1 ? i : 2 - i) })));
             const origin = axis === 'x' ? 0 : m.rows.leaves[0].size;
-            check(local(m, axis), axis === 'x' ? [0, 0, 0] : [10, 55, 100]);
-            check(marks(m).map(p => axis === 'x' ? p.width! : p.height!), [10, 55, 100].map(t => Math.abs(t - origin)));
+            // Stack painting may reverse the order of positive bars. Check
+            // every endpoint against its own category, independent of z-order.
+            const bars = marks(m).sort((a, b) => Number(a.selection!.values.cat) - Number(b.selection!.values.cat));
+            assert.deepEqual(bars.map(p => p.selection!.values.cat), ['0', '1', '2']);
+            check(bars.map(p => p[axis] - (axis === 'x' ? m.frame.left : m.frame.top)), axis === 'x' ? [0, 0, 0] : [10, 55, 100]);
+            check(bars.map(p => axis === 'x' ? p.width! : p.height!), [10, 55, 100].map(t => Math.abs(t - origin)));
         }
     });
 }

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { field, type WorksheetSpec } from '../src/types';
+import { field, resultKey, type WorksheetSpec } from '../src/types';
+import { compileWorksheet } from '../src/compiler';
+import { buildModel } from '../src/model';
 import { buildScene } from '../src/scene';
 import { sectorGeometry } from '../src/polar';
 import { sceneToSVG } from '../src/vegaBackend';
@@ -38,6 +40,17 @@ test('two numeric polar channels start at zero even with tied radii and preserve
     assert.deepEqual(selection.predicates.map(p => p.field), ['category', 'value', 'cost']);
     const focus = buildScene(m, { x: 0, y: 0, width: m.width, height: m.height }, { selected: new Set([selection.id]) });
     assert.deepEqual(focus.items.filter(p => p.selection).map(p => p.opacity), [.25, undefined, .25]);
+});
+
+test('nonlinear scales paint smaller discs last but keep the default order for two measures', async () => {
+    const data = [5, 9, 22].map((cost, i) => ({ category: 'ABC'[i], value: cost + 1, cost }));
+    for (const type of ['sqrt', 'pow', 'log', 'symlog'] as const) {
+        const scales = { radius: { type, min: type === 'log' ? 1 : 0 } };
+        const discs = await model({ ...arc, angle: undefined, scales }, data);
+        assert.deepEqual(slices(discs).map(p => p.selection!.values.cost), [22, 9, 5]);
+        const sectors = await model({ ...arc, scales }, data);
+        assert.deepEqual(slices(sectors).map(p => p.selection!.values.cost), [5, 9, 22]);
+    }
 });
 
 test('categorical radii stack angles per ring using the largest stack as their shared domain', async () => {
@@ -194,6 +207,68 @@ test('the color legend uses the stack order for nominal values that include numb
     }
 });
 
+test('unstacked angles and radii use independent zero baselines and do not advertise a share', async () => {
+    const data = [{ value: 47, category: 'A' }, { value: 28, category: 'B' }];
+    for (const angle of [true, false]) {
+        const spec: WorksheetSpec = { ...arc, angle: angle ? 'value' : undefined, radius: angle ? undefined : 'value', stack: false };
+        const m = await model(spec, data);
+        assert.deepEqual(angles(m), [[0, 1], [0, 28 / 47]]);
+        assert.equal(slices(m).length, 2);
+        assert.ok(slices(m).every(s => !s.tooltip!.includes('Share')));
+        const mixed = await model(spec, [{ value: -4, category: 'A' }, { value: 2, category: 'B' }, { value: 8, category: 'C' }]);
+        const byName = Object.fromEntries(mixed.panes[0].marks.map(m => [m.record.category, [m.start, m.end]]));
+        assert.deepEqual(byName, { A: [0, 1 / 3], B: [1 / 3, .5], C: [1 / 3, 1] });
+    }
+});
+
+test('center aligns the midpoint of each ring or slice with half the largest magnitude total', async () => {
+    const data = [
+        { category: 'A', region: 'East', value: 20 }, { category: 'B', region: 'East', value: -27 },
+        { category: 'A', region: 'West', value: 15 }, { category: 'B', region: 'West', value: 13 },
+        { category: 'A', region: 'North', value: 0 },
+    ];
+    for (const theta of [true, false]) {
+        const spec: WorksheetSpec = { ...arc, angle: theta ? 'value' : 'region', radius: theta ? 'region' : 'value' };
+        const at = theta ? angles : radii;
+        const centered = await model({ ...spec, stack: 'center' }, data);
+        assert.deepEqual(at(centered), [[0, 20 / 47], [20 / 47, 1], [9.5 / 47, 24.5 / 47], [24.5 / 47, 37.5 / 47], [.5, .5]]);
+        assert.equal(slices(centered).filter(m => m.path !== 'M0,0Z').length, 4);
+        if (theta) assert.match(slices(centered)[4].tooltip!, /\(0\): —/);
+        assert.ok(slices(centered).some(m => m.tooltip!.includes('Value: -27')));
+        const normalized = await model({ ...spec, stack: 'normalize' }, data);
+        assert.deepEqual(at(normalized), [[0, 20 / 47], [20 / 47, 1], [0, 15 / 28], [15 / 28, 1], [0, 0]]);
+        const none = await model({ ...spec, stack: false }, data);
+        assert.deepEqual(at(none), [[27 / 47, 1], [0, 27 / 47], [27 / 47, 42 / 47], [27 / 47, 40 / 47], [27 / 47, 27 / 47]]);
+        assert.ok(slices(none).every(s => !s.tooltip!.includes('Share')));
+    }
+});
+
+test('when both polar channels are measures center only stacks theta and groups by the radius', async () => {
+    const data = [
+        { category: 'A', value: 47, cost: 4 }, { category: 'A', value: 12, cost: 8 }, { category: 'B', value: 16, cost: 8 },
+    ];
+    const m = await model({ ...arc, stack: 'center' }, data);
+    assert.deepEqual(angles(m), [[0, 1], [9.5 / 47, 21.5 / 47], [21.5 / 47, 37.5 / 47]]);
+    assert.deepEqual(radii(m), [[0, .5], [0, 1], [0, 1]]);
+    assert.equal(slices(m).length, 3);
+});
+
+test('centered half rings keep concentric rims when the totals give fractional radii', async () => {
+    const m = await model({ ...arc, angle: 'region', radius: 'value', stack: 'center' }, [
+        { category: 'A', value: 47, region: 'East' }, { category: 'A', value: 28, region: 'West' },
+    ]);
+    const half = slices(m)[1].path!;
+    const rims = [...half.matchAll(/[ML]([^,]+),([^A]+)A([^,]+),[^ ]+ 0 [01] [01] ([^,]+),([^LZ]+)/g)];
+    assert.equal(rims.length, 2);
+    for (const rim of rims) {
+        const [x, y, r, u, v] = rim.slice(1).map(Number);
+        const halfChord = Math.hypot(x - u, y - v) / 2;
+        // SVG resolves the centre at this distance from the diameter midpoint.
+        const offset = Math.sqrt(Math.max(0, r * r - halfChord * halfChord));
+        assert.ok(offset < .01, half);
+    }
+});
+
 test('a near-full sector stays visible when the ends would round to the same pixel', async () => {
     const m = await model(arc, [
         { category: 'A', value: 100000, cost: 1 }, { category: 'B', value: 99999, cost: 1 },
@@ -203,4 +278,173 @@ test('a near-full sector stays visible when the ends would round to the same pix
     assert.equal(shapes[1].path!.match(/A/g)?.length, 2);
     assert.equal(shapes[1].selection!.values.value, 99999);
     assert.doesNotMatch(await sceneToSVG(fullScene(m)), /NaN|Infinity/);
+});
+
+test('shorter unstacked sectors and discs are painted last in either input order', async () => {
+    for (const angle of [false, true]) for (const sign of [1, -1]) for (const reverse of [true, false]) {
+        const data = [{ category: 'A', value: sign * 28 }, { category: 'B', value: sign * 47 }];
+        const m = await model({ ...arc, stack: false, angle: angle ? 'value' : undefined, radius: angle ? undefined : 'value' }, reverse ? data.reverse() : data);
+        assert.deepEqual(angles(m)[0], [0, 1]);
+        const [a, b] = angles(m)[1];
+        assert.ok(Math.abs(b - a - 28 / 47) < 1e-8);
+        assert.deepEqual(slices(m).map(p => p.selection!.values.category), ['B', 'A']);
+        assert.ok(slices(m).every(p => !p.tooltip!.includes('Share')));
+    }
+});
+
+test('unstacked arcs use their drawn span for reversed ranges with a physical zero', async () => {
+    const data = [{ category: 'B', value: 47 }, { category: 'A', value: 28 }];
+    for (const angle of [true, false]) {
+        const spec: WorksheetSpec = {
+            ...arc, stack: false, angle: angle ? 'value' : undefined, radius: angle ? undefined : 'value',
+            scales: angle ? { theta: { type: 'log', range: [Math.PI * 2, Math.PI] } } : { radius: { type: 'log', range: [90] } },
+        };
+        const m = await model(spec, data);
+        const shapes = slices(m);
+        assert.deepEqual(shapes.map(p => p.selection!.values.category), ['A', 'B']);
+        const [first, second] = m.panes[0].marks.map(mark => sectorGeometry(spec)(mark, 70));
+        if (angle) assert.deepEqual([first.end, second.end], [1, .5]);
+        else assert.deepEqual([first.outer, second.outer], [90, 70]);
+    }
+});
+
+test('no angle or radius always divides each pie into equal slices', async () => {
+    const data = [{ category: 'A', region: 'East' }, { category: 'B', region: 'East' }, { category: 'A', region: 'West' }];
+    for (const stack of [true, false, 'normalize', 'center'] as const) {
+        const m = await model({ ...arc, angle: undefined, radius: undefined, stack, columns: field('region') }, data);
+        assert.deepEqual(angles(m), [[0, .5], [.5, 1], [0, 1]]);
+        assert.deepEqual(slices(m).map(p => p.tooltip!.split('Share: ')[1]), ['50%', '50%', '100%']);
+    }
+});
+
+test('unstacked arcs leave shorter portions of each ring or slice selectable', async () => {
+    const data = [
+        { region: 'East', category: 'A', value: 20 }, { region: 'West', category: 'C', value: 15 },
+        { region: 'East', category: 'B', value: 27 }, { region: 'West', category: 'D', value: 13 },
+    ];
+    for (const theta of [true, false]) for (const sign of [1, -1]) {
+        const spec: WorksheetSpec = { ...arc, stack: false, angle: theta ? 'value' : 'region', radius: theta ? 'region' : 'value' };
+        const m = await model(spec, data.map(d => ({ ...d, value: d.value * sign })));
+        const marks = slices(m);
+        assert.deepEqual(marks.map(p => p.selection!.values.region), ['East', 'West', 'East', 'West']);
+        assert.deepEqual(marks.map(p => p.selection!.values.category), ['B', 'C', 'A', 'D']);
+        assert.ok(marks.every(p => p.path !== 'M0,0Z' && !p.tooltip!.includes('Share')));
+        assert.match(marks[2].tooltip!, /Value: -?20/);
+        const first = sectorGeometry(spec)(m.panes[0].marks[0], 70);
+        assert.deepEqual(first, theta ? { start: 0, end: 1, inner: 0, outer: 35 } : { start: 0, end: .5, inner: 0, outer: 70 });
+    }
+});
+
+test('explicitly unstacked numeric angles and radii put smaller nested sectors on top', async () => {
+    const data = [
+        { category: 'A', value: 20, cost: 5 }, { category: 'B', value: 27, cost: 9 },
+        { category: 'C', value: 13, cost: 2 }, { category: 'D', value: 15, cost: 4 },
+    ];
+    const order = (m: Model) => slices(m).map(p => p.selection!.values.category);
+    assert.deepEqual(order(await model({ ...arc, stack: false }, data)), ['B', 'A', 'D', 'C']);
+    assert.deepEqual(order(await model({ ...arc, stack: true }, data)), ['A', 'B', 'C', 'D']);
+});
+
+test('centering a single measure fills each independent pie and centers shared facets together', async () => {
+    const data = [
+        { region: 'East', category: 'A', value: 20 }, { region: 'East', category: 'B', value: 27 },
+        { region: 'West', category: 'A', value: 15 }, { region: 'West', category: 'B', value: 13 },
+    ];
+    for (const theta of [true, false]) for (const independent of [undefined, true, false]) {
+        const m = await model({
+            ...arc, columns: field('region'), stack: 'center', angle: theta ? 'value' : undefined, radius: theta ? undefined : 'value',
+            scales: independent === undefined ? undefined : { [theta ? 'theta' : 'radius']: { independent } },
+        }, data);
+        const [a, b, c, d] = angles(m);
+        assert.deepEqual([a, b], [[0, 20 / 47], [20 / 47, 1]]);
+        assert.deepEqual([c, d], independent === false ? [[9.5 / 47, 24.5 / 47], [24.5 / 47, 37.5 / 47]] : [[0, 15 / 28], [15 / 28, 1]]);
+        assert.equal(slices(m).length, 4);
+    }
+});
+
+test('unstacked polar order keeps relative areas when a shared range exceeds the facet boundary', async () => {
+    const spec: WorksheetSpec = { ...arc, stack: false, columns: field('region'), pane: { width: 160, height: 160 }, scales: { radius: { range: [0, 240] } } };
+    const m = await model(spec, [
+        { region: 'East', category: 'A', value: 20, cost: 10 }, { region: 'East', category: 'B', value: 27, cost: 5 },
+        { region: 'West', category: 'C', value: 27, cost: 5 },
+    ]);
+    const shapes = slices(m);
+    assert.deepEqual(shapes.map(p => p.selection!.values.category), ['A', 'B', 'C']);
+    assert.deepEqual(shapes.map(s => visibleRadii(s.path!)[1]), [79.5, 39.75, 39.75]);
+});
+
+const visibleRadii = (path: string) => {
+    const arcs = [...path.matchAll(/A([^,]+),/g)].map(m => Number(m[1]));
+    assert.ok(arcs.length && arcs.every(Number.isFinite));
+    return [arcs[0] === arcs.at(-1) ? 0 : arcs.at(-1)!, arcs[0]];
+};
+
+test('radial bins keep equal widths through the final edge inside a single cell and in shared facets', async () => {
+    for (const count of [3, 10]) for (const facets of [false, true]) {
+        const rows = Array.from({ length: count }, (_, i) => ({
+            value: 1, category: String(i), region: 'A', bin: [i * 10, (i + 1) * 10],
+        }));
+        if (facets) rows.push({ ...rows[0], region: 'B' });
+        const m = await model({ ...arc, radius: 'bin', pane: { width: 504, height: 504 }, ...(facets && { columns: field('region') }) }, rows);
+        const rings = slices(m).map(p => visibleRadii(p.path!));
+        assert.equal(rings.length, rows.length);
+        const step = rings[0][1];
+        assert.ok(step > 230 / count && step <= 251.5 / count + 1e-6);
+        rings.forEach(([inner, outer], i) => {
+            assert.ok(Math.abs(outer - inner - step) < 1e-6);
+            assert.ok(Math.abs(outer - step * (i % count + 1)) < 1e-6);
+        });
+    }
+});
+
+test('an outlying radius keeps the ratios, source values and stroke inside the exported sheet', async () => {
+    const data = [22, 9, 5].map((cost, i) => ({ cost, value: 1, category: String(i) }));
+    const m = await model({ ...arc, scales: { radius: { max: 15 } } }, data);
+    const shapes = slices(m);
+    const drawn = shapes.map(p => visibleRadii(p.path!)[1]);
+    assert.equal(drawn.length, 3);
+    assert.ok(drawn[0] + .5 <= Math.min(m.rows.size, m.columns.size) / 2 + 1e-6);
+    for (const [i, { cost }] of data.entries()) {
+        assert.ok(Math.abs(drawn[i] / drawn[0] - cost / 22) < 1e-6);
+        assert.equal(shapes[i].selection!.values.cost, cost);
+    }
+    const svg = await sceneToSVG(fullScene(m));
+    assert.ok(!/NaN|Infinity/.test(svg));
+});
+
+test('dense radius-only rings leave their fill visible between neighbouring outlines', async () => {
+    const data = Array.from({ length: 500 }, (_, i) => ({ category: String(i), cost: 10 }));
+    const m = await model({ ...arc, angle: undefined }, data);
+    const shapes = slices(m);
+    assert.equal(shapes.length, 500);
+    for (const shape of shapes) {
+        const [inner, outer] = visibleRadii(shape.path!);
+        assert.ok(outer - inner > 0);
+        assert.ok(!shape.stroke || shape.strokeWidth! < outer - inner);
+    }
+});
+
+test('a host returning aggregate measures as BigInt keeps the corresponding slices', () => {
+    const value = { ...arc.instances.value, aggregate: 'sum' as const };
+    const plan = compileWorksheet({ ...arc, radius: undefined, instances: { ...arc.instances, value } });
+    const data = [{ category: 'A', [resultKey(value)]: BigInt(5) }, { category: 'B', [resultKey(value)]: BigInt(3) }];
+    const m = buildModel(plan, new Map([[plan.tasks[0].id, data]]));
+    assert.equal(slices(m).length, 2);
+    assert.deepEqual(m.panes[0].marks.map(m => m.end - m.start), [5 / 8, 3 / 8]);
+});
+
+test('tied aggregate colors and normalized radius bands accept host integer measures', () => {
+    const value = { ...arc.instances.value, aggregate: 'sum' as const };
+    const cost = { ...arc.instances.cost, aggregate: 'sum' as const };
+    for (const radius of [undefined, 'cost']) {
+        const plan = compileWorksheet({ ...arc, color: 'value', detail: ['category'], stack: 'normalize',
+            radius, instances: { ...arc.instances, value, cost } });
+        const data = ['A', 'B'].map(category => ({ category, [resultKey(value)]: BigInt(5), [resultKey(cost)]: BigInt(4) }));
+        const m = buildModel(plan, new Map([[plan.tasks[0].id, data]]));
+        const numeric = data.map(row => ({ category: row.category, [resultKey(value)]: 5, [resultKey(cost)]: 4 }));
+        const reference = buildModel(plan, new Map([[plan.tasks[0].id, numeric]]));
+        assert.deepEqual(angles(m), angles(reference));
+        assert.deepEqual(radii(m), radii(reference));
+        assert.equal(slices(m).length, 2);
+    }
 });

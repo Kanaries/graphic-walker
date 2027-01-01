@@ -1,7 +1,7 @@
 import { COUNT_FIELD_ID, DEFAULT_DATASET, MEA_KEY_ID, MEA_VAL_ID, PAINT_FIELD_ID } from '../constants';
 import type { DraggableFieldState, IChart, IComputationFunction, IDataQueryPayload, IDatasetForeign, IDatasetQuery, IExpression, IJoinPath, IViewField } from '../interfaces';
 import { replaceFid } from '../lib/sql';
-import { viewEncodingKeys } from '../models/visSpec';
+import { shelfFields, viewEncodingKeys } from '../models/visSpec';
 import { getFieldIdentifier } from '.';
 
 const virtual = new Set([COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID, PAINT_FIELD_ID]);
@@ -98,8 +98,9 @@ export interface DatasetPlan {
 export function planDatasets(chart: IChart): DatasetPlan {
     const { encodings: e, config } = chart;
     const fields = metadata(e);
-    const keys = viewEncodingKeys(config.geoms?.[0] ?? 'auto');
-    const view = keys.flatMap((k) => e[k] ?? []);
+    const geom = config.geoms?.[0] ?? 'auto';
+    const keys = viewEncodingKeys(geom, chart.layout);
+    const view = keys.flatMap((k) => shelfFields(geom, k, e[k]));
     const active = [...view.filter((f) => f.analyticType === 'dimension'), ...view.filter((f) => f.analyticType === 'measure'), ...(e.filters ?? [])];
     const folds = config.folds?.map((id) => fields.find((f) => getFieldIdentifier(f) === id) ?? fields.find((f) => f.fid === id));
     if (active.some((f) => f.fid === MEA_VAL_ID)) active.push(...(folds ?? []).filter((f): f is IViewField => !!f));

@@ -287,6 +287,14 @@
                 "splitPathsByDetails": {
                     "type": "boolean",
                     "description": "Give each combination of dimensions on Details its own native line, area or trail."
+                },
+                "rectFromBaseline": {
+                    "type": "boolean",
+                    "description": "Extend native rectangles to the axis baseline. Turn off to draw compact cells at their coordinates."
+                },
+                "pieFacets": {
+                    "type": "boolean",
+                    "description": "Use dimensions on Rows and Columns to split native pies. Older charts retain those shelves when switching marks."
                 }
             },
             "additionalProperties": false

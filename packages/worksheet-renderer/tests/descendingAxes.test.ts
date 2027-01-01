@@ -68,8 +68,9 @@ for (const horizontal of [true, false]) {
             const mid = min > 0 ? 10 : -10;
             const m = await model({ ...spec({ min, max, type: 'log' }, horizontal), mark: 'bar' }, data(min, mid, max, before));
             const leaf = m[shelf].leaves[0], bars = fullScene(m).items.filter(p => p.selection);
-            assert.deepEqual(bars.map(p => p.selection!.values.product), ['0', '1', '2']);
-            const sizes = bars.map(p => horizontal ? p.width! : p.height!);
+            // Paint longer nonstacking intervals first for either sign.
+            assert.deepEqual(bars.map(p => p.selection!.values.product), ['2', '1', '0']);
+            const sizes = bars.map(p => horizontal ? p.width! : p.height!).reverse();
             assert.equal(sizes[0], .5);
             assert.ok(near(sizes[1], width(leaf) / 2, 1e-8));
             assert.ok(near(sizes[2], width(leaf), 1e-8));

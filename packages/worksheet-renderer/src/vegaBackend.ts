@@ -44,7 +44,7 @@ export function vegaSpec(scene: Scene, target: Target = 'viewport'): Spec {
                 } } },
                 { type: 'rect' as const, from: { data: dataName(layer, 'rect') }, encode: { update: {
                     x: { field: 'x' }, y: { field: 'y' }, width: { field: 'width' }, height: { field: 'height' },
-                    fill: { field: 'fill' }, stroke: { field: 'stroke' }, opacity: { field: 'opacity' }, cursor: pointer,
+                    fill: { field: 'fill' }, stroke: { field: 'stroke' }, opacity: { field: 'opacity' }, cursor: pointer, zindex: { field: 'zindex' },
                     cornerRadiusTopLeft: { signal: 'datum.radius ? datum.radius[0] : 0' }, cornerRadiusTopRight: { signal: 'datum.radius ? datum.radius[1] : 0' },
                     cornerRadiusBottomRight: { signal: 'datum.radius ? datum.radius[2] : 0' }, cornerRadiusBottomLeft: { signal: 'datum.radius ? datum.radius[3] : 0' },
                 } } },

@@ -1,6 +1,8 @@
 {
     "config": {
+        "rect_from_baseline": "Extend rectangles to the baseline",
         "split_paths_by_details": "Split paths by Details",
+        "pie_facets": "Split pies by rows and columns",
         "scheme": "Scheme",
         "primary_color": "Primary Color",
         "color_palette": "Color Palette",
@@ -148,7 +150,7 @@
         "reasons": {
             "box_axis": "A box plot needs at least one continuous axis, such as a number or a date.",
             "bar_axis": "Add a field to an axis or an encoding to draw bars.",
-            "area_axis": "Area charts need at least one measure or continuous date axis.",
+            "area_axis": "Area charts need a measure axis, a continuous date axis or two binned axes.",
             "arc_axis": "Arc marks take dimensions on rows and columns. The measure goes on angle.",
             "box_raw_channels": "Use unaggregated fields on Color, Size and Opacity for a box plot of individual records.",
             "shape_dimension": "Use a continuous aggregate or a dimension on Shape.",

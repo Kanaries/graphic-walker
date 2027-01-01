@@ -88,10 +88,14 @@ export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: Fi
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
 }
 
-/** A line follows the date axis in either orientation. Otherwise order by x
- * unless x is the only continuous axis. Domain calculation must use this too. */
+/** A line follows the date, or the bin when paired with a number. With
+ * a category or two bins the binned line runs along X. */
 export function lineOrderAxis(x?: FieldInstance, y?: FieldInstance): 'x' | 'y' {
-    return x?.display === 'continuous' && (y?.display !== 'continuous' || (y.scale === 'time' && x.scale !== 'time')) ? 'y' : 'x';
+    if (x?.display !== 'continuous') return 'x';
+    if (y?.display !== 'continuous') return x.scale === 'bin' ? 'x' : 'y';
+    if (x.scale === 'time') return 'x';
+    if (y.scale === 'time') return 'y';
+    return y.scale === 'bin' && x.scale !== 'bin' ? 'y' : 'x';
 }
 
 /** Query tasks are deduplicated by grain, never by pane. No dependency on Vega. */
@@ -160,8 +164,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (mark === 'bar' && unpositioned && !cell) {
             throw new WorksheetValidationError('bar_axis', 'Bar marks need one measure axis or an encoding.');
         }
-        if (!cell && mark === 'area' && !continuous.length) {
-            throw new WorksheetValidationError('area_axis', 'Area marks need one measure axis or a continuous date axis.');
+        if (!cell && mark === 'area' && !continuous.length && !axes.every(f => f?.display === 'continuous' && f.scale === 'bin')) {
+            throw new WorksheetValidationError('area_axis', 'Area marks need one measure axis, a continuous date axis or two binned axes.');
         }
         if (mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
         if (mark === 'boxplot' && !continuous.length) {

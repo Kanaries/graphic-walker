@@ -20,6 +20,8 @@ const points: WorksheetSpec = {
 
 test('numeric conversion accepts the entire decimal and never invents zero for an empty value', () => {
     assert.deepEqual([' 1.20 ', '-.5', '1e-3', '+4.', '0', 0].map(numberValue), [1.2, -.5, .001, 4, 0, 0]);
+    assert.equal(numberValue(BigInt(-7)), -7);
+    assert.ok(Number.isNaN(numberValue(BigInt('1' + '0'.repeat(400)))));
     for (const raw of ['', '  ', null, undefined, false, true, [], ['3'], new Date(0), '5px', '0xF', 'Infinity', '1e999', NaN, Infinity]) {
         assert.ok(Number.isNaN(numberValue(raw)));
     }
