@@ -99,6 +99,8 @@ test('missing intervals cannot create an area vertex or discard a valid pair', a
     ]);
     assert.equal(marks(m).length, 3);
     assert.ok(fullScene(m).items.every(p => !/NaN|Infinity/.test(p.path ?? '')));
+    assert.deepEqual(m.warnings?.map(w => w.code === 'axis-value-omitted' && [w.axis, w.reason, w.count]),
+        [['x', 'missing', 1], ['y', 'missing', 1]]);
 });
 
 test('two bin ranges with the same midpoint retain separate box summaries and selection keys', async () => {
@@ -159,5 +161,47 @@ test('vertical text stays clear of the axis while zoom still targets the exact b
         assert.ok(center - item.fontSize! / 2 >= body.y0);
         const at = axesAt(m, body, viewport, item.x, center);
         assert.ok(near(at.y!.t, item.selection!.values.bin[0] / 50, 1e-6));
+    }
+});
+
+test('a sparse tail cannot spread adjacent boxes outside their bins on either shelf', async () => {
+    for (const flat of [false, true]) for (const scale of ['linear', 'log', 'sqrt'] as const) {
+        for (const groups of [['A'], ['A', 'B', 'C']]) {
+            const size = groups.length > 1 ? 700 : 200;
+            const data = [0, 10, 20, 90].flatMap(start => groups.flatMap(category => [1, 3, 5].map(value =>
+                ({ bin: [start, start + 10], category, value }))));
+            const m = await model({
+                ...base, mark: 'boxplot', color: 'category', pane: { width: size, height: size },
+                columns: field(flat ? 'value' : 'bin'), rows: field(flat ? 'bin' : 'value'),
+                scales: { [flat ? 'rows' : 'columns']: { type: scale } },
+            }, data);
+            const leaf = (flat ? m.rows : m.columns).leaves[0];
+            const { start, end } = scaleInsets(leaf);
+            const map = scale === 'log' ? Math.log10 : (x: number) => scale === 'sqrt' ? Math.sign(x) * Math.sqrt(Math.abs(x)) : x;
+            const [lo, hi] = leaf.scale!.domain.map(map);
+            const edge = (v: number) => start + (map(v) - lo) / (hi - lo) * (leaf.size - start - end);
+            const items = marks(m);
+            assert.equal(new Set(items.map(p => p.selection!.id)).size, groups.length * 4);
+            for (const item of items) {
+                const [a, b] = item.selection!.values.bin;
+                const from = flat ? m.frame.top + leaf.size - item.y - item.height! : item.x - m.frame.left;
+                const to = from + (flat ? item.height! : item.width!);
+                assert.ok(from >= edge(a) - 1e-6 && to <= edge(b) + 1e-6,
+                    JSON.stringify({ flat, scale, groups, a, b, from, to, lo: edge(a), hi: edge(b) }));
+            }
+        }
+    }
+});
+
+test('a bin crossing zero cannot force a positive log domain when only negative midpoints can be drawn', async () => {
+    const rows = [-25, -15, -5].map(lo => ({ bin: [lo, lo + 10], value: 1 }));
+    const m = await model({ ...base, scales: { columns: { type: 'log' } } }, rows);
+    assert.ok(m.panes[0].xDomain![1] < 0);
+    assert.deepEqual(marks(m).map(p => p.selection!.values.bin), [[-25, -15], [-15, -5]]);
+    assert.deepEqual(m.warnings, [{ code: 'log-axis-omitted', axis: 'x', field: 'bin', label: 'Bin', reason: 'zero', count: 1 }]);
+    for (const [lo, hi] of [[-11, 9], [-9, 11]]) {
+        const alone = await model({ ...base, scales: { columns: { type: 'log' } } }, [{ bin: [lo, hi], value: 1 }]);
+        assert.equal(marks(alone).length, 1);
+        assert.equal(Math.sign(alone.panes[0].xDomain![0]), Math.sign(lo + hi));
     }
 });

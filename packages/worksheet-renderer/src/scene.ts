@@ -572,11 +572,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // Size must mean the same thickness at sparse and crowded members.
                 // Use the same step for each box but center only the slots present here.
                 const slots = sizeScale && model.boxSlotCount ? model.boxSlotCount : count;
-                const room = group.kind === 'continuous' ? barAt(group, slots) : group.size * metrics.barFill / slots;
+                let room = group.kind === 'continuous' ? barAt(group, slots) : group.size * metrics.barFill / slots;
+                const field = group.branch.position;
+                const bounds = group.kind === 'continuous' && field?.scale === 'bin' && record[field.field];
+                if (isBin(bounds) && bounds[0] < bounds[1]) {
+                    // Sparse tails inflate the average gap. Keep the whole
+                    // group inside the nearer edge on a warped axis too.
+                    const middle = flat ? y : x;
+                    const project = flat ? py : px;
+                    const radius = Math.min(Math.abs(project(group, bounds[0]) - middle), Math.abs(project(group, bounds[1]) - middle));
+                    if (radius > 0) room = Math.min(room, 2 * radius * metrics.barFill / slots);
+                }
                 const available = slots > 1 ? room - Math.min(1, room / 4) : room;
                 // Fit and the automatic sheet limit can leave less than one pixel per group.
-                const thickness = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel, sizeRange)
+                const width = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel, sizeRange)
                     : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1));
+                const thickness = isBin(bounds) ? Math.min(width, room) : width;
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
                 const reach = mark.outlier ? 4 : thickness / 2;
                 if (center + reach < (flat ? top : left) || center - reach > (flat ? axisY : bodyRight)) continue;
