@@ -184,3 +184,21 @@ for (const horizontal of [false, true]) {
         }
     });
 }
+
+for (const horizontal of [true, false]) {
+    test(`date stack labels keep their space and drilled categorical cells use real periods, horizontal = ${horizontal}`, async () => {
+        const rows = [0, 1, 3].flatMap(i => ['a', 'b'].map(segment => ({ date: Date.UTC(2024, i, 1), segment, value: 10 })));
+        const bars: WorksheetSpec = { ...base, mark: 'bar', color: 'segment', text: 'sum', pane: { width: 380, height: 380 },
+            rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date') };
+        const exact = fullScene(await model(bars, rows)).items;
+        assert.equal(exact.filter(p => p.layer === 'body' && p.kind === 'text' && p.text === '10').length, 6);
+        for (const other of [field('segment'), { kind: 'empty' as const }]) {
+            const chart = await model({ ...bars, color: undefined, text: undefined, instances: { ...instances, date: { ...instances.date, timeUnit: 'month' } },
+                rows: horizontal ? field('date') : other, columns: horizontal ? other : field('date') }, rows);
+            const cells = fullScene(chart).items.filter(p => p.selection && p.kind === 'rect');
+            assert.equal(cells.length, other.kind === 'empty' ? 3 : 6);
+            assert.ok(cells.every(p => (horizontal ? p.height! : p.width!) > 60));
+            assert.deepEqual(horizontal ? chart.panes[0].yDomain : chart.panes[0].xDomain, [rows[0].date, Date.UTC(2024, 4, 1)]);
+        }
+    });
+}

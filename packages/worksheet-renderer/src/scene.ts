@@ -120,7 +120,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // Exact timestamps and aggregate positions use narrow bars. Other continuous fields reserve a share of
     // the smallest gap between positions so every pane on the same scale gets the same width.
     const barAt = (leaf: AxisLeaf, slots = 1) => {
-        if (spec.mark === 'bar' && (leaf.branch.position?.aggregate || leaf.branch.position?.scale === 'time')) return metrics.aggregateBarWidth;
+        const field = leaf.branch.position;
+        // Leave room for in-bar labels when an aggregated series has a measured time step.
+        if (spec.mark === 'bar' && (field?.aggregate || (field?.scale === 'time' && !(spec.text && leaf.scale?.step)))) return metrics.aggregateBarWidth;
         const { step, domain, type } = leaf.scale!;
         const pixels = Math.max(1, leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
         if (!step) return spec.mark === 'boxplot' ? Math.min(12, pixels * metrics.barFill / slots) : 12;
@@ -251,7 +253,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const moved = (leaf: AxisLeaf) => Boolean(leaf.scale?.full && (leaf.scale.domain[0] !== leaf.scale.full[0] || leaf.scale.domain[1] !== leaf.scale.full[1]));
         const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
         const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
-        const dateBar = spec.mark === 'bar' && (xContinuous && xField?.scale === 'time' || yContinuous && yField?.scale === 'time');
+        const dateX = xContinuous && xField?.scale === 'time', dateY = yContinuous && yField?.scale === 'time';
+        const dateBar = spec.mark === 'bar' && (dateX || dateY);
+        const unit = dateBar && dateX !== dateY ? (dateX ? xField : yField)?.timeUnit : undefined;
         const clip: Box | undefined = aggregateBar || dateBar || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
         // A pane that ranges over its own values on a channel reads its marks against that range.
         const own = pane.domains;
@@ -326,6 +330,19 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             let missing = !Number.isFinite(xValue) || !Number.isFinite(yValue) || (xContinuous && !placed(columnLeaf, xValue, record)) || (yContinuous && !placed(rowLeaf, yValue, record));
             let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
             let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
+            // A drilled date spans one calendar period, even if the next period is
+            // absent or has a different length. This also covers a lone date axis.
+            let band: number | undefined;
+            if (unit) {
+                const end = periodEnd(dateX ? xValue : yValue, unit);
+                if (Number.isFinite(end)) {
+                    const far = dateX ? px(columnLeaf, end) : py(rowLeaf, end);
+                    const near = dateX ? x : y;
+                    band = Math.max(1, Math.abs(far - near) - 1);
+                    if (dateX) x = (near + far) / 2;
+                    else y = (near + far) / 2;
+                }
+            }
             let bx = x, by = y;
             if (isArea && lengthAxis) {
                 // The edges are where the mark's interval starts and ends, which under a stack is not its own value.
@@ -465,8 +482,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // Size controls the date thickness, otherwise the first category
                 // axis. An omitted axis always fills the available space.
                 const extent = (step: number, member: boolean, time: boolean, resize: boolean) => {
-                    if (time) return sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
-                        : metrics.aggregateBarWidth * (sized ? thicknessShare(sizeLevel) : 1);
+                    if (time) return sized && sizeRange ? Math.min(band ?? Infinity, Math.max(1, inRange(sizeRange, sizeLevel)))
+                        : (band ?? metrics.aggregateBarWidth) * (sized ? thicknessShare(sizeLevel) : 1);
                     if (!member) return step;
                     if (!resize || !sized) return step * .9;
                     if (!sizeRange) return step * .9 * thicknessShare(sizeLevel);
@@ -480,16 +497,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
                 // A thickness set in px may not spill over the member's own step.
                 const thick = (full: number, step: number) => sized && sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * slim;
-                // Project both edges so empty bins and calendar periods retain their space, even on a zoomed or nonlinear axis.
+                // Project both edges so empty bins retain their space, even on a zoomed or nonlinear axis.
                 const horizontal = lengthAxis === 'x';
                 const across = horizontal ? rowLeaf : columnLeaf;
                 const field = across.branch.position;
                 let thickness: number;
-                const at = horizontal ? yValue : xValue;
-                const unit = field?.display === 'continuous' && field.scale === 'time' ? field.timeUnit : undefined;
-                const bounds = unit ? [at, periodEnd(at, unit)] : field?.scale === 'bin' ? record[field.field] : undefined;
-                if (field?.scale === 'bin' && !isBin(bounds)) continue;
-                if (isBin(bounds)) {
+                if (field?.scale === 'bin') {
+                    const bounds = record[field.field];
+                    if (!isBin(bounds)) continue;
                     const project = horizontal ? py : px;
                     const a = project(across, bounds[0]), b = project(across, bounds[1]);
                     if (horizontal) y = (a + b) / 2;
@@ -499,6 +514,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (!Number.isFinite(span) || (!span && bounds[0] !== bounds[1])) continue;
                     const full = span ? span - Math.min(1, span / 2) : 12;
                     thickness = thick(full, full);
+                } else if (band !== undefined) {
+                    thickness = thick(band, band);
                 } else {
                     thickness = thick(across.kind === 'continuous' ? barAt(across) : Math.max(1, across.size * metrics.barFill), across.size);
                 }
