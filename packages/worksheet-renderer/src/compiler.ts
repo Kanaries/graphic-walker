@@ -127,7 +127,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
         // Each source row contributes its own bar segment or observation to a box.
         const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
-        if (spec.mark === 'boxplot' && raw && encodings.some(f => f.aggregate)) {
+        // Only fields used to split boxes have to exist on each raw observation.
+        if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
             throw new Error('A box plot of individual records takes unaggregated fields on its channels.');
         }
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
@@ -136,7 +137,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
             task = { id, groupBy, measures: [], raw, payload: { workflow: [] } };
             tasks.set(id, task);
         }
-        for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
+        if (!raw) for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
         bindings.push({ row, column, taskId: id });
     }
     // A row limit applies to the records that become marks, never to the values that only order members.

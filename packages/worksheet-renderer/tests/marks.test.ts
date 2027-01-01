@@ -196,8 +196,8 @@ test('box keys combine typed categories and continuous values without splitting 
     assert.deepEqual(marks.map(k => [k.record.segment, k.record.weight, k.box!.count, k.box!.median]), [[1, 2, 2, 2], ['1', 2, 1, 5], [1, 4, 1, 9]]);
     const items = fullScene(m).items.filter(p => p.selection);
     assert.equal(new Set(items.map(p => p.selection!.id)).size, 3);
-    // The median line is drawn in the paper color. Check the whiskers for the group colors.
-    assert.equal(new Set(items.filter(p => p.width === 1).map(p => p.fill)).size, 2);
+    // Every group has whisker caps, including singleton groups without a whisker stem.
+    assert.equal(new Set(items.filter(p => p.height === 1).map(p => p.fill)).size, 2);
     const selected = items.find(p => p.selection!.values.median === 2)!;
     assert.deepEqual(selected.selection!.predicates, [{ field: 'category', value: 'x' }, { field: 'weight', value: 2 }, { field: 'segment', value: 1 }]);
     assert.match(selected.tooltip!, /Weight: 2/);
@@ -231,6 +231,7 @@ test('detail sets the grain of an aggregated box plot without splitting the boxe
 test('a box plot needs one measure axis and cannot mix raw observations with aggregate channels', () => {
     assert.throws(() => compileWorksheet({ ...base, rows: field('value'), columns: field('sum'), mark: 'boxplot' }), /exactly one measure axis/);
     assert.throws(() => compileWorksheet({ ...base, rows: field('category'), columns: field('region'), mark: 'boxplot' }), /exactly one measure axis/);
+    assert.doesNotThrow(() => compileWorksheet({ ...boxes, detail: ['sum'], text: 'sum' }));
     for (const channel of ['color', 'size', 'opacity']) {
         assert.throws(() => compileWorksheet({ ...boxes, [channel]: 'sum' }), /unaggregated/);
     }
@@ -290,4 +291,39 @@ test('a bin is a member: ordered by its lower bound and labelled with its range'
     assert.deepEqual(labels, ['0 – 10', '10 – 20.5', '20 – 30']);
     const first = fullScene(m).items.filter(p => p.selection).sort((a, b) => a.y - b.y)[0];
     assert.equal(first.selection!.values.__ws_sum, 5);
+});
+
+test('translucent boxes have two separate whiskers and a visible median on both axes', async () => {
+    for (const flat of [false, true]) {
+        const m = await model({ ...boxes, rows: field(flat ? 'category' : 'value'), columns: field(flat ? 'value' : 'category'),
+            opacity: 'segment', scales: { opacity: { range: [0.25, 0.25] } } },
+            [1, 2, 3, 4, 5].map(value => ({ value, category: 'x', segment: 'a' })));
+        const items = fullScene(m).items.filter(p => p.kind === 'rect' && p.selection);
+        const across = flat ? 'height' : 'width', along = flat ? 'width' : 'height', start = flat ? 'x' : 'y';
+        const body = items.find(p => p[across]! > 5 && p[along]! > 5)!;
+        const lines = items.filter(p => p[across] === 1).sort((a, b) => a[start] - b[start]);
+        assert.equal(lines.length, 2);
+        assert.ok(near(lines[0][start] + lines[0][along]!, body[start], .001));
+        assert.ok(near(body[start] + body[along]!, lines[1][start], .001));
+        assert.equal(body.opacity, 0.25);
+        assert.equal(items.find(p => p[along] === 2 && p[across] === body[across])!.opacity, 1);
+    }
+});
+
+test('large group counts bound automatic expansion and cull slots outside the viewport', async () => {
+    const { buildScene } = await import('../src/scene');
+    const data = Array.from({ length: 1500 }, (_, i) => ({ category: 'a', weight: i, value: 1 }));
+    for (let i = 1; i <= 16; ++i) data.push({ category: 'b' + i, weight: 0, value: i });
+    const m = await model({ ...byWeight, color: 'weight' }, data);
+    assert.ok(m.columns.size <= 16_000);
+    assert.equal(m.panes.flatMap(p => p.marks).length, 1516);
+    const scene = buildScene(m, { x: 200, y: 0, width: 300, height: 500 });
+    const ids = new Set(scene.items.filter(p => p.selection).map(p => p.selection!.id));
+    assert.ok(ids.size > 0 && ids.size < 1000);
+});
+
+test('a categorical member with no finite observation has no summary, header or selectable box', async () => {
+    const m = await model(byWeight, [{ category: 'a', value: 3 }, { category: 'c', value: null }]);
+    assert.equal(m.columns.leaves.length, 1);
+    assert.deepEqual(m.panes.flatMap(p => p.marks.map(k => k.record.category)), ['a']);
 });

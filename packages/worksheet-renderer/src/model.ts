@@ -554,7 +554,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const flat = columns.leaves[0]?.kind === 'continuous';
         const axis = flat ? rows : columns;
         const slot = spec.size ? metrics.sizedBoxSlotMin : metrics.boxSlotMin;
-        const minimum = Math.ceil(boxSlotCount * slot / metrics.barFill);
+        // Automatic expansion alone must not take the worksheet beyond an exportable canvas.
+        const minimum = Math.min(Math.ceil(boxSlotCount * slot / metrics.barFill), Math.floor(16_000 / axis.leaves.length));
         if ((flat ? spec.band?.height : spec.band?.width) === undefined && axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
     }
     const warnings: WorksheetWarning[] = [];

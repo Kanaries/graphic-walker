@@ -334,6 +334,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const thickness = sized && sizeRange ? Math.min(available, Math.max(1, inRange(sizeRange, sizeLevel)))
                     : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1);
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
+                const reach = mark.outlier ? 4 : thickness / 2;
+                if (center + reach < (flat ? top : left) || center - reach > (flat ? axisY : bodyRight)) continue;
                 const at = (value: number) => flat ? px(columnLeaf, value) : py(rowLeaf, value);
                 if (mark.outlier) {
                     const ox = flat ? at(mark.start) : center, oy = flat ? center : at(mark.start);
@@ -345,19 +347,26 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     ...([[words.upperWhisker, box.high], [words.upperQuartile, box.q3], [words.median, box.median], [words.lowerQuartile, box.q1], [words.lowerWhisker, box.low]] as const).map(([name, value]) => `${name}: ${format.number(value)}`),
                     `${words.records}: ${box.count}`].join('\n');
                 // A stretch along the value axis, `across` px wide and at least `least` px long.
-                const stretch = (from: number, to: number, across: number, color: string, least = 1) => {
+                const stretch = (from: number, to: number, across: number, color: string, least = 1, opacity = extra.opacity) => {
                     const a = Math.min(at(from), at(to)), length = Math.max(least, Math.abs(at(to) - at(from)));
                     const start = Math.abs(at(to) - at(from)) < least ? a - least / 2 : a;
-                    if (flat) bar(start, center - across / 2, length, across, color, { ...extra, tooltip });
-                    else bar(center - across / 2, start, across, length, color, { ...extra, tooltip });
+                    if (flat) bar(start, center - across / 2, length, across, color, { ...extra, tooltip, opacity });
+                    else bar(center - across / 2, start, across, length, color, { ...extra, tooltip, opacity });
                 };
-                stretch(box.low, box.high, Math.min(1, thickness / 2), color);
+                // Drawing the whisker under a translucent box leaves a stripe through its body.
+                const whisker = Math.min(1, thickness / 2);
+                if (box.low < box.q1) stretch(box.low, box.q1, whisker, color, 0);
+                if (box.high > box.q3) stretch(box.q3, box.high, whisker, color, 0);
                 stretch(box.low, box.low, thickness / 2, color);
                 stretch(box.high, box.high, thickness / 2, color);
                 // A box too short to hold a median line, as when it has a single record, is drawn as a dash.
                 const short = Math.abs(at(box.q3) - at(box.q1)) < 4;
                 stretch(box.q1, box.q3, thickness, color, short ? 2 : 1);
-                if (!short) stretch(box.median, box.median, thickness, ink.paper, 2);
+                if (!short && alpha > 0) {
+                    // A translucent fill reads against the paper. Keep its median distinct while preserving selection dimming.
+                    const median = alpha < 0.5 ? ink.text : ink.paper;
+                    stretch(box.median, box.median, thickness, median, 2, selecting && !selected ? dimmed : 1);
+                }
             } else if (spec.mark === 'tick') {
                 // A tick is a short line across its value axis. Between two value axes it stands upright.
                 const length = (leafSize: number, continuous: boolean) => sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
