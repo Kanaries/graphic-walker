@@ -140,7 +140,7 @@ function NativeWorksheet({ chart, fields, computation, colors, colorScale, local
     return (
         <div ref={host} style={{ position: 'relative', height: '100%', padding: showActions ? '8px 44px 8px 8px' : 8, color: theme.text, overflow: 'hidden', boxSizing: 'border-box' }}>
             {showActions && spec && <WorksheetActions key={chart.visId} sheet={sheet} spec={spec} renderer={renderer} />}
-            {spec ? <Worksheet ref={sheet} spec={spec} renderer={renderer} computation={run} colorScale={scale} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
+            {spec ? <Worksheet key={chart.visId} ref={sheet} spec={spec} renderer={renderer} computation={run} colorScale={scale} height={height} theme={theme} formats={written.formats} compact zoomable={chart.layout.interactiveScale}
                 renderColorError={(reason, retry) => <ChartNotice notice={{ state: 'failed', reason }} onRetry={retry} />}
                 onError={(message) => { if (message) onError(message); }}
                 onWarningsChange={(warnings) => {

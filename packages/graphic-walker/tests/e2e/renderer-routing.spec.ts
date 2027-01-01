@@ -194,17 +194,12 @@ test('a cached query that fails under a new axis type keeps its retry notice', a
 test('an axis and filter change never interprets rows from the previous query as dates', async ({ page }) => {
     await page.goto('/tests/e2e/native-renderer.html?mixed-times');
     await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
-    await page.evaluate(chart => {
-        const raw = { ...chart, geom: 'point', aggregate: false };
-        window.gw.load([
-            { ...raw, categoryFilter: 'A' },
-            { ...raw, name: 'Valid dates', categoryFilter: 'B', temporalRows: true },
-        ]);
-    }, bars);
+    const raw = { ...bars, geom: 'point', aggregate: false };
+    await page.evaluate(chart => window.gw.load([{ ...chart, categoryFilter: 'A' }]), raw);
     await expect(sheet(page)).toBeVisible();
     await expect.poll(() => status(page)).toBe('idle');
     const before = await page.evaluate(() => window.gw.queries().length);
-    await page.evaluate(() => window.gw.host.openChart(1));
+    await page.evaluate(chart => window.gw.load([{ ...chart, name: 'Valid dates', categoryFilter: 'B', temporalRows: true }]), raw);
     await expect.poll(() => page.evaluate(() => window.gw.queries().length)).toBeGreaterThan(before);
     await expect.poll(() => status(page)).toBe('idle');
     await expect(notice(page)).toHaveCount(0);
@@ -226,11 +221,27 @@ test('a filter refresh preserves the scrolled sheet while the replacement query 
     await page.evaluate(raw => window.gw.load([{ ...raw, categoryFilter: 'A' }]), chart);
     await expect.poll(() => status(page)).toBe('computing');
     await expect(view.locator('svg')).toBeVisible();
+    await expect(view.locator('svg')).toHaveCSS('pointer-events', 'none');
     expect(await offset()).toBe(240);
     await page.evaluate(() => window.gw.releaseQueries());
     await expect.poll(() => status(page)).toBe('idle');
     await expect(view.locator('svg')).toBeVisible();
     expect(await offset()).toBe(240);
+});
+
+test('a different chart starts at its first row even when the previous chart was scrolled', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?long');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(raw => window.gw.load([raw, { ...raw, name: 'Costs', columns: ['Cost'] }]), { ...bars, geom: 'bar', useSvg: true });
+    const view = sheet(page);
+    await expect(view.locator('svg')).toContainText('Member 100');
+    await view.evaluate(node => { node.scrollTop = 240; });
+    await expect(view.locator('svg')).not.toContainText('Member 100');
+    await page.evaluate(() => window.gw.host.openChart(1));
+    await expect(view.locator('svg')).toContainText('Cost');
+    await expect.poll(() => status(page)).toBe('idle');
+    expect(await view.evaluate(node => node.scrollTop)).toBe(0);
+    await expect(view.locator('svg')).toContainText('Member 100');
 });
 
 test('R4: only the user changes the renderer, and a renderer that cannot show every level draws none of them', async ({ page }) => {
