@@ -17,8 +17,12 @@ const inner = (leaf: AxisLeaf) => leaf.size - metrics.scalePadStart - metrics.sc
 export function axesAt(model: WorksheetModel, body: Box, viewport: Viewport, px: number, py: number): AxesAt {
     if (px < body.x0 || px >= body.x1 || py < body.y0 || py >= body.y1) return {};
     const lx = px - model.frame.left + viewport.x, ly = py - model.frame.top + viewport.y;
-    const column = model.columns.leaves[leafRange(model.columns, lx, lx + 1e-6)[0]];
-    const row = model.rows.leaves[leafRange(model.rows, ly, ly + 1e-6)[0]];
+    const c = model.columns.leaves[leafRange(model.columns, lx, lx + 1e-6)[0]];
+    const r = model.rows.leaves[leafRange(model.rows, ly, ly + 1e-6)[0]];
+    if (!c || !r || lx < c.offset || ly < r.offset) return {};
+    const pane = model.paneIndex.get(JSON.stringify([model.rows.groups[r.group].id, model.columns.groups[c.group].id]));
+    const column = pane?.xAxis ?? c;
+    const row = pane?.yAxis ?? r;
     const found: AxesAt = {};
     if (column?.scale?.key) found.x = { leaf: column, t: (lx - column.offset - metrics.scalePadStart) / inner(column) };
     // Values grow upwards.

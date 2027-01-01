@@ -1,6 +1,6 @@
 import { compareValue, pathKey, typed, valueKey } from './keys';
 import { resolveFormats, type Format, type Formats } from './formats';
-import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, scaleAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
+import { buildAxis, leafFloors, leafSizes, leastSize, metrics, resizeAxis, fitAxis, setFont, stretchAxis, tickScale, textWidth, type LeafDraft, type MemberCompare } from './layout';
 import { logTicks, position } from './warp';
 import { memberLabel, positionValue, timeScale } from './time';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
@@ -171,9 +171,8 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     return marks;
 }
 
-// Ranges come from the complete result, never from the visible window. A range is keyed
-// by measure and by a scope along the axis itself, so every pane in one row or column
-// shares it and the axis can be drawn once on the table edge.
+// Compute ranges from all records, never from the visible window. A pane-local
+// range uses the full facet intersection as its identity, including for zoom.
 // The ranges are read from the records once. What comes back places the ticks for the sizes the
 // slots have at that moment, and is called again whenever the slots are resized.
 function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: Plan, format: Format, zoom?: Zoom): () => void {
@@ -183,6 +182,12 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const id = leaf.branch.position!.id;
         return scope === 'independent' ? leaf.id : scope === 'prefix' ? JSON.stringify([id, pathKey(layout.axis, leaf.path.slice(0, 1))]) : id;
     };
+    const local = scope === 'pane';
+    const slot = axis === 'x' ? 'xAxis' : 'yAxis';
+    const targets: { leaf: AxisLeaf; key: string; pane?: Pane }[] = [];
+    if (!local) for (const leaf of layout.leaves) {
+        if (leaf.kind === 'continuous') targets.push({ leaf, key: keyOf(leaf) });
+    }
     const extents = new Map<string, [number, number]>();
     const positions = new Map<string, Set<number>>();
     // Bars and areas run from where their pile has reached to where they end, boxes from whisker to
@@ -197,7 +202,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const group = axis === 'x' ? pane.column : pane.row;
         const f = group.branch.position;
         if (!f || f.display !== 'continuous') continue;
-        const key = keyOf(layout.leaves[group.start]);
+        const leaf = layout.leaves[group.start];
+        const key = local ? pane.id : keyOf(leaf);
+        if (local) targets.push({ leaf, key, pane });
         const time = f.scale === 'time';
         const log = !time && options?.type === 'log';
         // A value axis starts from zero. A date axis has no zero worth showing, and a log axis has no zero at all.
@@ -223,9 +230,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         if ((shares || endpoint) && carriesValue) shared.add(key);
         if (distinct) positions.set(key, distinct);
     }
-    return () => { for (const leaf of layout.leaves) {
-        if (leaf.kind !== 'continuous') continue;
-        const key = keyOf(leaf);
+    return () => { for (const { leaf, key, pane } of targets) {
         const time = leaf.branch.position!.scale === 'time';
         let [min, max] = extents.get(key) ?? [0, 1];
         if (min > max) [min, max] = time ? [0, 86_400_000] : [0, 1];
@@ -280,7 +285,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
                 return label;
             });
         }
-        leaf.scale = { ...scale, step, key: id, full, ...(type && type !== 'linear' ? { type } : {}), ...(fixed ? { fixed } : {}) };
+        const target = pane ? (pane[slot] = { ...leaf }) : leaf;
+        target.scale = { ...scale, step, key: id, full, ...(type && type !== 'linear' ? { type } : {}), ...(fixed ? { fixed } : {}) };
     } };
 }
 
@@ -330,7 +336,7 @@ function legendWidth(blocks: LegendBlock[]): number {
     return Math.ceil(Math.min(metrics.legendMaxWidth, Math.max(metrics.legendMinWidth, widest + 24)));
 }
 
-function buildFrame(rows: AxisLayout, columns: AxisLayout, spec: WorksheetSpec, right: number, format: Format, headerBudget?: number): Frame {
+function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: WorksheetSpec, right: number, format: Format, headerBudget?: number): Frame {
     const pad = metrics.headerPadding * 2;
     const widest = (layout: AxisLayout, level: number) => Math.max(0, ...layout.levels[level].map(span => textWidth(memberLabel(spec.instances[span.part.instanceId], span.part.value, format))));
     const rowHeaderWidths = rows.levels.map((_, level) => Math.min(metrics.headerMaxWidth,
@@ -343,7 +349,12 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, spec: WorksheetSpec, 
         const scale = Math.max(headerBudget, floor * rowHeaderWidths.length) / headerTotal;
         rowHeaderWidths.forEach((width, level) => { rowHeaderWidths[level] = Math.max(floor, Math.floor(width * scale)); });
     }
-    const tickWidth = Math.max(0, ...rows.leaves.flatMap(leaf => leaf.scale ? leaf.scale.ticks.map((t, i) => textWidth(leaf.scale!.labels?.[i] ?? format.tick(t), 10)) : []));
+    let tickWidth = 0;
+    const measureTicks = ({ scale }: AxisLeaf) => scale?.ticks.forEach((t, i) => {
+        tickWidth = Math.max(tickWidth, textWidth(scale.labels?.[i] ?? format.tick(t), 10));
+    });
+    rows.leaves.forEach(measureTicks);
+    for (const pane of panes) if (pane.yAxis) measureTicks(pane.yAxis);
     const yAxisWidth = rows.leaves.some(leaf => leaf.kind === 'continuous') ? Math.ceil(tickWidth) + 30 : 0;
     const inner = columns.levels.length - 1;
     const innerWidth = inner >= 0 ? widest(columns, inner) : 0;
@@ -506,15 +517,37 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         }
     }
     const legends = buildLegends(spec, palette, colorScale, channels, format);
-    const measure = () => buildFrame(rows, columns, spec, legendWidth(legends), format, target?.headerWidth);
+    // Reserve space between facets for their own tick labels. The first Y and last X
+    // axes use the fixed strips on the edges, so these gaps never duplicate the frame.
+    const localY = panes.some(pane => pane.yAxis) && columns.groups.length > 1;
+    const localX = panes.some(pane => pane.xAxis) && rows.groups.length > 1;
+    const measure = () => {
+        const next = buildFrame(rows, columns, panes, spec, legendWidth(legends), format, target?.headerWidth);
+        if ((localY && columns.gap !== next.yAxisWidth) || (localX && rows.gap !== next.bottom)) {
+            if (localY) {
+                columns.gap = next.yAxisWidth;
+                resizeAxis(columns, leaf => leaf.size);
+            }
+            if (localX) {
+                rows.gap = next.bottom;
+                resizeAxis(rows, leaf => leaf.size);
+            }
+            // Only offsets changed. Keep the ticks computed for the same slot sizes.
+            for (const pane of panes) {
+                if (pane.xAxis) pane.xAxis.offset = pane.column.offset;
+                if (pane.yAxis) pane.yAxis.offset = pane.row.offset;
+            }
+        }
+        return next;
+    };
     let frame = measure();
     const fitWidth = target && (spec.fit === 'width' || spec.fit === 'both') && columns.size > 0;
     const fitHeight = target && (spec.fit === 'height' || spec.fit === 'both') && rows.size > 0;
     // Header and axis sizes depend on the steps and the steps on what the headers leave over.
     // Two rounds settle it; the frame of the first round is kept so the second fits it exactly.
     if (fitWidth || fitHeight) for (let round = 0; round < 2; round++) {
-        if (fitWidth) scaleAxis(columns, Math.max(1, target!.width - frame.left - frame.right) / columns.size);
-        if (fitHeight) scaleAxis(rows, Math.max(1, target!.height - frame.top - frame.bottom) / rows.size);
+        if (fitWidth) fitAxis(columns, target!.width - frame.left - frame.right);
+        if (fitHeight) fitAxis(rows, target!.height - frame.top - frame.bottom);
         scales();
         if (round === 0) frame = measure();
     }
@@ -527,15 +560,16 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         const floors = leafFloors(spec);
         // Pies are squares, so they only grow when both directions may.
         const grows = pie ? stretch === 'both' : true;
-        const least = {
-            width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : wide ? leastSize(columns, floors.column) : columns.size,
-            height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : tall ? leastSize(rows, floors.row) : rows.size,
-        };
         // A sheet that does not fit one way gets a scroll bar, which takes room from the other way.
         // Whether it fits is decided on the least size, and a bar that came never goes, so this settles.
         const bar = target.scrollbar ?? 0;
         let across = false, down = false;
         const bars = () => {
+            // Tick widths and therefore all gaps between facets can change after a resize.
+            const least = {
+                width: pie ? (grows ? columns.leaves.length * floors.column : columns.size) : wide ? leastSize(columns, floors.column) : columns.size,
+                height: pie ? (grows ? rows.leaves.length * floors.row : rows.size) : tall ? leastSize(rows, floors.row) : rows.size,
+            };
             let changed = false;
             for (let pass = 0; pass < 2; pass++) {
                 if (!across && frame.left + least.width + frame.right > windowWidth - (down ? bar : 0) + .5) across = changed = true;
@@ -570,8 +604,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         if (!settled) place();
     }
     for (const pane of panes) {
-        pane.xDomain = columns.leaves[pane.column.start].scale?.domain ?? [0, 1];
-        pane.yDomain = rows.leaves[pane.row.start].scale?.domain ?? [0, 1];
+        pane.xDomain = (pane.xAxis ?? columns.leaves[pane.column.start]).scale?.domain ?? [0, 1];
+        pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
     }
     return { plan, rows, columns, panes, paneIndex, frame, width: frame.left + columns.size + frame.right,
         height: Math.max(frame.top + rows.size + frame.bottom, legendHeight), colors: palette, colorScale, channels, legends, format };
