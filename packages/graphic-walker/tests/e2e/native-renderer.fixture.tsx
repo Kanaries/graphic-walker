@@ -80,6 +80,10 @@ const data: IRow[] = [
     { Region: 'West', Category: 'A', Subcategory: 'a2', Sales: 15, Cost: 5, Lat: 34.1, Lon: -118.2 },
     { Region: 'West', Category: 'B', Subcategory: 'b1', Sales: 7, Cost: 2, Lat: 47.6, Lon: -122.3 },
 ];
+if (params.has('typed-members')) {
+    const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
+    data.forEach((row, index) => { row.Region = members[index]; });
+}
 if (params.has('dates')) {
     const date = dimension('Date', { semanticType: 'temporal' });
     dimensions.push(date);
@@ -122,6 +126,8 @@ const computation = async (payload: IDataQueryPayload) => {
         return task;
     }
     if (failing) throw new Error('The data source is offline.');
+    // A remote source returns fresh arrays each time the filter is opened.
+    if (params.has('typed-members')) return structuredClone(await local(payload));
     return local(payload);
 };
 
