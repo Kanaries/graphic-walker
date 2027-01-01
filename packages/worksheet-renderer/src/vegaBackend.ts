@@ -14,7 +14,7 @@ export function sceneData(scene: Scene): Map<string, Primitive[]> {
 }
 
 // Vega only paints positioned primitives. One group per scene layer keeps the paint order
-// across mark types; there is one View and one canvas for the whole worksheet.
+// across mark types. One View paints the visible window in either canvas or SVG.
 export function vegaSpec(scene: Scene): Spec {
     const data = sceneData(scene);
     const pointer = { signal: "datum.selection ? 'pointer' : 'default'" };
@@ -73,4 +73,9 @@ export async function sceneToSVG(scene: Scene): Promise<string> {
     const view = new View(parse(vegaSpec(scene)), { renderer: 'none' });
     try { await view.runAsync(); return await view.toSVG(); }
     finally { view.finalize(); }
+}
+
+/** A standalone Vega chart. Selection payloads may contain source columns the chart never displays. */
+export function exportVegaSpec(scene: Scene): Spec {
+    return vegaSpec({ ...scene, items: scene.items.map(({ selection, tooltip, ...paint }) => paint) });
 }

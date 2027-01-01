@@ -226,7 +226,7 @@ const NativePureRenderer = forwardRef<IReactVegaHandler, IPureRendererProps & (L
     }], [props.name, props.visualState, props.visualConfig, props.visualLayout]);
     useImperativeHandle(ref, () => {
         const image = async (mode: 'svg' | 'data-url', filename?: string) => {
-            const result = await host.current?.exportChart(mode);
+            const result = await host.current?.exportChart(mode, { worksheet: 'combined' });
             const data = result?.combinedData ?? result?.charts[0]?.data;
             if (!data) return [];
             if (filename !== undefined) {

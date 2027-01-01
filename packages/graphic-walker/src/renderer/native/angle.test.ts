@@ -117,3 +117,51 @@ test('a drilled SQL date preserves its elapsed-time scale before and after drill
         else expect(model.panes[0].marks.map(m => [m.start, m.end])).toEqual([[0, 0], [0, 31 / 91], [0, 1]]);
     }
 });
+
+test('a date copied to both color and angle keeps calendar labels', async () => {
+    const date: IViewField = { ...dim('Date'), semanticType: 'temporal', offset: 0 };
+    const expr: IViewField = { ...dim('Copy'), semanticType: 'temporal', computed: true,
+        expression: { op: 'expr', as: 'Copy', params: [{ type: 'sql', value: '"Date"' }] } };
+    const c = pie(expr, expr, false);
+    c.encodings.dimensions.push(date);
+    c.config.timezoneDisplayOffset = 0;
+    const { model } = await drawn(c, [2, 1, 0].map(month => ({ Date: Date.UTC(2024, month, 1) })));
+    expect(model.colors).toEqual([0, 1, 2].map(month => Date.UTC(2024, month, 1)));
+    expect(scene(model).map(p => p.tooltip)).toContain('Copy: Jan 1, 2024');
+});
+
+test('sorting a categorical facet never requests a sum of a text category', async () => {
+    const c = pie(cat, cat, false);
+    c.encodings.rows = [{ ...region, sort: 'ascending' }];
+    c.encodings.text = [cat];
+    const { sent, model } = await drawn(c, data);
+    const views = sent.flatMap(query => query.workflow.flatMap(step => step.type === 'view' ? step.query : []));
+    expect(views).toHaveLength(1);
+    expect(views[0]).toMatchObject({ op: 'aggregate', measures: [] });
+    expect(scene(model)).toHaveLength(6);
+});
+
+test.each([
+    { unit: 'iso_year', dates: ['2020-01-02', '2021-01-04', '2022-01-04'], labels: ['2020', '2021', '2022'], weeks: [53, 52, 52] },
+    { unit: 'iso_year', dates: ['2024-01-01', '2024-12-30'], labels: ['2024', '2025'], weeks: [52, 52] },
+    { unit: 'iso_week', dates: ['2020-12-31', '2021-01-04', '2021-01-11'], labels: ['2020 W53', '2021 W01', '2021 W02'], weeks: [1, 1, 1] },
+] as const)('drilled $unit sectors at $dates use adjacent ISO boundaries after the display shift', async ({ unit, dates, labels, weeks }) => {
+    const date: IViewField = { ...dim('Date'), semanticType: 'temporal', offset: 0 };
+    const drill: IViewField = { ...dim('Period'), semanticType: 'temporal', computed: true, timeUnit: unit,
+        expression: { op: 'dateTimeDrill', as: 'Period', params: [{ type: 'field', value: 'Date' }, { type: 'value', value: unit }, { type: 'offset', value: 0 }] } };
+    const c = pie(drill, drill, false);
+    c.encodings.dimensions.push(date);
+    c.config.timezoneDisplayOffset = -480;
+    const { model } = await drawn(c, dates.map(d => ({ Date: Date.parse(d + 'T00:30:00+08:00') })));
+    const marks = model.panes[0].marks;
+    expect(marks).toHaveLength(weeks.length);
+    expect(model.legends[0].entries.map(e => e.label)).toEqual(labels);
+    const total = weeks.reduce<number>((a, b) => a + b, 0);
+    for (let i = 0; i < marks.length; ++i) {
+        expect(marks[i].start).toBe(i === 0 ? 0 : marks[i - 1].end);
+        expect(marks[i].end! - marks[i].start!).toBeCloseTo(weeks[i] / total);
+        expect(scene(model)[i].tooltip).toBe('Period: ' + labels[i]);
+        expect(scene(model)[i].selection!.predicates).toEqual([{ field: 'Period', value: model.colors[i] }]);
+    }
+    expect(marks.at(-1)!.end).toBe(1);
+});

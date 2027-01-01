@@ -1,7 +1,7 @@
 import { compareValue, isBin, valueKey } from './keys';
-import { fieldTime } from './time';
+import { fieldTime, periodEnd } from './time';
 import { position as scaled } from './warp';
-import type { FieldInstance, PaneMark, PolarScaleOptions, Row, TimeUnit, Value } from './types';
+import type { FieldInstance, PaneMark, PolarScaleOptions, Row, Value } from './types';
 
 export type AnglePosition = (record: Row) => Pick<PaneMark, 'start' | 'end'>;
 export const positionedAngle = (field?: FieldInstance) => field?.display === 'discrete' || field?.scale === 'time' || field?.scale === 'bin';
@@ -17,21 +17,6 @@ export function compareAngle(a: Value, b: Value) {
 // stored as strings and nominal values containing digits.
 export function polarOrder(field: FieldInstance, a: Value, b: Value) {
     return field.scale === 'time' ? fieldTime(field, a) - fieldTime(field, b) || compareValue(a, b) : compareAngle(a, b);
-}
-
-// A drilled date is the start of a period in display time. Advance calendar
-// months and years instead of assuming equally long months or ignoring leap days.
-function periodEnd(start: number, unit: TimeUnit) {
-    const date = new Date(start);
-    switch (unit) {
-        case 'year': case 'iso_year': return date.setUTCFullYear(date.getUTCFullYear() + 1);
-        case 'quarter': case 'month': return date.setUTCMonth(date.getUTCMonth() + (unit === 'quarter' ? 3 : 1));
-        case 'week': case 'iso_week': return start + 7 * 86_400_000;
-        case 'day': return start + 86_400_000;
-        case 'hour': return start + 3_600_000;
-        case 'minute': return start + 60_000;
-        case 'second': return start + 1000;
-    }
 }
 
 // A log scale cannot reach zero. Keep one decade of the bin touching

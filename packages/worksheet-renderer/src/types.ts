@@ -12,7 +12,8 @@ export interface FieldInstance {
     field: string;
     label: string;
     display: 'discrete' | 'continuous';
-    /** A continuous dimension still groups the query even when its magnitude sizes a mark. */
+    /** A continuous dimension still groups the query and is exported with the
+     * dimensions, even when its values supply box plot statistics. */
     dimension?: boolean;
     /**
      * 'time' reads Dates, ISO strings or epoch milliseconds. A continuous field then draws a
@@ -20,7 +21,7 @@ export interface FieldInstance {
      * 'bin' positions a mark between the two numeric bounds of a [lower, upper] pair.
      */
     scale?: 'linear' | 'time' | 'bin';
-    /** For a discrete time field: the calendar unit its members were truncated to, which picks the label. A full date without it. */
+    /** Calendar unit used for grouping, tick boundaries, member labels and date sectors. */
     timeUnit?: TimeUnit;
     /**
      * Milliseconds added to every time of this field before it is placed or labelled. Labels are
@@ -45,7 +46,7 @@ export interface ScaleOptions {
     max?: number;
     /**
      * Channels only: what the lowest and the highest value turn into. For opacity, two numbers
-     * between 0 and 1. For size, px: the area of a point in square px, the thickness of a bar,
+     * between 0 and 1. For size, px: the area of a point in square px, the thickness of a bar or box,
      * the length of a tick, the width of a line, the font size of text.
      */
     range?: [number, number];
@@ -92,17 +93,18 @@ export interface WorksheetSpec {
     shareRawRows?: boolean | string[];
     /**
      * point is a hollow circle, circle a filled one, tick a short line across the value axis.
+     * trail joins positions with a width set separately at each vertex.
      * area fills from the start of each mark's interval to its end, joined along the other axis.
      * arc draws one pie per cell of the table; rows and columns then take dimensions only.
-     * boxplot summarises the records of each member along the one continuous axis.
+     * boxplot summarises one continuous axis at each position of the other axis.
      */
-    mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
+    mark: 'bar' | 'point' | 'circle' | 'tick' | 'line' | 'trail' | 'area' | 'rect' | 'text' | 'arc' | 'boxplot';
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
     color?: string;
     /**
-     * Dimensions split marks without coloring them. For a box plot they only set the grain
-     * of the records a box summarises. Measures add values to tooltips and exported records
-     * without splitting the marks into more series.
+     * Dimensions split marks without coloring them. Measures add values to tooltips
+     * and exports without splitting series. On a box plot, Details sets the observation
+     * grain while color, size and opacity separate boxes.
      */
     detail?: string[];
     /**
@@ -116,12 +118,13 @@ export interface WorksheetSpec {
     radius?: string;
     /**
      * The value written by text marks; without it a text mark shows the measure it is positioned
-     * by. On any other mark it is a label written next to the mark, or inside it where it fits.
+     * by. On a box plot it sets the observation grain like detail. On other marks it is a label
+     * written next to the mark, or inside it where it fits.
      * Labels that would run into each other are left out.
      */
     text?: string;
     /**
-     * Sizes marks by a field: the area of points, the thickness of bars, the length of ticks, the
+     * Sizes marks by a field: the area of points, the thickness of bars and boxes, the length of ticks, the
      * width of lines, the font size of text, the side of heat map cells. A measure sizes from
      * zero; a dimension gives each member its own step.
      */
@@ -130,7 +133,7 @@ export interface WorksheetSpec {
     opacity?: string;
     /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
     shape?: string;
-    /** `rows` and `columns` apply to every value axis on that shelf, time axes excepted. */
+    /** `rows` and `columns` set bounds for each continuous axis on the shelf. Time bounds are display timestamps in ms. A time axis ignores the scale type. */
     scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
     /**
      * How bars and areas that share a position pile up. They stack end to end unless this is
@@ -241,7 +244,7 @@ export interface AxisScale {
     ticks: number[];
     /** Tick labels when they are not plain numbers, as on a time axis. */
     labels?: string[];
-    /** Smallest distance between two positions on this axis, in domain units. Sizes bars drawn at continuous positions. */
+    /** Smallest gap between continuous bar or box positions, in scale units for boxes and domain units for bars. */
     step?: number;
     /** Names the range this axis shows. Every leaf that shares the range has the same key; a zoom is stored under it. */
     key?: string;
@@ -331,7 +334,7 @@ export interface PaneMark {
     magnitudeTotal?: number;
     /** Under a normalized stack: the mark's share of its pile, between 0 and 1. */
     share?: number;
-    /** Set on the one mark that stands for a whole box. Its record holds the dimensions and the median. */
+    /** Set on the one mark that stands for a whole box. Its record holds the grouping values and the median. */
     box?: BoxSummary;
     /** A record outside the whiskers of its box, drawn on its own. */
     outlier?: boolean;
@@ -400,6 +403,10 @@ export interface WorksheetModel {
     height: number;
     colors: Value[];
     colorScale?: ColorScale;
+    /** Largest number of side-by-side boxes at a member. Size uses one width scale across members. */
+    boxSlotCount?: number;
+    /** Categorical box positions shared by the full sheet and each exported view. */
+    boxSlots?: { fields: FieldInstance[]; positions: Map<string, number> };
 }
 export const field = (instanceId: string): AxisExpr => ({ kind: 'field', instanceId });
 export const nest = (...items: AxisExpr[]): AxisExpr => ({ kind: 'nest', items });
