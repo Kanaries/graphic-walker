@@ -91,7 +91,7 @@ test('a blank foreground rectangle still covers the label beneath it', async () 
 
 for (const horizontal of [false, true]) {
     test(`narrow sparse date stacks use the clear side of each period, horizontal = ${horizontal}`, async () => {
-        for (const timeUnit of ['day', 'iso_week'] as const) for (const raw of [false, true]) for (const sign of [1, -1]) {
+        for (const timeUnit of ['day', 'iso_week', 'month'] as const) for (const raw of [false, true]) for (const sign of [1, -1]) {
             const date = { ...instances.date, timeUnit };
             const measure = raw ? 'amount' : 'sum';
             const spec: WorksheetSpec = {
@@ -100,7 +100,8 @@ for (const horizontal of [false, true]) {
             };
             const step = (timeUnit === 'day' ? 1 : 7) * day;
             const data = [0, 70, 71, 140].flatMap((i, j) => ['a', 'b'].map((segment, k) => ({
-                date: Date.UTC(2024, 0, 1) + i * step, segment, value: sign * (100 + j * 2 + k),
+                date: timeUnit === 'month' ? Date.UTC(2024, i, 1) : Date.UTC(2024, 0, 1) + i * step,
+                segment, value: sign * (100 + j * 2 + k),
             })));
             const { bars, labels } = marks(fullScene(await model(spec, data)).items);
             assert.equal(bars.length, data.length);
@@ -116,12 +117,54 @@ for (const horizontal of [false, true]) {
 }
 
 test('adjacent drilled periods without a free side do not gain overlapping labels', async () => {
-    const data = Array.from({ length: 120 }, (_, i) => ['a', 'b'].map(segment => ({ date: i * day, segment, value: 123 }))).flat();
+    const data = Array.from({ length: 1200 }, (_, i) => ['a', 'b'].map(segment => ({ date: i * day, segment, value: 123 }))).flat();
     const spec: WorksheetSpec = {
         ...pair, instances: { ...instances, date: { ...instances.date, timeUnit: 'day' } },
         rows: field('sum'), color: 'segment',
     };
     const { bars, labels } = marks(fullScene(await model(spec, data)).items);
+    assert.equal(bars.length, data.length);
+    assert.equal(labels.length, 0);
+});
+
+test('a fully transparent date pair leaves the visible label and its hit target in front', async () => {
+    const spec: WorksheetSpec = {
+        ...pair, opacity: 'strength', scales: { opacity: { range: [0, 1] } },
+        instances: { ...instances, ...fields([], { strength: ['strength', 'sum'] }) },
+    };
+    const data = [0, 100, 99].map((n, i) => ({ date: n * day, due: n * day, strength: i === 2 ? 0 : 1, value: i + 1 }));
+    const { bars, labels } = marks(fullScene(await model(spec, data)).items);
+    assert.equal(bars.length, 3);
+    assert.equal(bars.find(b => b.selection!.values.__ws_sum === 3)!.opacity, 0);
+    assert.deepEqual(labels.map(p => p.text), ['2']);
+    assertVisibleLabels(bars, labels);
+});
+
+test('a zoomed calendar stack can label its exposed edge even when the centre is outside the range', async () => {
+    const rows = [0, 72, 144].flatMap((month, i) => ['a', 'b'].map((segment, j) => ({
+        date: Date.UTC(2024, month, 1), value: 100 + 2 * i + j, segment,
+    })));
+    for (const horizontal of [false, true]) {
+        const spec: WorksheetSpec = {
+            ...pair, color: 'segment', instances: { ...instances, date: { ...instances.date, timeUnit: 'month' } },
+            rows: field(horizontal ? 'date' : 'sum'), columns: field(horizontal ? 'sum' : 'date'),
+        };
+        const plan = compileWorksheet(spec), result = await executePlan(plan, reference(rows));
+        const axis = horizontal ? 'rows' : 'columns';
+        const key = buildModel(plan, result)[axis].leaves[0].scale!.key!;
+        for (const days of [20, 34]) {
+            const zoom: Zoom = { [key]: [Date.UTC(2024, 0, 1 + days), Date.UTC(2036, 1, 1 - days)] };
+            const { bars, labels } = marks(fullScene(buildModel(plan, result, undefined, undefined, zoom)).items);
+            assert.equal(bars.length, days === 20 ? 6 : 2);
+            assert.deepEqual(labels.map(p => p.text).sort(), bars.map(b => String(b.selection!.values.__ws_sum)).sort());
+            for (const p of labels) assert.ok(!bars.some(b => overlaps(labelBox(p), b)));
+        }
+    }
+});
+
+test('thousands of nested date pairs retain every mark without labelling hidden strips', async () => {
+    const data = Array.from({ length: 3000 }, (_, i) => ({ date: i * day, due: i * day, value: i }));
+    const { bars, labels } = marks(fullScene(await model(pair, data)).items);
     assert.equal(bars.length, data.length);
     assert.equal(labels.length, 0);
 });

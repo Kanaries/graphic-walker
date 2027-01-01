@@ -363,7 +363,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
         }
         const besideDate = (date: DateSlot | undefined, side: 0 | 1, thickness: number, span: number, x: number, y: number) => {
-            if (!date || (range && !inside(range, x, y))) return false;
+            // Zoom may cut through the middle of a period. The edge facing
+            // the proposed label must be visible even if the centre is not.
+            const edge = unit ? (side ? 1 : -1) * thickness / 2 : 0;
+            if (!date || (range && !inside(range, dateY ? x : x + edge, dateY ? y + edge : y))) return false;
             // Drilled gaps already exclude both calendar intervals. An exact
             // timestamp needs room for the two halves of the neighbouring bars.
             const occupied = unit ? 0 : sizeRange ? Math.max(thickness, ...sizeRange) : Math.max(thickness, metrics.aggregateBarWidth);
@@ -573,9 +576,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end);
                     const width = Math.max(.5, Math.abs(b - a));
                     const inward = (dateBar || binY) && a === b && mark.start === domain[1];
-                    bar((logBase && !forward) || inward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
+                    const visible = bar((logBase && !forward) || inward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
-                    if (label) {
+                    if (label && visible) {
                         const at = piled ? (a + b) / 2 : end - out * (labelWidth / 2 + 4);
                         const beside = !fits && width >= labelWidth + 8;
                         write(label, labelWidth, [
@@ -592,9 +595,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     // At an automatic zero baseline the half-pixel hit target
                     // must extend into the plotting range to survive clipping.
                     const inward = (aggregateBar || dateBar || binX) && a === b && mark.start === domain[0];
-                    bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
+                    const visible = bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
-                    if (label) {
+                    if (label && visible) {
                         const at = piled ? (a + b) / 2 : end + (forward ? 8 : -8);
                         const beside = !fits && height >= 14;
                         write(label, labelWidth, [
@@ -647,17 +650,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
         }
         if (cellsToPaint.length) {
-            // The smallest bar is on top. Disjoint bins and categorical
-            // cells only need to resolve ties at the same centre.
-            if (paneSize || xContinuous && yContinuous) cellsToPaint.sort((a, b) => b.width * b.height - a.width * a.height);
-            const top = new Map<string, Cell>();
             const overlapping = xContinuous && yContinuous && !(binX && binY);
+            // Keep transparent hit targets behind visible rectangles. The
+            // smallest visible bar owns the label and pointer at their overlap.
+            if (paneSize || xContinuous && yContinuous) cellsToPaint.sort((a, b) => {
+                if (overlapping && (a.extra.opacity === 0) !== (b.extra.opacity === 0)) return a.extra.opacity === 0 ? -1 : 1;
+                return b.width * b.height - a.width * a.height;
+            });
+            const top = new Map<string, Cell>();
             const stacks = new Map<number, Map<Cell, Spot[]>>();
             const at = (x: number, y: number): Spot => ({ x, y: y + 4, align: 'center' });
             for (const cell of cellsToPaint) {
                 const { x, y, width, height, color, extra, label, labelWidth } = cell;
                 const cut = bar(x - width / 2, y - height / 2, width, height, color, extra);
-                if (!labelField || !cut) continue;
+                if (!labelField || !cut || (overlapping && extra.opacity === 0)) continue;
                 if (!overlapping) {
                     top.set(`${x}|${y}`, cell);
                     continue;
