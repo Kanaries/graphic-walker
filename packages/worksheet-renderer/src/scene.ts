@@ -554,7 +554,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (horizontal) {
                     const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end);
                     const width = Math.max(.5, Math.abs(b - a));
-                    const inward = dateBar && a === b && mark.start === domain[1];
+                    const inward = (dateBar || binY) && a === b && mark.start === domain[1];
                     bar((logBase && !forward) || inward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
                     const beside = !!label && piled && !fits && width >= labelWidth + 8 && besideDate(rowLeaf, thickness, 12, (a + b) / 2, y);
@@ -569,7 +569,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     const height = Math.max(.5, Math.abs(b - a));
                     // At an automatic zero baseline the half-pixel hit target
                     // must extend into the plotting range to survive clipping.
-                    const inward = (aggregateBar || dateBar) && a === b && mark.start === domain[0];
+                    const inward = (aggregateBar || dateBar || binX) && a === b && mark.start === domain[0];
                     bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
                     const beside = !!label && piled && !fits && height >= 14 && besideDate(columnLeaf, thickness, labelWidth, x, (a + b) / 2);
