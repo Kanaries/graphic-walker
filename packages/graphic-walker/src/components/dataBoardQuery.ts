@@ -138,6 +138,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
             ...request, workflow: [...request.workflow, { type: 'filter', filters }],
         });
         const tuples = new Map<string, unknown[]>();
+        let wholeBox = !!box?.folded && !having && !request.limit && sources.every(source => !source.aggregates.length);
         for (const row of result) {
             if (groupBy.some(fid => !Object.prototype.hasOwnProperty.call(row, fid))
                 || sources.some(s => s.aggregates.some(({ key }) => row[key] === undefined))) {
@@ -151,11 +152,18 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
                 const value = row[valueKey];
                 if (value === undefined && !groupBy.includes(valueKey)) throw new Error('Missing observation in grouped result');
                 return value != null && Number.isFinite(temporal ? new Date(value).getTime() : Number(value));
-            })) continue;
+            })) {
+                wholeBox = false;
+                continue;
+            }
             const tuple = missing.map(fid => row[fid] ?? null);
             tuples.set(JSON.stringify(tuple.map(memberKey)), tuple);
         }
         if (!tuples.size) return [];
+        // If every group at these coordinates contributed to the folded
+        // observation, the source rows already match the public predicates.
+        // Avoid splitting one table into a picker for every sparse detail pair.
+        if (wholeBox) return [{ label: '', computation: rowsFor() }];
         const values = Array.from(tuples.values());
         const sets = missing.map((_, i) => new Map(values.map(tuple => [memberKey(tuple[i]), tuple[i]])));
         // Independent IN predicates are exact only if the entire Cartesian product passed.

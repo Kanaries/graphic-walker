@@ -316,3 +316,16 @@ test('a limited folded box cannot fall back to all rows after its drawing metada
     expect(detailPlan(c, { category: 'A' }, host).kind).toBe('missing');
     expect(host).not.toHaveBeenCalled();
 });
+
+test.each([false, true])('a complete folded box with sparse detail pairs opens a single result, columnar = %s', async columnar => {
+    const hits = await selections(chart(folded, folds), data, columnar);
+    const boxes = hits.filter(hit => hit.box);
+    expect(boxes).toHaveLength(2);
+    for (const { plan, host } of boxes) {
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const groups = await plan.load();
+        expect(groups).toHaveLength(1);
+        expect(await groups[0].computation({ workflow: [] })).toEqual(data);
+        expect(JSON.stringify(host.mock.calls[1])).not.toMatch(/Figs|Limes|East|West/);
+    }
+});
