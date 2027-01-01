@@ -7,7 +7,7 @@ import { axisOutput, buildAxis, leafFloors, leafSizes, leastSize, metrics, resiz
 import { acceptsRange, logTicks, position, valueAt, warp } from './warp';
 import { memberLabel, periodBounds, periodEnd, periodSamples, positionValue, rankingValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
-import { legendFacetHeight, legendTitleHeight, levelOf, memberLevel, paneChannel, paneColor, type ChannelScale, type LegendBlock } from './channels';
+import { legendFacetHeight, legendTitleHeight, level, levelOf, memberLevel, paneChannel, paneColor, symbolArea, tickLength, type ChannelScale, type LegendBlock } from './channels';
 import { groupsMarks, resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type MarkQuery, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Selection, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
@@ -919,6 +919,18 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         return ra !== undefined && rb !== undefined ? ra - rb : ra !== undefined ? -1 : rb !== undefined ? 1 : compareValue(a, b);
     };
     const sizes = leafSizes(spec);
+    const single = spec.rows.kind === 'empty' && spec.columns.kind === 'empty' ? viewSpec(spec, plan.rows[0], plan.columns[0]) : undefined;
+    const symbols = single && ['point', 'circle', 'line', 'tick'].includes(single.mark) ? single : undefined;
+    const sizeRange = symbols?.size && symbols.scales?.size?.range;
+    if (symbols && sizeRange) {
+        // Points use area, whereas a lone line uses its stroke width as the dot's diameter.
+        // Leave room for the outline. Bound automatic growth as for standalone labels.
+        const max = Math.max(1, ...sizeRange);
+        const diameter = symbols.mark === 'line' || symbols.mark === 'tick' ? max : Math.sqrt(max);
+        const side = Math.min(1024, Math.ceil(diameter) + 4);
+        if (spec.band?.height === undefined) sizes.row.band = Math.max(sizes.row.band, side);
+        if (symbols.mark !== 'tick' && spec.band?.width === undefined) sizes.column.band = Math.max(sizes.column.band, side);
+    }
     // Give a standalone value enough room for the actual formatted label in
     // the full export as well as the scrolling viewport. Respect explicit widths.
     if (list && spec.text) {
@@ -1210,6 +1222,19 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
     // The default end of a custom radial range depends on the final cell size.
     if (spec.mark === 'arc') placeArcs(spec, panes, warnings, rows, columns);
     for (const pane of panes) {
+        // All these marks have the same centre. Compute their order once, after fitting,
+        // so the smallest remains pickable on scroll. Leave records and query results alone.
+        if (symbols) {
+            const scale = paneChannel('size', channels.size, pane);
+            const range = symbols.scales?.size?.range;
+            const step = Math.max(3, pane.row.size * metrics.barFill);
+            for (const mark of pane.marks) {
+                const t = scale ? level(scale, mark.record, true) : NaN;
+                mark.symbolSize = symbols.mark === 'tick' ? tickLength(step, t, range)
+                    : symbolArea(t, range, symbols.mark === 'line');
+            }
+            if (scale) pane.marks.sort((a, b) => b.symbolSize! - a.symbolSize!);
+        }
         pane.xDomain = (pane.xAxis ?? columns.leaves[pane.column.start]).scale?.domain ?? [0, 1];
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];
         // Positive log bars on a descending scale grow from the largest value.
