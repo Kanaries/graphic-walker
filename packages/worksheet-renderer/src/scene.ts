@@ -5,7 +5,7 @@ import { position, warp } from './warp';
 import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
-import { boxFields, normalizedAxis, stackMode } from './model';
+import { boxFields, cartesianStack } from './model';
 import { fitMemberText, fitText, leafRange, legendPinned, lowerBound, metrics, plotScrollTop, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { memberLabel as labelMember, numberValue, periodEnd, positionValue, timeLabel } from './time';
 import { groupsMarks, resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
@@ -57,7 +57,10 @@ const dimmed = 0.25;
  * the central hole is transparent and hit tests reach the marks below it. */
 function sector(inner: number, outer: number, start: number, end: number): string {
     if (end === start || outer === inner) return 'M0,0Z';
-    const point = (r: number, t: number) => `${(Math.sin(t * 2 * Math.PI) * r).toFixed(2)},${(-Math.cos(t * 2 * Math.PI) * r).toFixed(2)}`;
+    // A rounded diameter shorter than 2r shifts an SVG semicircle's center.
+    // Fractional radii are common when centering stacks within a band.
+    const coordinate = (v: number) => v.toFixed(6).replace(/(\.\d{2}\d*?)0+$/, '$1');
+    const point = (r: number, t: number) => `${coordinate(Math.sin(t * 2 * Math.PI) * r)},${coordinate(-Math.cos(t * 2 * Math.PI) * r)}`;
     const arc = (r: number, to: number, large: boolean, sweep: number) => `A${r},${r} 0 ${large ? 1 : 0} ${sweep} ${point(r, to)}`;
     // A one-arc SVG path collapses when both ends round to the same point.
     // Split a near-circle into two arcs before that can happen on either rim.
@@ -292,18 +295,17 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             return memberLabel(f, value as Value);
         };
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value, format.tooltipNumber)}`;
-        const endpoint = normalizedAxis(spec, xField, yField);
-        const lengthAxis = endpoint ?? valueAxis(spec.mark, xField, yField);
+        const stack = cartesianStack(spec, xField, yField);
+        const endpoint = stack?.endpoint ? stack.axis : undefined;
+        const lengthAxis = stack?.axis ?? valueAxis(spec.mark, xField, yField);
         const noAxes = !xField && !yField;
         const isLine = spec.mark === 'line' && !noAxes, isArea = spec.mark === 'area' && !noAxes, joined = isLine || isArea || isTrail;
         // Trails follow X. Lines follow their date axis, and areas run across the value axis.
         const alongY = isArea || endpoint ? lengthAxis === 'x' : !isTrail && lineOrderAxis(xField, yField) === 'y';
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
-        // Complete a sparse stack at every continuous position. A missing
-        // series adds zero to the underlying stack, without creating a record.
-        const stack = stackMode(spec, xField, yField);
-        const stackedArea = isArea && stack && lengthAxis && xContinuous && yContinuous;
-        const levels = ((isLine && endpoint) || stackedArea) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
+        // A missing series contributes zero at the previous series' endpoint.
+        // Extra vertices belong only to the path, never to the source data.
+        const levels = joined && stack && (stack.mode !== 'stack' || (isArea && xContinuous && yContinuous)) && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
         type Vertex = { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number; hit?: Primitive };
         const lines = new Map<string, { selected: boolean; transparent: boolean; points: Vertex[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
@@ -474,7 +476,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const order = alongY ? (yContinuous ? (isArea || dateY ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
                 if (Number.isFinite(order)) {
                     if (levels && !missing && !levels.has(order)) {
-                        levels.set(order, isArea ? { x: bx, y: by } : endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
+                        levels.set(order, isArea ? { x: bx, y: by } : lengthAxis === 'x' ? { x: px(columnLeaf, mark.start), y } : { x, y: py(rowLeaf, mark.start) });
                     }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[resultKey(f)])));
                     const line = lines.get(key) ?? { selected: false, points: [], transparent: false };
@@ -634,6 +636,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const { type, domain } = (lengthAxis === 'x' ? columnLeaf : rowLeaf).scale!;
                 const logBase = type === 'log' && mark.start === 0;
                 if (logBase && (domain[0] < 0 ? mark.end > domain[1] : mark.end < domain[0])) continue;
+                // A zero-length mark on the edge keeps a half-pixel target inside
+                // the plot. Do not widen a clipped mark back into view.
+                const empty = mark.start === mark.end;
+                if (empty && (mark.start < domain[0] || mark.start > domain[1])) continue;
                 if (horizontal) {
                     const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end);
                     const width = Math.max(.5, Math.abs(b - a));
@@ -972,7 +978,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             free = label.baseline - lineHeight;
         }
         const yField = leaf.branch.position!;
-        const title = stackColumns?.every(column => isRawNumericBar(viewSpec(spec, leaf.branch, column).mark, column.position, yField))
+        const title = stackColumns?.every(column => {
+            const view = viewSpec(spec, leaf.branch, column);
+            return isRawNumericBar(view.mark, column.position, yField) && cartesianStack(view, column.position, yField);
+        })
             ? words.stackedBy(yField.label, [...new Set(stackColumns.map(column => column.position!.label))].join(', ')) : yField.label;
         if (y1 - y0 > 40) text(layer, edge - frame.yAxisWidth + 11, (y0 + y1) / 2, fitText(title, y1 - y0 - 8, 10, 600), { angle: 270, align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
     }

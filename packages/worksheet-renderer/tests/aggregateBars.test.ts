@@ -54,7 +54,7 @@ test('a single aggregate X is centered, with signs stacking separately and no ov
 test('stack settings apply to Y independently for each distinct aggregate X', async () => {
     assert.deepEqual(intervals(await model({ ...bars, stack: false }, rows)), { A: [0, 8], B: [0, 5], C: [0, 6] });
     assert.deepEqual(intervals(await model({ ...bars, stack: 'normalize' }, rows)), { A: [5 / 13, 1], B: [0, 5 / 13], C: [0, 1] });
-    assert.deepEqual(intervals(await model({ ...bars, stack: 'center' }, rows)), { A: [-1.5, 6.5], B: [-6.5, -1.5], C: [-3, 3] });
+    assert.deepEqual(intervals(await model({ ...bars, stack: 'center' }, rows)), { A: [5, 13], B: [0, 5], C: [3.5, 9.5] });
 });
 
 test('non-linear Y shows each aggregate from its own baseline, and a negative log X keeps both positions', async () => {
@@ -138,4 +138,49 @@ test('aggregate stacks use descending visual fields and preserve detail-only inp
     const details = { ...bars, color: undefined, detail: ['category'] };
     assert.deepEqual(intervals(await model(details, rows)), { A: [0, 3], B: [3, 10] });
     assert.deepEqual(intervals(await model(details, [...rows].reverse())), { A: [7, 10], B: [0, 7] });
+});
+
+test('dual aggregate stacks retain raw positions for negative, cancelling and empty piles', async () => {
+    const data = [5, -5, -3, -1, 0, 0].map((cost, i) => ({ category: 'ABCDEF'[i], sales: [10, 10, 20, 20, 30, 30][i], cost }));
+    for (const swap of [false, true]) {
+        const spec = swap ? { ...bars, rows: bars.columns, columns: bars.rows } : bars;
+        const records = swap ? data.map(d => ({ ...d, sales: d.cost, cost: d.sales })) : data;
+        const none = await model({ ...spec, stack: false }, records);
+        const centered = await model({ ...spec, stack: 'center' }, records);
+        const normalized = await model({ ...spec, stack: 'normalize' }, records);
+        assert.deepEqual(intervals(none), { A: [0, 5], B: [0, -5], C: [0, -3], D: [0, -1], E: [0, 0], F: [0, 0] });
+        assert.deepEqual(intervals(centered), { A: [5, 10], B: [0, 5], C: [4, 7], D: [3, 4], E: [5, 5], F: [5, 5] });
+        assert.deepEqual(intervals(normalized), { A: [.5, 1], B: [0, .5], C: [.25, 1], D: [0, .25], E: [NaN, NaN], F: [NaN, NaN] });
+        for (const m of [none, centered, normalized]) {
+            assert.deepEqual(m.panes[0].xDomain, none.panes[0].xDomain);
+            const marks = rectangles(m);
+            assert.equal(marks.length, m === normalized ? 4 : 6);
+            assert.ok(marks.every(b => b.x >= m.frame.left && b.x + b.width! <= m.frame.left + m.columns.size));
+            assert.ok(marks.some(b => b.tooltip!.includes(swap ? 'SALES: -5' : 'COST: -5')));
+            assert.ok(marks.every(b => b.tooltip!.includes('Share') === (m === normalized)));
+        }
+    }
+});
+
+test('zero-length aggregates remain selectable on either fixed boundary and in an all-zero pane', async () => {
+    const data = [10, 20].map((sales, i) => ({ category: 'AB'[i], sales, cost: 0 }));
+    for (const stack of [true, false, 'center'] as const) {
+        for (const rows of [undefined, { min: 0 }, { max: 0 }, { min: 0, max: 10 }, { min: -10, max: 0 }]) {
+            const m = await model({ ...bars, stack, scales: { rows } }, data);
+            const marks = rectangles(m);
+            assert.equal(marks.length, 2);
+            assert.ok(marks.every(b => b.height === .5 && b.tooltip!.includes('COST: 0')));
+            if (rows?.min != null) assert.equal(m.panes[0].yDomain![0], rows.min);
+            if (rows?.max != null) assert.equal(m.panes[0].yDomain![1], rows.max);
+            if (!rows) {
+                const middle = m.frame.top + (m.rows.size + metrics.scalePadEnd - metrics.scalePadStart) / 2;
+                assert.deepEqual(m.rows.leaves[0].scale!.ticks, [0]);
+                assert.ok(marks.every(b => near(b.y, middle, .5)));
+            }
+            assert.ok(marks.every(b => b.y >= m.frame.top && b.y + b.height! <= m.frame.top + m.rows.size));
+        }
+    }
+    const undefinedShares = await model({ ...bars, stack: 'normalize' }, data);
+    assert.equal(rectangles(undefinedShares).length, 0);
+    assert.equal(undefinedShares.panes[0].records.length, 2);
 });

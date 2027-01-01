@@ -362,11 +362,28 @@ test('a normalized histogram stacks per interval, never combining different rang
         { bin: [0, 10], segment: 'A', value: 3 }, { bin: [0, 10], segment: 'B', value: 1 },
         { bin: [2, 8], segment: 'A', value: 5 }, { bin: null, segment: 'B', value: 8 },
     ];
-    const m = await model({ ...histogram, color: 'segment', stack: 'normalize' }, data);
-    const bars = fullScene(m).items.filter(p => p.selection);
-    assert.equal(bars.length, 3);
-    assert.deepEqual(m.panes[0].marks.filter(mark => mark.record.bin != null).map(mark => mark.share), [.75, 1, .25]);
-    assert.ok(near(bars[1].height!, bars[0].height! + bars[2].height!, 1e-8));
+    for (const flat of [false, true]) {
+        const axes = flat ? { columns: histogram.rows, rows: histogram.columns } : {};
+        const spec = { ...histogram, ...axes, color: 'segment' };
+        const m = await model({ ...spec, stack: 'normalize' }, data);
+        const bars = fullScene(m).items.filter(p => p.selection);
+        assert.equal(bars.length, 3);
+        const byBin = (model: typeof m) => Object.fromEntries(model.panes[0].marks.filter(mark => mark.record.bin != null)
+            .map(mark => [String(mark.record.bin) + mark.record.segment, [mark.start, mark.end, mark.share]]));
+        assert.deepEqual(byBin(m), {
+            '0,10A': flat ? [0, .75, .75] : [.25, 1, .75],
+            '0,10B': flat ? [.75, 1, .25] : [0, .25, .25],
+            '2,8A': [0, 1, 1],
+        });
+        const length = (bin: string) => bars.filter(b => String(b.selection!.values.bin) === bin)
+            .reduce((sum, b) => sum + (flat ? b.width! : b.height!), 0);
+        assert.ok(near(length('2,8'), length('0,10'), 1e-8));
+        assert.deepEqual(byBin(await model({ ...spec, stack: 'center' }, data)), {
+            '0,10A': flat ? [.5, 3.5, undefined] : [1.5, 4.5, undefined],
+            '0,10B': flat ? [3.5, 4.5, undefined] : [.5, 1.5, undefined],
+            '2,8A': [0, 5, undefined],
+        });
+    }
 });
 
 test('a log bin straddling zero uses its visible half even with an opposite or zero midpoint', async () => {
