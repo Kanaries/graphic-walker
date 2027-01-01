@@ -64,6 +64,9 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
         record: item.record, row: rowIndex.get(item.row)!, column: columnIndex.get(item.column)!,
         ...(sumsByX ? { stackTotal: sumsByX.get(positionValue(x!, item.record)) } : {}),
     });
+    // With no value axis each record fills its categorical cell. Even a
+    // normalized chart has no measure to stack or turn into a percentage.
+    if (plan.spec.mark === 'bar' && !axis) return sorted.map(item => ({ ...place(item), start: 0, end: 0 }));
     if (plan.spec.mark === 'arc') {
         // One pie per cell. A slice is its share of the cell's total; a record without a positive value gets none.
         const angle = plan.spec.angle ? plan.spec.instances[plan.spec.angle] : undefined;

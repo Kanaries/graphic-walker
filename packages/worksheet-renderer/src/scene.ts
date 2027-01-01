@@ -347,6 +347,17 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (xContinuous) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
                 else { const w = length(columnLeaf.size, false); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
                 if (label) write(label, labelWidth, xContinuous ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
+            } else if (spec.mark === 'bar' && !lengthAxis) {
+                // Match a band on every category axis and fill an omitted axis.
+                // No measure is implied and sparse intersections stay empty.
+                const extent = (step: number, member: boolean) => {
+                    const full = member ? step * .9 : step;
+                    if (!sized) return full;
+                    return sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * thicknessShare(sizeLevel);
+                };
+                const width = extent(columnLeaf.size, !!xField), height = extent(rowLeaf.size, !!yField);
+                bar(x - width / 2, y - height / 2, width, height, color, extra);
+                if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
             } else if (spec.mark === 'bar') {
                 if (!Number.isFinite(mark.start) || !Number.isFinite(mark.end)) continue;
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
