@@ -3,7 +3,7 @@ import type {} from './native-renderer.fixture';
 
 /**
  * Keep the in-flight list reachable while the editor unmounts and replaces
- * renderers. Chromium can otherwise collect the promise during evaluation.
+ * renderers. Chromium CI has reported a collected promise in this test.
  * An object handle retains the original request without starting it twice.
  */
 export async function exportChartList(page: Page) {
