@@ -1055,13 +1055,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const legendX = roomy ? bodyRight : left + columns.size - viewport.x;
     const visible = frame.right > 0 && legendX < viewport.width && legendX + frame.right > 0;
     if (visible) {
-        const x = legendX, inner = frame.right - 24;
         const scroll = Math.min(viewport.y, Math.max(0, model.legendHeight - viewport.height));
-        rect('legend', x, 0, Math.max(frame.right, viewport.width - x), viewport.height, ink.paper);
-        rect('legend', x, 0, 1, Math.min(viewport.height, model.height), ink.line);
-        const first = lowerBound(model.legends.length, i => model.legends[i].offset + model.legends[i].height <= scroll);
+        rect('legend', legendX, 0, Math.max(frame.right, viewport.width - legendX), viewport.height, ink.paper);
+        rect('legend', legendX, 0, 1, Math.min(viewport.height, model.height), ink.line);
+        // The viewport scrolls through one sorted column. Exports visit every
+        // block, with vertical offsets restarting in each new column.
+        const first = scroll ? lowerBound(model.legends.length, i => model.legends[i].offset + model.legends[i].height <= scroll) : 0;
         for (let b = first; b < model.legends.length; b++) {
             const block = model.legends[b];
+            const x = legendX + (block.column?.left ?? 0), inner = (block.column?.width ?? frame.right) - 24;
             const pointLegend = block.mark ? block.mark === 'point' : spec.mark === 'point' || !!pointView;
             const y = block.offset - scroll;
             if (y >= viewport.height) break;
