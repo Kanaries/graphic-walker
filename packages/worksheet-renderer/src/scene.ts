@@ -54,6 +54,8 @@ const dimmed = 0.25;
 function slice(radius: number, start: number, end: number): string {
     const point = (share: number) => `${(Math.sin(share * 2 * Math.PI) * radius).toFixed(2)},${(-Math.cos(share * 2 * Math.PI) * radius).toFixed(2)}`;
     const arc = (to: number, large: boolean) => `A${radius},${radius} 0 ${large ? 1 : 0} 1 ${point(to)}`;
+    // Keep zero-angle categories in the scene without painting a radial stroke.
+    if (start === end) return 'M0,0Z';
     // A whole disc cannot be one arc, because its start and end coincide.
     if (end - start > 1 - 1e-9) return `M${point(0)}${arc(.5, false)}${arc(1, false)}Z`;
     return `M0,0L${point(start)}${arc(end, end - start > .5)}Z`;
@@ -311,7 +313,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (spec.mark === 'arc') {
                 if (!Number.isFinite(mark.start)) continue;
                 const radius = Math.max(4, Math.min(columnLeaf.size, rowLeaf.size) / 2 - 10);
-                const share = `${words.share}: ${format.share(mark.end - mark.start)}`;
+                const shareLabel = mark.magnitudeTotal === undefined ? words.share
+                    : `${words.magnitudeShare ?? words.share} (${format.number(mark.magnitudeTotal)})`;
+                const share = `${shareLabel}: ${mark.magnitudeTotal === 0 ? '—' : format.share(mark.end - mark.start)}`;
                 items.push({ kind: 'shape', layer: 'body', x, y, path: slice(radius, mark.start, mark.end), fill: color, stroke: ink.paper, strokeWidth: 1, ...extra, tooltip: `${extra.tooltip}\n${share}` });
                 // Inside the slice, where it is wide enough to hold the text.
                 const middle = (mark.start + mark.end) * Math.PI;
