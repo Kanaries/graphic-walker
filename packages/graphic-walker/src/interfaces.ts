@@ -463,6 +463,8 @@ export interface IVisualLayout {
      * @default "native"
      */
     renderer?: 'vega-lite' | 'observable-plot' | 'native';
+    /** Give each combination of dimensions on Details its own native line, area or trail. */
+    splitPathsByDetails?: boolean;
 }
 
 export interface IVisualConfigNew {

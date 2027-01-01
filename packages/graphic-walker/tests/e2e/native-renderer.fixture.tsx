@@ -15,6 +15,7 @@ export interface ChartRequest {
     columns?: string[];
     color?: string[];
     sizeFields?: string[];
+    details?: string[];
     opacity?: string[];
     theta?: string[];
     radius?: string[];
@@ -184,7 +185,7 @@ function chartOf(request: ChartRequest, index: number): IChart {
             filters: params.get('iso-offsets') === 'filter'
                 ? [{ ...byId.get('Recorded')!, rule: { type: 'temporal range', offset: 120, value: [isoInstant, isoInstant] } }]
                 : params.has('nested-members') || params.has('cache-members') ? [{ ...dimensions[0], rule: null }] : [],
-            color: pick(request.color), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
+            color: pick(request.color), details: pick(request.details), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, ...(boardDates && { timezoneDisplayOffset: 480 }), defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.

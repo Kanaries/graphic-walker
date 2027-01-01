@@ -1,5 +1,6 @@
 {
     "config": {
+        "split_paths_by_details": "詳細ごとにパスを分割",
         "scheme": "スキーム",
         "primary_color": "プライマリカラー",
         "color_palette": "カラーパレット",
