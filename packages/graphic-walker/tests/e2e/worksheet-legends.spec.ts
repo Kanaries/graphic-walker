@@ -6,7 +6,7 @@ async function open(page: Page, width: number, overrides: Partial<ChartRequest> 
     await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
     await page.evaluate(options => window.gw.load([options]), {
         name: 'Legend test', renderer: 'native', geom: 'point', columns: ['Sales'], rows: ['Cost'],
-        color: ['Category'], shape: ['Region'], size: ['Lat'], chartSize: { mode: 'fixed', width, height: 400 }, ...overrides,
+        color: ['Category'], shape: ['Region'], sizeFields: ['Lat'], size: { mode: 'fixed', width, height: 400 }, ...overrides,
     } as ChartRequest);
     await expect(page.getByTestId('worksheet-status')).toContainText('18 marks');
     await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
@@ -100,7 +100,7 @@ test('the full legend counts toward the image limits even when the marks fit', a
 });
 
 test('legend shortcuts distinguish the same field on four channels', async ({ page }) => {
-    await open(page, 360, { shape: ['Category'], size: ['Category'], opacity: ['Category'] });
+    await open(page, 360, { shape: ['Category'], sizeFields: ['Category'], opacity: ['Category'] });
     const nav = page.getByRole('group', { name: 'Worksheet legends' });
     const host = page.getByTestId('worksheet-scroll');
     let previous = -1;

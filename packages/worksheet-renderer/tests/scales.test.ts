@@ -308,3 +308,14 @@ test('one negative log facet can share the sheet with a positive log facet and s
     assert.equal(marks(fullScene(zoomed).items).length, 6);
     assert.deepEqual(zoomed.panes[1].yDomain, [1, 1000]);
 });
+
+test('unclipped timestamp bars preserve the themed ends at fractional pixel positions', async () => {
+    const spec: WorksheetSpec = {
+        ...base, instances: { ...instances, date: { id: 'date', field: 'date', label: 'Date', display: 'continuous', scale: 'time' } },
+        rows: field('sum'), columns: field('date'), mark: 'bar', pane: { width: 800 },
+    };
+    const data = Array.from({ length: 365 }, (_, i) => ({ date: i * 86400000, value: i + 1 }));
+    const { items } = await build(spec, data, { ...lightTheme, barRadius: 4 });
+    assert.equal(marks(items).length, data.length);
+    for (const bar of marks(items)) assert.deepEqual(bar.radius, [4, 4, 0, 0]);
+});

@@ -1,5 +1,5 @@
 import type { ComponentType, Ref } from 'react';
-import type { IChannelScales, IChart, IComputationFunction, IRenderStatus, IViewField } from '../interfaces';
+import type { IChannelScales, IChart, IChartExportResult, IComputationFunction, IRenderStatus, IViewField } from '../interfaces';
 
 /**
  * What the editor hands to the native worksheet renderer: the chart as stored, every
@@ -50,6 +50,13 @@ export interface NativeRendererHandle {
     exportSVG(): Promise<string>;
     /** The whole chart as a PNG data URL. */
     exportPNG(): Promise<string>;
+    /** Repeated views and the complete sheet. Custom renderers may provide just the whole chart. */
+    exportGrid?(mode: IChartExportResult['mode']): Promise<{
+        nRows: number;
+        nCols: number;
+        combinedData: string;
+        charts: Pick<IChartExportResult['charts'][number], 'rowIndex' | 'colIndex' | 'width' | 'height' | 'data'>[];
+    }>;
     /** The records behind the marks as comma-separated text with a header line. */
     exportCSV(): string;
     /** Size of the whole chart in CSS px. */
@@ -97,6 +104,8 @@ export interface NativeRendererColors {
 export interface NativeUnsupported {
     /** For the person looking at the chart. It names the field, calculation or mark type in the way. */
     reason: string;
+    /** Optional translation key and original field names. Custom renderers can supply only reason. */
+    message?: { key: string; values?: Record<string, string> };
     /** The chart has nothing on its shelves to draw yet. That is not a fault, and the chart area stays blank. */
     empty?: boolean;
 }

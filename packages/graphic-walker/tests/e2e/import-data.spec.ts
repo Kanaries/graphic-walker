@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import legacy from '../fixtures/spec-compat/stoinfo-old.input.json';
 
 const CSV = [
     'zip,amount,day,when,year,score,note',
@@ -21,6 +22,32 @@ async function upload(page: Page, name = 'sales.csv', text = CSV): Promise<Locat
 // The first cell of a row is its number.
 const column = (dialog: Locator, index: number) => dialog.locator(`tbody tr td:nth-child(${index + 2})`);
 const typeOf = (dialog: Locator, index: number) => dialog.getByTestId('data-table-semantic-type').nth(index);
+
+test('a legacy notebook with charts only on the second dataset opens and switches both ways', async ({ page }) => {
+    const notebook = {
+        ...legacy,
+        datasets: [
+            { id: 'meta-city', name: 'Cities', dsId: 'cities', rawFields: [{ fid: 'city', name: 'City', semanticType: 'nominal', analyticType: 'dimension' }] },
+            ...legacy.datasets,
+        ],
+        dataSources: [{ id: 'cities', data: [{ city: 'Paris' }] }, ...legacy.dataSources],
+    };
+    await page.goto('/tests/e2e/import-data.html');
+    await page.locator('input[type=file]').setInputFiles({ name: 'notebook.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(notebook)) });
+    const chart = () => page.evaluate(() => {
+        const current = window.imported?.store()?.vizList[0];
+        return current && { visId: current.visId, field: current.encodings.dimensions[0]?.fid };
+    });
+    await expect.poll(async () => (await chart())?.field).toBe('city');
+    const placeholderId = (await chart())!.visId;
+    await page.getByRole('combobox').filter({ hasText: 'Cities' }).click();
+    await page.getByRole('option', { name: 'Sales Dataset' }).click();
+    await expect.poll(async () => (await chart())?.visId).toBe('gw-old-app-chart');
+    await expect(page.getByTestId('worksheet-scroll')).toBeVisible();
+    await page.getByRole('combobox').filter({ hasText: 'Sales Dataset' }).click();
+    await page.getByRole('option', { name: 'Cities' }).click();
+    await expect.poll(async () => (await chart())?.visId).toBe(placeholderId);
+});
 
 test('a file is read without inventing or losing values', async ({ page }) => {
     const dialog = await upload(page);

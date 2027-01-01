@@ -5,12 +5,13 @@ const AppRootContext = createContext<ForwardedRef<IGWHandlerInsider>>(null);
 
 export const useAppRootContext = (): RefObject<IGWHandlerInsider | null> => {
     const context = useContext(AppRootContext);
+    // A standalone preview can have no host. Keep its fallback stable so an
+    // ordinary rerender does not clear status and tear down export handlers.
+    const detached = React.useRef<IGWHandlerInsider>(null);
     if (context && 'current' in context) {
         return context;
     }
-    return {
-        current: null,
-    };
+    return detached;
 };
 
 const AppRoot = forwardRef<IGWHandlerInsider, { children: any }>(({ children }, ref) => {

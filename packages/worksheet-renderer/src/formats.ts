@@ -5,6 +5,7 @@ export const englishLegend = {
 /** The words the sheet writes itself. A host replaces them to match its language. */
 export interface Words {
     share: string;
+    magnitudeShare?: string;
     stackedBy: (value: string, position: string) => string;
     recordValue: (field: string) => string;
     stackTotal: string;
@@ -30,22 +31,28 @@ export interface Formats {
     locale?: string;
     /** A number in full: tooltips, labels and cells. */
     number?: (value: number) => string;
+    /** A number in a tooltip. Follows `number` when supplied, else keeps 12 significant digits or two decimals for large values. */
+    tooltipNumber?: (value: number) => string;
     /** A number on an axis or at the end of a legend. Follows `number` when that is given, else it is abbreviated. */
     tick?: (value: number) => string;
     /** A share between 0 and 1: the axis and tooltips of a normalized stack, the tooltip of a pie slice. */
     share?: (value: number) => string;
     /**
-     * A moment, as milliseconds to be read in UTC: tooltips and labels of a time field, and the
-     * members of a discrete time field that has no unit. Ticks of a time axis pick their own
-     * format by the spacing between them and are not affected.
+     * A moment, as milliseconds to be read in UTC: tooltips, labels and discrete time members.
+     * Applies to every drill level. Leave unset for separate calendar period names.
+     * An ISO year is represented by January 4 so Gregorian and ISO years agree.
+     * Ticks of a time axis pick their own format unless `timeTicks` is enabled.
      */
     time?: (ms: number) => string;
+    /** Apply the custom time formatter to calendar ticks as well. */
+    timeTicks?: boolean;
     words?: Partial<Words>;
 }
 /** Formats with nothing left out. */
 export interface Format {
     locale: string;
     number: (value: number) => string;
+    tooltipNumber: (value: number) => string;
     tick: (value: number) => string;
     /**
      * The ticks of one axis, or the steps of one legend, written so that they can be told apart. The standard
@@ -54,14 +61,15 @@ export interface Format {
      */
     ticks: (values: number[]) => string[];
     share: (value: number) => string;
-    time: (ms: number) => string;
+    time: (ms: number, period?: string) => string;
+    timeTicks: boolean;
     /** Parts of a date for the ticks of a time axis, in UTC. */
     date: Record<'year' | 'month' | 'monthYear' | 'day' | 'time' | 'seconds', (ms: number) => string>;
     words: Words;
 }
 export const englishWords: Words = {
     stackedBy: (value, position) => `Stacked ${value} by ${position}`, recordValue: field => `${field} (record)`, stackTotal: 'Sum of records at this position',
-    share: 'Share', upperWhisker: 'Upper whisker', upperQuartile: 'Upper quartile', median: 'Median', lowerQuartile: 'Lower quartile', lowerWhisker: 'Lower whisker',
+    share: 'Share', magnitudeShare: 'Share of absolute total', upperWhisker: 'Upper whisker', upperQuartile: 'Upper quartile', median: 'Median', lowerQuartile: 'Lower quartile', lowerWhisker: 'Lower whisker',
     records: 'Records', low: 'Low', high: 'High', missing: '(null)', more: count => `+${count} more`, empty: 'No data matches these filters.',
 };
 const day = 86_400_000;
@@ -90,6 +98,9 @@ function build(formats: Formats): Format {
     // Two decimals say little about a number below one, such as a ratio of 0.0342, so those keep three digits that count.
     const small = new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 });
     const number = safe(formats.number, (value: number) => (value !== 0 && Math.abs(value) < 1 ? small : plain).format(value));
+    const precise = new Intl.NumberFormat(locale, { maximumSignificantDigits: 12 });
+    // Eleven or more integer digits would leave less than two decimals under the significant-digit limit.
+    const tooltipNumber = safe(formats.tooltipNumber ?? formats.number, (value: number) => (Math.abs(value) >= 1e10 ? plain : precise).format(value));
     const tick = safe(formats.tick, formats.number ? number : (value: number) => compact.format(value));
     const finer: Intl.NumberFormat[] = [];
     const ticks = (values: number[]) => {
@@ -105,11 +116,19 @@ function build(formats: Formats): Format {
     return {
         locale,
         number,
+        tooltipNumber,
         tick,
         ticks,
         share: safe(formats.share, (value: number) => percent.format(value)),
         // The day, with the time of day unless it is midnight.
-        time: safe(formats.time, (ms: number) => Number.isFinite(ms) ? (ms % day === 0 ? date : dateTime)(ms) : ''),
+        time(ms, period) {
+            if (!Number.isFinite(ms)) return '';
+            if (formats.time) {
+                try { return String(formats.time(ms)); } catch { /* use the default period or date below */ }
+            }
+            return period ?? (ms % day === 0 ? date : dateTime)(ms);
+        },
+        timeTicks: Boolean(formats.time && formats.timeTicks),
         date: {
             year: part({ year: 'numeric' }), month: part({ month: 'short' }), monthYear: part({ month: 'short', year: 'numeric' }), day: part({ month: 'short', day: 'numeric' }),
             time: part({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }), seconds: part({ hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }),

@@ -67,7 +67,8 @@ export async function getMemoryProvider(): Promise<IDataSourceProvider> {
         database: db,
         connection: await db.connect(),
         compileQuery: (tableName, query) => compileWorkflowToSQL(parser_dsl_with_table, tableName, query),
-        createInitialSpecs: (meta) => JSON.stringify([exportFullRaw(fromFields(meta, 'Chart 1'))]),
+        // Leave the initial chart's renderer out of the saved JSON until the editor applies its host default.
+        createInitialSpecs: (meta) => JSON.stringify([exportFullRaw(fromFields(meta, 'Chart 1', { layout: { renderer: undefined } }))]),
         eventTypes: IDataSourceEventType,
     });
 }

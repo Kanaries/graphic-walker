@@ -1,5 +1,5 @@
 export * from './types';
-export { compileAxis, compileWorksheet, executePlan } from './compiler';
+export { compileAxis, compileWorksheet, executePlan, WorksheetValidationError } from './compiler';
 export { metrics, setTextMeasure, tickScale } from './layout';
 export { buildModel } from './model';
 export type { Zoom } from './model';
@@ -13,5 +13,7 @@ export type { Layer, Primitive, Scene, SceneState, Viewport } from './scene';
 export { sceneToPNG, sceneToSVG } from './vegaBackend';
 export { resultTables, tableToCSV } from './export';
 export type { ResultTable } from './export';
+export { WorksheetExportError } from './imageExport';
+export type { WorksheetImageGrid } from './imageExport';
 export { Worksheet } from './Worksheet';
 export type { WorksheetHandle, WorksheetProps, WorksheetStatus } from './Worksheet';
