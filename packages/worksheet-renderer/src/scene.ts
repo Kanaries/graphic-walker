@@ -598,8 +598,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         drawYAxis(local ?? leaf, 'rowHeader', left);
     }
     function drawYAxis(leaf: AxisLeaf, layer: Layer, edge: number) {
-        if (!leaf.scale) return;
-        leaf.scale.ticks.forEach((tick, index) => {
+        // A repeated measure with no finite values has a title but no pane scale.
+        if (!leaf.scale && !(spec.mark === 'boxplot' && leaf.kind === 'continuous')) return;
+        leaf.scale?.ticks.forEach((tick, index) => {
             const y = Math.round(py(leaf, tick));
             if (y < top || y > axisY) return;
             rect(layer, edge - 4, y, 4, 1, ink.line);
@@ -673,10 +674,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         }
     }
     function drawXAxis(leaf: AxisLeaf, layer: Layer, edge: number) {
-        if (!leaf.scale) return;
+        // A repeated measure with no finite values has a title but no pane scale.
+        if (!leaf.scale && !(spec.mark === 'boxplot' && leaf.kind === 'continuous')) return;
         const s0 = sx(leaf.offset), s1 = s0 + leaf.size;
         if (s0 >= left && leaf.offset > 0) rect(layer, s0, edge, 1, frame.bottom, ink.line);
-        leaf.scale.ticks.forEach((tick, index) => {
+        leaf.scale?.ticks.forEach((tick, index) => {
             const x = Math.round(px(leaf, tick));
             if (x < left || x > bodyRight) return;
             const label = tickLabel(leaf, index);
