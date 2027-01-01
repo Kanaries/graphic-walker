@@ -936,13 +936,34 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     function drawYAxis(leaf: AxisLeaf, layer: Layer, edge: number) {
         // A repeated measure with no finite values has a title but no pane scale.
         if (!leaf.scale && !(spec.mark === 'boxplot' && leaf.kind === 'continuous')) return;
+        const y0 = Math.max(sy(leaf.offset), top), y1 = Math.min(sy(leaf.offset + leaf.size), axisY);
+        // A 10px tick can extend 11px above its baseline and 3px below it.
+        // Leave a pixel above the next facet or the frozen strip.
+        const firstBaseline = y0 + 11, lastBaseline = y1 - 4, lineHeight = 14;
+        const labels: { y: number; baseline: number; value: string }[] = [];
         leaf.scale?.ticks.forEach((tick, index) => {
             const y = Math.round(py(leaf, tick));
             if (y < top || y > axisY) return;
             rect(layer, edge - 4, y, 4, 1, ink.line);
-            text(layer, edge - 7, y + 3.5, tickLabel(leaf, index), { align: 'right', fontSize: 10, fill: ink.muted });
+            const value = tickLabel(leaf, index);
+            if (!value || lastBaseline < firstBaseline) return;
+            labels.push({ y, baseline: Math.max(firstBaseline, Math.min(y + 3.5, lastBaseline)), value });
         });
-        const y0 = Math.max(sy(leaf.offset), top), y1 = Math.min(sy(leaf.offset + leaf.size), axisY);
+        // Clamping the ends can bring neighbours together, particularly on
+        // a non-linear scale. Keep both ends if they fit in the visible part.
+        labels.sort((a, b) => b.y - a.y);
+        const bottom = labels[0], upper = labels[labels.length - 1];
+        const reserveTop = bottom && bottom.y - upper.y >= lineHeight && lastBaseline - firstBaseline >= lineHeight;
+        if (reserveTop) {
+            upper.baseline = Math.min(upper.baseline, lastBaseline - lineHeight);
+            bottom.baseline = Math.max(bottom.baseline, firstBaseline + lineHeight);
+        }
+        let free = Infinity;
+        for (const label of labels) {
+            if (label.baseline > free || (reserveTop && label !== upper && label.baseline - lineHeight < upper.baseline)) continue;
+            text(layer, edge - 7, label.baseline, label.value, { align: 'right', fontSize: 10, fill: ink.muted });
+            free = label.baseline - lineHeight;
+        }
         const yField = leaf.branch.position!;
         const title = stackPositions?.every(x => isRawNumericBar(spec.mark, x, yField))
             ? words.stackedBy(yField.label, [...new Set(stackPositions.map(x => x!.label))].join(', ')) : yField.label;
