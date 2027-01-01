@@ -291,7 +291,7 @@ const ExplainData: React.FC<{
     // and omit absent keys so an ungrouped series stays an empty selection.
     const selectedMark = useMemo(() => {
         const values = Object.entries(toJS(selectedMarkObject)).filter(([, value]) => value !== undefined);
-        return Object.fromEntries(values) as IExplainContext['selectedMark'];
+        return Object.fromEntries(values);
     }, [selectedMarkObject]);
 
     const vegaConfig = useMemo<VegaGlobalConfig>(() => {

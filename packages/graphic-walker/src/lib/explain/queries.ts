@@ -203,15 +203,18 @@ export function marksWithMeasuresQuery(ctx: IExplainContext, target: IViewField,
     return assemble(ctx, viewStep);
 }
 
+/** Backends may return grouped numbers as strings. Keep other member types and subsecond dates distinct. */
+export function markMemberKey(value: unknown): string {
+    return stableStringify(typeof value === 'number' ? String(value) : value);
+}
+
 /** does this aggregated row belong to the selected mark? */
 export function isMarkRow(row: IRow, ctx: IExplainContext): boolean {
     return ctx.viewDimensions.every((d) => {
         const expected = ctx.selectedMark[d.fid];
         if (expected === undefined) return true;
         const actual = row[d.fid];
-        // grouped values may come back as numbers vs strings depending on the
-        // computation backend; compare loosely via string form
-        return actual === expected || String(actual) === String(expected);
+        return actual === expected || markMemberKey(actual) === markMemberKey(expected);
     });
 }
 

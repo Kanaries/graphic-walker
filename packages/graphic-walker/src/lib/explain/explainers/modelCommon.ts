@@ -1,7 +1,7 @@
 import type { IDataQueryPayload, IRow, IViewField } from '../../../interfaces';
 import { COUNT_FIELD_ID } from '../../../constants';
 import { getMeaAggKey, isNotEmpty } from '../../../utils';
-import { EXPLAIN_COUNT_KEY, isMarkRow, marksWithMeasuresQuery, numberOrNull } from '../queries';
+import { EXPLAIN_COUNT_KEY, isMarkRow, markMemberKey, marksWithMeasuresQuery, numberOrNull } from '../queries';
 import { fitRidge, looCvR2, mulberry32, permutationPValue, predictRidge, selectLambda, shuffled, standardize } from '../stats/ridge';
 import { GROUP_COLOR_SCALE, GROUP_CONTEXT, GROUP_SELECTED, LEGEND_BOTTOM } from '../vizTheme';
 import type { IExplainContext, IExplanationStrength } from '../types';
@@ -53,7 +53,7 @@ export interface IMarksTable {
 
 /** identifies a mark across the result sets of different queries */
 export function markKeyOf(row: IRow, ctx: IExplainContext): string {
-    return JSON.stringify(ctx.viewDimensions.map((d) => (isNotEmpty(row[d.fid]) ? String(row[d.fid]) : null)));
+    return JSON.stringify(ctx.viewDimensions.map((d) => (isNotEmpty(row[d.fid]) ? markMemberKey(row[d.fid]) : null)));
 }
 
 /**
