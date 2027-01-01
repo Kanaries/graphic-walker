@@ -86,12 +86,18 @@ test.each(['bar', 'boxplot'] as const)('an aggregate expression typed as a dimen
 });
 
 test.each([['auto', 'shape'], ['rect', 'shape'], ['area', 'size'], ['arc', 'size']] as const)(
-    '%s does not require a key from its ignored %s channel', async (geom, shelf) => {
+    '%s keeps the group identified by the retained %s channel under an aggregate filter', async (geom, shelf) => {
         const c = chart({ ...base, [shelf]: [region], ...(geom === 'arc' ? { rows: [], theta: [sales] } : {}) }, { geoms: [geom] });
-        const [{ plan, host }] = await selections(c, orders);
-        if (plan.kind !== 'rows') throw Error(plan.kind);
-        expect(await plan.computation({ workflow: [] })).toEqual(orders);
-        expect(host).toHaveBeenCalledTimes(1);
+        for (const columnar of [false, true]) {
+            const marks = await selections(c, orders, columnar);
+            // North fails the filter. Neither of the remaining marks may include the other's rows.
+            expect(marks.map(mark => mark.fields.region).sort()).toEqual(['East', 'West']);
+            for (const { fields, plan, host } of marks) {
+                if (plan.kind !== 'rows') throw Error(plan.kind);
+                expect(await plan.computation({ workflow: [] })).toEqual(orders.filter(row => row.region === fields.region));
+                expect(host).toHaveBeenCalledTimes(1);
+            }
+        }
     }
 );
 

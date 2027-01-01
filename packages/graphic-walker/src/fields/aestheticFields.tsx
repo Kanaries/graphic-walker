@@ -25,11 +25,12 @@ const AestheticFields: React.FC = (props) => {
     const { config, layout, currentEncodings } = vizStore;
     const { geoms } = config;
     const terminals = (shelf: IViewField[]) => {
-        const measures = shelf.filter(field => field.analyticType === 'measure');
-        return measures.length ? measures : shelf.slice(-1);
+        const active = config.defaultAggregated ? shelf : shelf.filter(field => field.aggName !== 'expr');
+        const measures = active.filter(field => field.analyticType === 'measure');
+        return measures.length ? measures : active.slice(-1);
     };
     const canSplit = (layout.renderer ?? 'native') === 'native' &&
-        currentEncodings.details.some(f => f.analyticType === 'dimension' && f.fid !== MEA_KEY_ID) &&
+        currentEncodings.details.some(f => f.analyticType === 'dimension' && f.fid !== MEA_KEY_ID && f.aggName !== 'expr') &&
         (['area', 'line', 'trail'].includes(geoms[0]) || (geoms[0] === 'auto' &&
             terminals(currentEncodings.columns).some(x => terminals(currentEncodings.rows).some(y =>
                 autoMark([x.semanticType, y.semanticType], config.defaultAggregated) === 'line'))));
