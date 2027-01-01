@@ -100,6 +100,7 @@ export function markQuery(model: WorksheetModel, selection: Selection): MarkQuer
         box: {
             ...coordinates(resultKey),
             temporal: value.scale === 'time',
+            ...(value.scale === 'time' && { timeOffset: value.timeOffset }),
             dimensions: groups.filter(f => !f.aggregate && f.field !== fold?.key).map(f => f.field),
             ...(folded && { folded }),
         },

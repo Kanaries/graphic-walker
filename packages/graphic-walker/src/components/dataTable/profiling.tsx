@@ -4,6 +4,7 @@ import { format } from 'd3-format';
 import type { IAnalyticType, IComputationFunction, IFilterRule, ISemanticType } from '../../interfaces';
 import { profileNonmialField, profileQuantitativeField, wrapComputationWithTag, type IQuantitativeProfileBin } from '../../computation';
 import { _unstable_encodeRuleValue, cn, formatDate, isNotEmpty } from '../../utils';
+import { timeInput } from '@kanaries/worksheet-renderer';
 import { parsedOffsetDate } from '../../lib/op/offset';
 
 export interface FieldProfilingProps {
@@ -388,7 +389,7 @@ function FieldProfilingElement(
         case 'ordinal':
             return <NominalProfiling {...fieldProps} />;
         case 'temporal': {
-            const formatter = (date: string | number) => formatDate(parsedOffsetDate(displayOffset, offset)(date));
+            const formatter = (date: string | number) => formatDate(parsedOffsetDate(displayOffset, offset)(timeInput(date)));
             // temporal filters are edited as ranges, so picking single dates from the profile is not offered
             return <NominalProfiling {...fieldProps} onToggleValue={undefined} valueRenderer={formatter} />;
         }

@@ -1,3 +1,4 @@
+import { timeInput } from '@kanaries/worksheet-renderer';
 import { themeContext } from '../../store/theme';
 import type { ITableSpecProps } from '../../interfaces';
 import React, { useMemo, useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle, ForwardedRef } from 'react';
@@ -109,7 +110,7 @@ function useFilters(metas: IMutField[], valueVersions?: Record<string, number>) 
 function fieldValue(props: { field: IMutField; item: IRow; displayOffset?: number }) {
     const { field, item } = props;
     if (field.semanticType === 'temporal') {
-        return formatDate(parsedOffsetDate(props.displayOffset, field.offset)(item[field.fid]));
+        return formatDate(parsedOffsetDate(props.displayOffset, field.offset)(timeInput(item[field.fid])));
     }
     return `${item[field.fid]}`;
 }
