@@ -186,7 +186,7 @@ export interface QueryPayload {
     /** Number of result rows to return, counted after every step. */
     limit?: number;
 }
-/** 'raw' returns the listed fields of every source row, duplicates included. Raw numeric bars and unaggregated box plots need every observation. */
+/** 'raw' returns the listed fields of every source row, duplicates included. Unaggregated intervals and box plots need every observation. */
 export type ViewQuery =
     | { op: 'aggregate'; groupBy: string[]; measures: { field: string; agg: Aggregate; asFieldKey: string }[] }
     | { op: 'raw'; fields: string[] };
@@ -235,7 +235,7 @@ export interface AxisScale {
     ticks: number[];
     /** Tick labels when they are not plain numbers, as on a time axis. */
     labels?: string[];
-    /** Smallest gap between continuous bar or box positions, in scale units for boxes and domain units for bars. */
+    /** Minimum data gap for continuous bars, or mean projected gap for continuous boxes. */
     step?: number;
     /** Names the range this axis shows. Every leaf that shares the range has the same key; a zoom is stored under it. */
     key?: string;
