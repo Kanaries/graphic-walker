@@ -114,17 +114,19 @@ describe('Vega path selections', () => {
         expect(point).not.toHaveProperty('__gw_path_row_');
     });
 
-    test('Shift toggles keep the path associated with the first remaining Vega tuple', () => {
+    test.each([false, true])('Shift toggles keep the first remaining path when the second path is imputed: %s', imputed => {
         const select = pathSelection(['id'], { id: 'orders.name' });
-        const a = { values: [undefined] };
-        const b = { values: ['B'] };
+        const a = { unit: 'left', values: [undefined] };
+        const b = { unit: 'right', values: [imputed ? undefined : 'B'] };
         const first = [{ datum: { _impute: true } }, { datum: { id: 'A' } }];
-        const second = [{ datum: { id: 'B' } }];
+        const second = [...(imputed ? [{ datum: { _impute: true } }] : []), { datum: { id: 'B' } }];
         const initial = select([a], first[0].datum, first);
         expect(initial?.member).toEqual({ 'orders.name': 'A' });
         expect(select([a, b], second[0].datum, second)).toBe(initial);
         expect(select([a], second[0].datum, second)).toBe(initial);
-        expect(select([b], first[0].datum, first)?.items).toBe(second);
+        const remaining = select([b], first[0].datum, first);
+        expect(remaining?.items).toBe(second);
+        expect(remaining?.member).toEqual(imputed ? { 'orders.name': 'B' } : undefined);
         expect(select([{ values: ['C'] }], first[0].datum, first)).toBeUndefined();
     });
 });
