@@ -70,9 +70,10 @@ export interface WorksheetSpec {
     columns: AxisExpr;
     /**
      * Draw all branches from one projection of the source rows. The axes and mark
-     * channels must be unaggregated. Member ordering can still ask for totals.
+     * channels must be unaggregated. A field list sets the preferred column order,
+     * limited to the fields actually drawn. Member ordering can still ask for totals.
      */
-    shareRawRows?: boolean;
+    shareRawRows?: boolean | string[];
     /**
      * point is a hollow circle, circle a filled one, tick a short line across the value axis.
      * area fills from the start of each mark's interval to its end, joined along the other axis.

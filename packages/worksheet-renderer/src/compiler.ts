@@ -102,9 +102,10 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     if (spec.shareRawRows) {
         const fields = [...columns, ...rows].flatMap(branchFields).concat(encodings);
         if (fields.some(f => f.aggregate)) throw new Error('Shared source rows require unaggregated axes and mark channels.');
-        // Match the editor's raw table: dimensions first, then measures, in shelf order.
         const ordered = [...fields.filter(f => f.display === 'discrete'), ...fields.filter(f => f.display === 'continuous')];
-        const groupBy = [...new Set(ordered.map(f => f.field))];
+        const active = new Set(ordered.map(f => f.field));
+        const preferred = Array.isArray(spec.shareRawRows) ? spec.shareRawRows.filter(field => active.has(field)) : [];
+        const groupBy = [...new Set([...preferred, ...active])];
         shared = { id: 'raw:' + JSON.stringify(groupBy), groupBy, measures: [], raw: true, payload: { workflow: [] } };
         tasks.set(shared.id, shared);
     }

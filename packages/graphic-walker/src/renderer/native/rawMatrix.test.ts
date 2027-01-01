@@ -79,3 +79,21 @@ test('aggregated matrices still group before rendering the same four panes', asy
     expect(model.panes.map((pane) => pane.marks.length)).toEqual([2, 2, 2, 2]);
     expect(csv).toEqual(['Cat,sum(Profit),sum(Sales),sum(Cost),sum(Weight)\nA,23,30,7,15\n"B, ""large""",5,6,1,4']);
 });
+
+test.each(['quantitative', 'temporal'] as const)('a continuous %s dimension precedes raw measures in the shared table', async semanticType => {
+    const rank = { ...dim('Rank'), semanticType, offset: 0 };
+    const axes = semanticType === 'temporal' ? { columns: [rank], rows: [sales, cost] } : { rows: [rank], columns: [sales, cost] };
+    const c = chart({ ...axes, color: [cat] }, { geoms: ['point'], defaultAggregated: false });
+    const { sent, csv } = await drawn(c, data.map((r, i) => ({ ...r, Rank: semanticType === 'temporal' ? '2024-01-01' : i })));
+    expect(sent[0].workflow).toEqual(chartToQuery(c).workflow);
+    expect(csv[0].split('\n')[0]).toBe('Rank,Cat,Sales,Cost');
+});
+
+test('a repeated raw box plot keeps its separate sample statistics and exports one row per observation', async () => {
+    const c = chart({ columns: [cat], rows: [sales, cost] }, { geoms: ['boxplot'], defaultAggregated: false });
+    const { model, sent, csv } = await drawn(c, data);
+    expect(sent).toHaveLength(1);
+    expect(csv).toHaveLength(1);
+    expect(csv[0].split('\n')).toHaveLength(5);
+    expect(model.panes.flatMap(pane => pane.marks).filter(mark => mark.record.Cat === 'A').map(m => m.box?.median)).toEqual([10, 2]);
+});
