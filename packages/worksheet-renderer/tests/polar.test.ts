@@ -40,6 +40,17 @@ test('two numeric polar channels start at zero even with tied radii and preserve
     assert.deepEqual(focus.items.filter(p => p.selection).map(p => p.opacity), [.25, undefined, .25]);
 });
 
+test('nonlinear scales paint smaller discs last but keep the default order for two measures', async () => {
+    const data = [5, 9, 22].map((cost, i) => ({ category: 'ABC'[i], value: cost + 1, cost }));
+    for (const type of ['sqrt', 'pow', 'log', 'symlog'] as const) {
+        const scales = { radius: { type, min: type === 'log' ? 1 : 0 } };
+        const discs = await model({ ...arc, angle: undefined, scales }, data);
+        assert.deepEqual(slices(discs).map(p => p.selection!.values.cost), [22, 9, 5]);
+        const sectors = await model({ ...arc, scales }, data);
+        assert.deepEqual(slices(sectors).map(p => p.selection!.values.cost), [5, 9, 22]);
+    }
+});
+
 test('categorical radii stack angles per ring using the largest stack as their shared domain', async () => {
     const spec = { ...arc, radius: 'region' };
     const m = await model(spec, records.map((r, i) => ({ ...r, region: i === 2 ? 'West' : 'East', value: i === 2 ? 5 : r.value })));

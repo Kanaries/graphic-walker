@@ -207,7 +207,9 @@ export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: Workshee
             } else quantities(marks, channel, spec, place);
         }
     }
-    if (spec.stack === false && channels.some(c => c.field && !positionedAngle(c.field))) {
+    // A nonlinear radius disables stacking even on the default setting.
+    // Keep the original paint order for two measures unless stacking was explicitly turned off.
+    if ((!angle || spec.stack === false) && channels.some(c => c.field && !c.stack && !positionedAngle(c.field))) {
         orderOverlaps(spec, panes, channels, rows, columns);
     }
 }
