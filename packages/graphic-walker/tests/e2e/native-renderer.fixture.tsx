@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client';
 // Use the published entry point, without manually importing or registering a renderer.
 import { GraphicRenderer, GraphicWalker, PureRenderer, getComputation, type VizSpecStore } from '@kanaries/graphic-walker';
 import type { IReactVegaHandler } from '../../src/vis/react-vega';
-import { emptyEncodings, emptyVisualConfig, emptyVisualLayout } from '../../src/utils/save';
-import type { IChart, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
+import { emptyEncodings, emptyVisualConfig, emptyVisualLayout, initVisualConfig } from '../../src/utils/save';
+import type { IChart, IVisSpec, IChartExportResult, IDataQueryPayload, IGWHandler, IRow, IViewField } from '../../src/interfaces';
 
 /** Production-package editor with a controlled data source. */
 export interface ChartRequest {
@@ -90,11 +90,11 @@ const local = getComputation(params.has('no-data') ? [] : data);
 const queries: IDataQueryPayload[] = [];
 let failing = false;
 let releaseQueries = () => {};
-const gate = params.has('hold') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
+const gate = params.has('hold') || params.has('holdMap') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
 const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
     queries.push(JSON.parse(JSON.stringify(payload)));
-    if (gate) {
+    if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))) {
         const task = gate.then(() => local(payload));
         pending.push(task);
         return task;
@@ -102,6 +102,20 @@ const computation = async (payload: IDataQueryPayload) => {
     if (failing) throw new Error('The data source is offline.');
     return local(payload);
 };
+
+// A local response lets the real chat and history run without an external request.
+const chat = params.get('chat');
+function chatResponse(): IChart | IVisSpec {
+    const response = chartOf({
+        name: 'Sales by region', rows: ['Region'], columns: ['Sales'], geom: 'bar',
+        renderer: chat === 'native' || chat === 'vega-lite' || chat === 'observable-plot' ? chat : undefined,
+    }, 0);
+    const encodings = { ...response.encodings, latitude: [], longitude: [] };
+    if (chat === 'legacy') {
+        return { visId: response.visId, name: response.name, encodings, config: { ...initVisualConfig(), ...response.config } };
+    }
+    return { ...response, encodings };
+}
 
 const storeRef = React.createRef<VizSpecStore>();
 const hostRef = React.createRef<IGWHandler>();
@@ -167,6 +181,7 @@ function mount(defaultRenderer?: IChart['layout']['renderer']) {
                 storeRef={storeRef}
                 fields={params.has('empty') ? [] : [...dimensions, ...measures]}
                 computation={computation}
+                enhanceAPI={chat ? { features: { vlChat: chatResponse } } : undefined}
                 defaultRenderer={defaultRenderer}
                 chart={imported}
                 spec={params.has('spec') ? { position: ['Category', 'Sales'], geomType: ['bar'], aggregate: true } : undefined}
