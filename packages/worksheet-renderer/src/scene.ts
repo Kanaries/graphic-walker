@@ -658,8 +658,8 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const overlapping = xContinuous && yContinuous && !(binX && binY);
             // Keep transparent hit targets behind visible rectangles. The
             // smallest visible bar owns the label and pointer at their overlap.
-            if (paneSize || xContinuous && yContinuous) cellsToPaint.sort((a, b) => {
-                if (overlapping && (a.extra.opacity === 0) !== (b.extra.opacity === 0)) return a.extra.opacity === 0 ? -1 : 1;
+            if (paneSize || paneOpacity || xContinuous && yContinuous) cellsToPaint.sort((a, b) => {
+                if ((a.extra.opacity === 0) !== (b.extra.opacity === 0)) return a.extra.opacity === 0 ? -1 : 1;
                 return b.width * b.height - a.width * a.height;
             });
             const top = new Map<string, Cell>();
@@ -668,7 +668,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             for (const cell of cellsToPaint) {
                 const { x, y, width, height, color, extra, label, labelWidth } = cell;
                 const cut = bar(x - width / 2, y - height / 2, width, height, color, extra);
-                if (!labelField || !cut || (overlapping && extra.opacity === 0)) continue;
+                if (!labelField || !cut || extra.opacity === 0) continue;
                 if (!overlapping) {
                     top.set(`${x}|${y}`, cell);
                     continue;

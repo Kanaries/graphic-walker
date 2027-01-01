@@ -196,3 +196,24 @@ for (const horizontal of [false, true]) {
         }
     });
 }
+
+test('a transparent duplicate cannot claim a date/category, bin/date or bin/bin label or pointer', async () => {
+    const fieldsById: WorksheetSpec['instances'] = {
+        ...instances, ...fields(['group'], { strength: ['strength', 'sum'] }),
+        bin: { id: 'bin', field: 'bin', label: 'Bin', display: 'continuous', scale: 'bin' },
+        bucket: { id: 'bucket', field: 'bucket', label: 'Bucket', display: 'continuous', scale: 'bin' },
+    };
+    for (const [x, y] of [['date', 'group'], ['group', 'date'], ['bin', 'date'], ['bin', 'bucket']]) {
+        const spec: WorksheetSpec = {
+            ...pair, columns: field(x), rows: field(y), instances: fieldsById,
+            detail: ['segment'], opacity: 'strength', scales: { opacity: { range: [0, 1] } },
+        };
+        const data = [1, 0].map((strength, i) => ({
+            date: day, group: 'A', bin: [1, 2], bucket: [3, 4], segment: String(i), strength, value: 2 + i,
+        }));
+        const { bars, labels } = marks(fullScene(await model(spec, data)).items);
+        assert.equal(bars.length, 2, x + '/' + y);
+        assert.equal(bars[0].opacity, 0, x + '/' + y);
+        assert.deepEqual(labels.map(p => p.text), ['2'], x + '/' + y);
+    }
+});
