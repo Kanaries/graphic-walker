@@ -34,10 +34,12 @@ const DataBoard = observer(function DataBoardModal({ hideProfiling }: { hideProf
         return () => { active = false; };
     }, [details, attempt]);
 
+    const markKey = JSON.stringify(selectedMarkObject, (_, value) => typeof value === 'bigint' ? { bigint: String(value) } : value);
+
     function renderDetails() {
         if (details.kind === 'missing') return <p>{t('data_table.incomplete_group')}</p>;
         const table = (compute: typeof computation, index: number) => (
-            <DataTable key={JSON.stringify([selectedMarkObject, index])} hideProfiling={hideProfiling} size={100} computation={compute}
+            <DataTable key={markKey + ':' + index} hideProfiling={hideProfiling} size={100} computation={compute}
                 metas={metas} disableFilter displayOffset={plan.chart.config.timezoneDisplayOffset} />
         );
         if (details.kind === 'rows') return table(details.computation, 0);

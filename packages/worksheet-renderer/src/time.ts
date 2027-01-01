@@ -9,9 +9,9 @@ const validTime = (ms: number) => Math.abs(ms) <= dateLimit ? ms : NaN;
 
 // SQL clients can return epoch milliseconds as bigint or decimal text.
 // Leave short strings (including years and YYYYMMDD) to the calendar parser.
-function timeInput(raw: unknown) {
+export function timeInput(raw: unknown) {
     if (typeof raw === 'bigint') return Number(raw);
-    if (typeof raw !== 'string') return raw;
+    if (typeof raw !== 'string') return typeof raw === 'number' || raw instanceof Date ? raw : null;
     const text = raw.trim();
     return /^[+-]?\d{9,}$/.test(text) ? Number(text) : text;
 }
