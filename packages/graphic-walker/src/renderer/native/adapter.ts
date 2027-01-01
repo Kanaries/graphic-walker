@@ -53,7 +53,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
  *   member when nominal or ordinal, a linear axis when quantitative, a time axis when temporal.
  *
  * Two mark types read the shelves differently. A pie has no axes: every dimension on rows and
- * columns is a header, one pie is drawn per cell, and the measure comes from the angle shelf.
+ * columns is a header, one pie is drawn per cell, and the angle shelf places its slices.
  * A box plot has one axis, its measure, so its dimensions are all headers too.
  */
 export function chartToWorksheet(chart: IChart): AdaptedChart {
@@ -116,9 +116,17 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // timestamp. It is shifted to the display time zone, as the editor's other renderers do, and
         // its members are named after the period.
         const drilled = f.semanticType === 'temporal' && f.computed && f.timeUnit;
-        const stored = f.semanticType === 'temporal' && !f.computed;
+        // A computed timestamp on Angle may also supply Color, Text or a facet.
+        // Give every occurrence the same time metadata for tooltips and labels.
+        const stored = f.semanticType === 'temporal' && (!f.computed || (geom === 'arc' && encodings.theta[0]?.fid === f.fid));
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
+        // A quantitative dimension on angle still groups by its original value,
+        // but the magnitude of that value determines the angular span.
+        if (id === 'angle') {
+            if ((defined.get(f.fid) ?? f).expression?.op === 'bin') return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', scale: 'bin' });
+            if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous' });
+        }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: time ? 'time' : 'linear', zero: false, ...(time ? { timeOffset: time.timeOffset } : {}) });
@@ -163,9 +171,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (typeof columns === 'string') return result({ error: columns });
 
     let color: string | undefined;
-    if (geom === 'boxplot' && encodings.color[0] && isMeasure(encodings.color[0])) {
-        notes.push(`${encodings.color[0].name} on Color is ignored: a box plot takes a dimension there.`);
-    } else if (encodings.color[0]) {
+    if (encodings.color[0]) {
         const made = instance('color', encodings.color[0], 'encoding');
         if (typeof made === 'string') return result({ error: made });
         color = made.id;
@@ -197,22 +203,18 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.` });
 
     let text: string | undefined;
-    // On a text mark the text field is what is written; on other marks it labels them.
+    // On a box plot text sets the grain of the observations, without labelling or dividing the boxes.
     if (encodings.text[0] && (mark === 'text' || shown.has('text'))) {
-        if (mark === 'boxplot') notes.push('Labels are not drawn on box plots.');
-        else {
-            const made = instance('text', encodings.text[0], 'encoding');
-            if (typeof made === 'string') return result({ error: made });
-            text = made.id;
-        }
+        const made = instance('text', encodings.text[0], 'encoding');
+        if (typeof made === 'string') return result({ error: made });
+        text = made.id;
     }
     const channels: { size?: string; opacity?: string; shape?: string } = {};
-    const unsized = mark === 'area' || mark === 'arc' || mark === 'boxplot';
+    const unsized = mark === 'area' || mark === 'arc';
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
-        if (channel === 'size' && unsized) notes.push(`Size is not drawn on ${mark === 'boxplot' ? 'box plot' : mark} marks.`);
-        else if (channel === 'opacity' && mark === 'boxplot') notes.push('Opacity is not drawn on box plots.');
+        if (channel === 'size' && unsized) notes.push(`Size is not drawn on ${mark} marks.`);
         else if (channel === 'shape' && mark !== 'point' && mark !== 'circle') notes.push(`Shape is not drawn on ${mark} marks.`);
         else if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape is ignored: only a dimension picks symbols.`);
         else {
@@ -224,7 +226,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
 
     let angle: string | undefined;
     if (mark === 'arc' && encodings.theta[0]) {
-        if (!isMeasure(encodings.theta[0])) return result({ error: `${encodings.theta[0].name} on Angle is a dimension. The worksheet renderer sizes slices by a measure.` });
         const made = instance('angle', encodings.theta[0], 'encoding');
         if (typeof made === 'string') return result({ error: made });
         angle = made.id;
@@ -291,7 +292,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
     for (const [own, other] of [[rows, columns], [columns, rows]] as const) {
         if (!own.sorted.length) continue;
-        const candidates = [other.values[0], own.values[0], angle ? instances[angle] : undefined, text ? instances[text] : undefined, color && instances[color].display === 'continuous' ? instances[color] : undefined];
+        const candidates = [
+            other.values[0], own.values[0],
+            angle && instances[angle].display === 'continuous' ? instances[angle] : undefined,
+            text && instances[text].display === 'continuous' && isMeasure(encodings.text[0]) ? instances[text] : undefined,
+            color && instances[color].display === 'continuous' ? instances[color] : undefined,
+        ];
         let by = candidates.find((f): f is FieldInstance => Boolean(f)) ?? (ranked?.by ? instances[ranked.by] : undefined);
         if (!by) { notes.push('There is no measure to sort by; members are in value order.'); continue; }
         ranked ??= { by: by.id, direction: own.sorted[own.sorted.length - 1].direction };

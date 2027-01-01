@@ -45,12 +45,16 @@ export function isRawNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, 
     return mark === 'bar' && isRawNumber(x) && isRawNumber(y);
 }
 
+export function isAggregateNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): boolean {
+    return mark === 'bar' && !!x?.aggregate && !!y?.aggregate && x.scale !== 'time' && y.scale !== 'time';
+}
+
 /**
- * Two raw numeric axes place vertical bars at X. When one continuous axis is
- * aggregated, that axis supplies the length and the other supplies the position.
+ * Two raw or two aggregated numbers place vertical bars at X. With just one
+ * aggregate that axis supplies the length and the other supplies the position.
  */
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
-    if (isRawNumericBar(mark, x, y)) return 'y';
+    if (isRawNumericBar(mark, x, y) || isAggregateNumericBar(mark, x, y)) return 'y';
     const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
     // Without a quantitative axis, a timestamp is the position of a short
     // bar. It cannot supply a length or be added to another timestamp.
@@ -78,7 +82,6 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     if (spec.color) {
         const f = instance(spec.color, 'Color');
         if (f.aggregate && f.display !== 'continuous') throw new Error('Color takes a dimension or a continuous field, not a discrete aggregate.');
-        if (spec.mark === 'boxplot' && f.display !== 'discrete') throw new Error('A box plot takes a dimension on color.');
         encodings.unshift(f);
     }
     if (spec.text) encodings.push(instance(spec.text, 'Text'));
@@ -95,7 +98,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     if (spec.angle && spec.mark === 'arc') {
         const f = instance(spec.angle, 'Angle');
-        if (f.display !== 'continuous' || f.scale === 'time') throw new Error('Angle takes a measure.');
+        if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new Error('Only a numeric angle can be aggregated.');
         encodings.push(f);
     }
     const tasks = new Map<string, QueryTask>();
@@ -116,7 +119,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     for (const row of rows) for (const column of columns) {
         const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
         const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
-        if (!rawBar && (spec.mark === 'bar' || spec.mark === 'area') && ((spec.mark === 'area' && !continuous.length) || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
+        const aggregateBar = isAggregateNumericBar(spec.mark, column.position, row.position);
+        if (!rawBar && !aggregateBar && (spec.mark === 'bar' || spec.mark === 'area') && ((spec.mark === 'area' && !continuous.length) || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
             throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }
         if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
@@ -131,13 +135,17 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const groupBy = [...new Set(used.filter(f => !f.aggregate).map(f => f.field))].sort();
         // Each source row contributes its own bar segment or observation to a box.
         const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
+        // Only fields used to split boxes have to exist on each raw observation.
+        if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
+            throw new Error('A box plot of individual records takes unaggregated fields on its channels.');
+        }
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
         let task = tasks.get(id);
         if (!task) {
             task = { id, groupBy, measures: [], raw, payload: { workflow: [] } };
             tasks.set(id, task);
         }
-        for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
+        if (!raw) for (const f of used.filter(f => f.aggregate)) if (!task.measures.some(m => m.id === f.id)) task.measures.push(f);
         bindings.push({ row, column, taskId: id });
     }
     // A row limit applies to the records that become marks, never to the values that only order members.
