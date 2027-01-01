@@ -77,3 +77,85 @@ test('an aggregated filter is profiled at the joined view grain', async ({ page 
         q.workflow[0]?.type === 'join' && q.datasets?.length === 2 && q.workflow.filter((s) => s.type === 'view').length > 1
     ))).toBe(true);
 });
+
+for (const renderer of ['native', 'vega']) {
+    test(`view data keeps both joined orders behind a qualifying sum (${renderer})`, async ({ page }) => {
+        await page.goto('/tests/e2e/datasets.html?having&' + renderer);
+        await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('Alicia');
+        const before = await page.evaluate(() => window.datasets.queries.length);
+        if (renderer === 'native') {
+            await page.getByTestId('worksheet-scroll').locator('svg .mark-rect').nth(1).locator('path').first().click();
+            await page.getByText('View Data', { exact: true }).click();
+        } else {
+            await page.evaluate(() => window.datasets.inspect());
+        }
+        const orders = page.getByRole('dialog').locator('tbody tr');
+        await expect(orders).toHaveCount(2);
+        await expect(orders.first()).toContainText('10');
+        await expect(orders.last()).toContainText('20');
+        const queries = await page.evaluate(n => window.datasets.queries.slice(n), before);
+        expect(queries.every(q => q.workflow[0].type === 'join')).toBe(true);
+        expect(queries.some(q => q.workflow.some(s => s.type === 'view' && s.query.some(v => v.op === 'aggregate' && v.groupBy.length)))).toBe(false);
+    });
+}
+
+test('an aggregate box keeps exact detail groups across retry, paging, sorting and selection changes', async ({ page }) => {
+    await page.goto('/tests/e2e/datasets.html?boxes');
+    await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('Alicia');
+    await page.evaluate(() => window.datasets.nextGroup('fail'));
+    // Click inside the box body, clear of its median and the one-pixel whiskers.
+    const svg = page.getByTestId('worksheet-scroll').locator('svg');
+    const position = await svg.locator('.mark-rect').nth(1).locator('path').evaluateAll(paths => {
+        const frame = paths[0].closest('svg')!.getBoundingClientRect();
+        const box = paths.map(p => p.getBoundingClientRect()).sort((a, b) => b.width * b.height - a.width * a.height)[0];
+        return { x: box.left - frame.left + box.width / 4, y: box.top - frame.top + box.height / 2 };
+    });
+    await svg.click({ position });
+    await page.getByText('View Data', { exact: true }).click();
+    const error = page.getByRole('dialog').filter({ hasText: 'Group query unavailable' });
+    await error.getByText('Close', { exact: true }).first().click();
+    await expect(page.getByText('Could not load the matching groups.')).toBeVisible();
+    await expect(page.locator('tbody tr')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    const dialog = page.getByRole('dialog');
+    const group = dialog.getByRole('combobox', { name: 'Matching group' });
+    const rows = dialog.locator('tbody tr');
+    await expect(group.getByRole('option')).toHaveCount(2);
+    await expect(group.locator('option:checked')).toContainText('Alicia');
+    await expect(group.locator('option:checked')).toContainText('Figs');
+    await expect(rows).toHaveCount(100);
+    await dialog.getByRole('button', { name: 'Column options for Total' }).click();
+    await page.getByText('Sort descending', { exact: true }).click();
+    await expect(rows.first().getByRole('cell').last()).toHaveText('105');
+    await dialog.getByRole('button', { name: 'Next' }).click();
+    await expect(rows).toHaveCount(5);
+    await expect(rows.last().getByRole('cell').last()).toHaveText('1');
+    await group.selectOption({ index: 1 });
+    await expect(group.locator('option:checked')).toContainText('West');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText('Limes');
+    await expect(rows.last()).toContainText('West');
+    await page.evaluate(() => window.datasets.inspect('Bruno'));
+    await expect(group).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Plums');
+});
+
+test('a late group response cannot replace the newly selected box', async ({ page }) => {
+    await page.goto('/tests/e2e/datasets.html?boxes');
+    await expect.poll(() => page.evaluate(() => window.datasets.svg())).toContain('Alicia');
+    await page.evaluate(() => { window.datasets.nextGroup('pause'); window.datasets.inspect(); });
+    await expect.poll(() => page.evaluate(() => window.datasets.paused())).toBe(true);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('status')).toContainText('Loading matching groups');
+    await expect(dialog.locator('tbody')).toHaveCount(0);
+    await page.evaluate(() => window.datasets.inspect('Bruno'));
+    await expect(dialog.locator('tbody')).toContainText('Plums');
+    await page.evaluate(async () => {
+        window.datasets.resumeGroup();
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await expect(dialog.getByRole('combobox', { name: 'Matching group' })).toHaveCount(0);
+    await expect(dialog.locator('tbody tr')).toHaveCount(1);
+    await expect(dialog.locator('tbody')).toContainText('Plums');
+});

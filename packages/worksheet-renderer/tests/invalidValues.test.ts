@@ -4,7 +4,9 @@ import { compileWorksheet, executePlan } from '../src/compiler';
 import { resultTables, tableToCSV } from '../src/export';
 import { buildModel } from '../src/model';
 import { numberValue, timeValue } from '../src/time';
-import { field, nest, type Row, type WorksheetSpec } from '../src/types';
+import { lightTheme } from '../src/color';
+import { worksheetImageGrid } from '../src/imageExport';
+import { concat, field, nest, type Row, type WorksheetSpec } from '../src/types';
 import { sceneToSVG } from '../src/vegaBackend';
 import { fields, fullScene, model, reference } from './helpers';
 
@@ -176,4 +178,72 @@ test('numeric strings locate box groups and a bad coordinate is counted on each 
     assert.deepEqual(m.warnings!.map(w => [w.axis, w.reason, w.count]), [['x', 'invalid-number', 2], ['y', 'missing', 2]]);
     assert.ok(m.panes[0].xDomain![1] < 55 && m.panes[0].yDomain![1] < 1000);
     assert.ok(fullScene(m).items.some(p => p.selection?.predicates.some(q => q.field === 'x' && q.value === '3')));
+});
+
+test('rank numeric results from the host, including neighbouring unsafe integer totals', async () => {
+    const spec: WorksheetSpec = {
+        ...points, mark: 'bar', columns: field('region'), rows: field('total'),
+        instances: { ...points.instances, ...fields([], { total: ['y', 'sum'] }) },
+        order: { region: { by: 'total', direction: 'descending' } },
+    };
+    const order = async (totals: unknown[]) => {
+        const plan = compileWorksheet(spec);
+        const data = totals.map((__ws_total, i) => ({ region: 'ABCDEFG'[i], __ws_total }));
+        const m = buildModel(plan, await executePlan(plan, async () => data));
+        return m.columns.leaves.map(leaf => leaf.path[0].value);
+    };
+    assert.deepEqual(await order(['10', '30', '20']), ['B', 'C', 'A']);
+    assert.deepEqual(await order([BigInt(10), '3e1', 20, ' ', '-2', 'bad']), ['B', 'C', 'A', 'E', 'D', 'F']);
+    assert.deepEqual(await order([9, '9007199254740992', BigInt('9007199254740993'), '9007199254740994']), ['D', 'C', 'B', 'A']);
+});
+
+test('per-cell image export retains the valid neighbour of an entirely invalid measure', async () => {
+    for (const mark of ['point', 'boxplot'] as const) for (const horizontal of [false, true]) {
+        const repeated = concat(field('x'), field('y'));
+        const plan = compileWorksheet({
+            ...points, mark, columns: horizontal ? repeated : field('region'), rows: horizontal ? field('region') : repeated,
+        });
+        const results = await executePlan(plan, reference([1, 3, 7].map(x => ({ region: 'A', x, y: 'bad' }))));
+        const m = buildModel(plan, results);
+        const grid = await worksheetImageGrid(m, results, lightTheme, 'svg');
+        assert.deepEqual([grid.nRows, grid.nCols], horizontal ? [1, 2] : [2, 1]);
+        assert.equal(grid.charts.length, 2);
+        assert.match(grid.charts[0].data, />X<\/text>/);
+        if (mark === 'boxplot') assert.ok(grid.charts[1].data.includes(m.format.words.empty));
+        else assert.match(grid.charts[1].data, />Y<\/text>/);
+        for (const image of grid.charts) assert.doesNotMatch(image.data, /NaN|Infinity/);
+    }
+});
+
+test('fully fixed domains keep ticks without observations and one-sided fallback axes do not', async () => {
+    for (const fixed of [true, false]) {
+        const m = await model({ ...points, scales: { columns: fixed ? { min: 0, max: 100 } : { min: 0 } } }, [{ x: null, y: 1 }]);
+        assert.equal(m.columns.leaves[0].scale!.ticks.length > 0, fixed);
+    }
+});
+
+test('text along a measure axis abbreviates numeric strings exactly like numbers', async () => {
+    const label = async (x: string | number) => {
+        const m = await model({ ...points, mark: 'text', text: 'x' }, [{ x, y: 2 }]);
+        return fullScene(m).items.find(item => item.selection)?.text;
+    };
+    assert.ok(await label(10000));
+    assert.equal(await label('10000'), await label(10000));
+});
+
+test('a folded rank ignores blanks and invalid parts without rounding adjacent large totals together', async () => {
+    const plan = compileWorksheet({
+        ...points, mark: 'bar', color: 'name', columns: field('region'), rows: field('total'),
+        instances: { ...points.instances, ...fields(['name'], { total: ['values', 'sum'] }) },
+        fold: { key: 'name', value: 'values', fields: [{ field: 'x', label: 'X' }, { field: 'y', label: 'Y' }] },
+        order: { region: { by: 'total', direction: 'descending' } },
+    });
+    const data = [
+        ['A', '9007199254740992', '0'], ['B', '9007199254740992', 1], ['C', ' ', false], ['D', '-1', 'bad'],
+    ];
+    const results = new Map(plan.tasks.map(task => [task.id, data.map(([region, x, y]) => ({
+        region, [task.fold!.sources[0].keys[0]]: x, [task.fold!.sources[1].keys[0]]: y,
+    }))]));
+    const expanded = await executePlan(plan, async payload => results.get(plan.tasks.find(task => task.payload === payload)!.id)!);
+    assert.deepEqual(buildModel(plan, expanded).columns.leaves.map(leaf => leaf.path[0].value), ['B', 'A', 'D', 'C']);
 });
