@@ -31,6 +31,11 @@ test('alternating taps select the correct bars after switching from SVG to canva
         await canvas.tap({ position: local[i] });
         await selected(i === 0 ? 'East' : 'West');
     }
+    const highlight = () => canvas.evaluate(async (el: HTMLCanvasElement) => {
+        await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        return el.toDataURL();
+    });
+    const west = await highlight();
     // A small finger movement can still produce a click. A cancelled,
     // multi-touch or dragging gesture must not leave a stale pick behind.
     for (const gesture of ['drag', 'cancel', 'multi', 'jitter']) {
@@ -49,6 +54,9 @@ test('alternating taps select the correct bars after switching from SVG to canva
             el.dispatchEvent(new MouseEvent('click', { ...contact, bubbles: true }));
         }, { point: local[0], gesture });
         expect(await page.evaluate(() => window.gw.selected().Region)).toBe(gesture === 'jitter' ? 'East' : 'West');
+        // The editor remembers the last click even if the worksheet clears its
+        // own highlight, so check the actual canvas as well.
+        expect((await highlight()) === west).toBe(gesture !== 'jitter');
     }
     await canvas.click({ position: local[1] });
     await selected('West');
