@@ -266,3 +266,40 @@ test('a near-full sector stays visible when the ends would round to the same pix
     assert.equal(shapes[1].selection!.values.value, 99999);
     assert.doesNotMatch(await sceneToSVG(fullScene(m)), /NaN|Infinity/);
 });
+
+test('shorter unstacked sectors and discs are painted last in either input order', async () => {
+    for (const angle of [false, true]) for (const sign of [1, -1]) for (const reverse of [true, false]) {
+        const data = [{ category: 'A', value: sign * 28 }, { category: 'B', value: sign * 47 }];
+        const m = await model({ ...arc, stack: false, angle: angle ? 'value' : undefined, radius: angle ? undefined : 'value' }, reverse ? data.reverse() : data);
+        assert.deepEqual(angles(m)[0], [0, 1]);
+        const [a, b] = angles(m)[1];
+        assert.ok(Math.abs(b - a - 28 / 47) < 1e-8);
+        assert.deepEqual(slices(m).map(p => p.selection!.values.category), ['B', 'A']);
+        assert.ok(slices(m).every(p => !p.tooltip!.includes('Share')));
+    }
+});
+
+test('unstacked arcs use their drawn span for reversed ranges with a physical zero', async () => {
+    const data = [{ category: 'B', value: 47 }, { category: 'A', value: 28 }];
+    for (const angle of [true, false]) {
+        const spec: WorksheetSpec = {
+            ...arc, stack: false, angle: angle ? 'value' : undefined, radius: angle ? undefined : 'value',
+            scales: angle ? { theta: { type: 'log', range: [Math.PI * 2, Math.PI] } } : { radius: { type: 'log', range: [90] } },
+        };
+        const m = await model(spec, data);
+        const shapes = slices(m);
+        assert.deepEqual(shapes.map(p => p.selection!.values.category), ['A', 'B']);
+        const [first, second] = m.panes[0].marks.map(mark => sectorGeometry(spec)(mark, 70));
+        if (angle) assert.deepEqual([first.end, second.end], [1, .5]);
+        else assert.deepEqual([first.outer, second.outer], [90, 70]);
+    }
+});
+
+test('no angle or radius always divides each pie into equal slices', async () => {
+    const data = [{ category: 'A', region: 'East' }, { category: 'B', region: 'East' }, { category: 'A', region: 'West' }];
+    for (const stack of [true, false, 'normalize', 'center'] as const) {
+        const m = await model({ ...arc, angle: undefined, radius: undefined, stack, columns: field('region') }, data);
+        assert.deepEqual(angles(m), [[0, .5], [.5, 1], [0, 1]]);
+        assert.deepEqual(slices(m).map(p => p.tooltip!.split('Share: ')[1]), ['50%', '50%', '100%']);
+    }
+});

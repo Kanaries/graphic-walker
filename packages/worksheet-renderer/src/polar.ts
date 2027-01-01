@@ -1,7 +1,7 @@
 import { angleDomain, logBin, polarBound, polarOrder, positionedAngle } from './angle';
 import { isBin, valueKey } from './keys';
 import { positionValue } from './time';
-import { resultKey, type FieldInstance, type Pane, type PaneMark, type WorksheetSpec, type WorksheetWarning } from './types';
+import { resultKey, type AxisLayout, type FieldInstance, type Pane, type PaneMark, type WorksheetSpec, type WorksheetWarning } from './types';
 import { position } from './warp';
 
 type Coordinate = 'theta' | 'radius';
@@ -26,9 +26,10 @@ function coordinate(spec: WorksheetSpec, axis: Coordinate) {
     const magnitude = spec.stack === 'normalize' || spec.stack === 'center';
     // A single numeric encoding stacks within each band on the other channel.
     // Two numeric encodings are independent unless explicitly stacked.
+    // Without a field, equal slices partition the pie even when stacking is off.
     const stack = !positionedAngle(field) && (!options?.type || options.type === 'linear')
         && (!other || positionedAngle(other) || (magnitude && axis === 'theta'))
-        && spec.stack !== false;
+        && (spec.stack !== false || !field);
     // Log and unstacked nonzero scales start at the physical origin, even
     // when the scale's output range starts somewhere else.
     const zero = positionedAngle(field) ? !(field?.scale === 'time' && !field.timeUnit)
@@ -37,6 +38,8 @@ function coordinate(spec: WorksheetSpec, axis: Coordinate) {
 }
 
 type Channel = ReturnType<typeof coordinate>;
+
+export const sectorRadius = (half: number) => Math.max(4, half - 10);
 
 /** Resolve output ranges only after the pane has its final size. */
 export function sectorGeometry(spec: WorksheetSpec) {
@@ -121,16 +124,12 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
 
 /** Resolve the two polar coordinates together. A record lacking either value
  * must not affect the other channel's domain, stack or categorical bands. */
-export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: WorksheetWarning[]) {
+export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: WorksheetWarning[], rows: AxisLayout, columns: AxisLayout) {
     const angle = spec.angle ? spec.instances[spec.angle] : undefined;
     const radius = spec.radius ? spec.instances[spec.radius] : undefined;
     const all: PaneMark[] = [];
     const cells = new Map<string, PaneMark[]>();
     for (const pane of panes) {
-        // With stacking off, leave the rim of each larger disc visible.
-        if (!angle && radius && !positionedAngle(radius) && spec.stack === false) {
-            pane.marks.sort((a, b) => Math.abs(positionValue(radius, b.record) || 0) - Math.abs(positionValue(radius, a.record) || 0));
-        }
         for (const mark of pane.marks) {
             if ((angle && !valid(angle, mark)) || (radius && !valid(radius, mark))) {
                 mark.start = mark.end = NaN;
@@ -193,5 +192,19 @@ export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: Workshee
                 }
             } else quantities(marks, channel, spec, place);
         }
+    }
+    // Overlapping sectors or discs share a baseline. Paint larger spans first
+    // so smaller ones remain visible and selectable, regardless of input order.
+    const single = channels.length === 1 ? channels[0] : undefined;
+    if (spec.stack === false && single?.field && !positionedAngle(single.field)) {
+        // A custom range can reverse the order when the origin stays fixed.
+        const geometry = !single.zero && single.options?.range ? sectorGeometry(spec) : undefined;
+        const span = (mark: PaneMark) => {
+            if (!geometry) return mark.end - mark.start || 0;
+            const half = Math.min(columns.leaves[mark.column].size, rows.leaves[mark.row].size) / 2;
+            const s = geometry(mark, sectorRadius(half));
+            return (angle ? s.end - s.start : s.outer - s.inner) || 0;
+        };
+        for (const pane of panes) pane.marks.sort((a, b) => span(b) - span(a));
     }
 }

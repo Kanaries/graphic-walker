@@ -92,24 +92,22 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
             .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(groupsMarks);
     const rawBar = isRawNumericBar(plan.spec.mark, x, y);
     const aggregateBar = isAggregateNumericBar(plan.spec.mark, x, y);
-    // The first series is drawn at the top of a vertical stack or at the left
-    // of a horizontal one. Preserve input order within equal series. Quantitative
-    // visual channels can order endpoints without splitting the line itself.
-    // Unencoded Details are a grouping key only. At equal visual keys, keep
-    // the query order rather than sorting those records by their names.
-    const order = mode ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
-        .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id])
-        .filter(f => !aggregateBar || !f.aggregate).map(resultKey) : [];
-    // Details can distinguish two lines with otherwise identical encodings.
-    // Use those series fields to break ties consistently at each position.
-    if (endpoint) for (const f of series) if (!order.includes(f.field)) order.push(f.field);
+    // Keep a series on the same layer throughout a path or across bars.
+    // A changing measure (e.g. profit on Color) must not reorder the layers.
+    // Continuous dimensions still split series, just as they do in the scene.
+    let order = series;
+    if (mode && (rawBar || aggregateBar || (endpoint && plan.spec.mark !== 'line'))) {
+        // Numeric bars at identical X positions preserve query order for ties.
+        // Point-like marks can also be ordered by quantitative channels.
+        order = [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
+            .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id])
+            .filter(f => !aggregateBar || !f.aggregate);
+        if (endpoint) for (const f of series) if (!order.includes(f)) order.push(f);
+    }
     const sorted = [...items].sort((a, b) => {
-        if (!mode) return compareSeries(series, a.record, b.record);
-        for (const key of order) {
-            const cmp = compareValue(a.record[key], b.record[key]);
-            if (cmp) return mode && axis === 'y' ? -cmp : cmp;
-        }
-        return 0;
+        const cmp = compareSeries(order, a.record, b.record);
+        // The first series appears at the top of a vertical stack or the left of a horizontal one.
+        return mode && axis === 'y' ? -cmp : cmp;
     });
     // The tooltip reports the sum of the original values even when the stack is normalized or centered.
     const sumsByX = mode && rawBar ? new Map<number, number>() : undefined;
@@ -787,7 +785,6 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         if ((flat ? spec.band?.height : spec.band?.width) === undefined && axis.leaves[0].size < minimum) resizeAxis(axis, () => minimum);
     }
     const warnings: WorksheetWarning[] = [];
-    if (spec.mark === 'arc') placeArcs(spec, panes, warnings);
     const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom);
     const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom);
     const scales = () => { scaleColumns(); scaleRows(); };
@@ -902,6 +899,8 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         // The last frame is kept and the slots are fitted to it exactly.
         if (!settled) place();
     }
+    // The default end of a custom radial range depends on the final cell size.
+    if (spec.mark === 'arc') placeArcs(spec, panes, warnings, rows, columns);
     for (const pane of panes) {
         pane.xDomain = (pane.xAxis ?? columns.leaves[pane.column.start]).scale?.domain ?? [0, 1];
         pane.yDomain = (pane.yAxis ?? rows.leaves[pane.row.start]).scale?.domain ?? [0, 1];

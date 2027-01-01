@@ -3,7 +3,7 @@ import { inRange, legendTitleHeight, level, memberIndex, opacityAt, pointArea, s
 import { trailPath } from './trail';
 import { position, warp } from './warp';
 import { isBin, valueKey } from './keys';
-import { sectorGeometry } from './polar';
+import { sectorGeometry, sectorRadius } from './polar';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis } from './compiler';
 import { boxFields, cartesianStack } from './model';
@@ -425,7 +425,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (fade < 1) extra.opacity = fade;
             if (spec.mark === 'arc') {
                 const half = Math.min(columnLeaf.size, rowLeaf.size) / 2;
-                const span = geometry!(mark, Math.max(4, half - 10));
+                const span = geometry!(mark, sectorRadius(half));
                 // A custom range can extend past the usual padding. Keep the
                 // rim, including its stroke, out of neighbouring facets.
                 const limit = rows.leaves.length > 1 || columns.leaves.length > 1 ? half - .5 : Infinity;

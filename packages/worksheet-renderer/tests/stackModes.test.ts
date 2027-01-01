@@ -185,3 +185,63 @@ test('dual quantitative areas keep horizontal positions and stack vertical magni
         assert.equal(paths.length, stack === 'normalize' ? 0 : 2);
     }
 });
+
+const shuffled = [
+    { category: 'Jan', region: 'A', rank: 1, sales: 10, cost: 1 },
+    { category: 'Jan', region: 'B', rank: 4, sales: 30, cost: 9 },
+    { category: 'Feb', region: 'B', rank: 4, sales: 20, cost: 1 },
+    { category: 'Feb', region: 'A', rank: 1, sales: 15, cost: 9 },
+    { category: 'Mar', region: 'A', rank: 1, sales: 18, cost: 2 },
+    { category: 'Mar', region: 'B', rank: 4, sales: 12, cost: 7 },
+];
+
+for (const channel of ['detail', 'text', 'measure', 'dimension'] as const) {
+    test('stacked area boundaries keep the same layer across positions with ' + channel + ' grouping', async () => {
+        const spec: WorksheetSpec = {
+            ...chart, mark: 'area',
+            color: channel === 'measure' ? 'cost' : channel === 'dimension' ? 'rank' : undefined,
+            detail: channel === 'detail' || channel === 'measure' ? ['region'] : undefined,
+            text: channel === 'text' ? 'region' : undefined,
+            instances: { ...chart.instances, rank: { id: 'rank', field: 'rank', label: 'Rank', display: 'continuous', dimension: true } },
+        };
+        for (const stack of [true, 'normalize', 'center'] as const) for (const flat of [false, true]) {
+            const m = await model({ ...spec, stack, ...(flat ? { columns: spec.rows, rows: spec.columns } : {}) }, shuffled);
+            for (const position of ['Jan', 'Feb', 'Mar']) {
+                const pair = m.panes[0].marks.filter(p => p.record.category === position);
+                const layers = pair.map(p => channel === 'dimension' ? p.record.rank : p.record.region);
+                const expected = channel === 'dimension' ? [1, 4] : ['A', 'B'];
+                assert.deepEqual(layers, flat ? expected : expected.reverse());
+                assert.equal(pair[0].end, pair[1].start);
+            }
+            const areas = fullScene(m).items.filter(p => p.kind === 'shape' && p.layer === 'body').map(p => p.path!.slice(1, -1).split('L'));
+            assert.equal(areas.length, 2);
+            assert.equal(areas[0].length, 6);
+            assert.deepEqual(areas[0].slice(0, 3), areas[1].slice(3).reverse());
+            assert.equal(hits(m).length, 6);
+        }
+    });
+}
+
+test('sparse centered paths keep their Details layer when a measure on color changes rank', async () => {
+    const spec = { ...chart, color: 'cost', detail: ['region'], stack: 'center' as const };
+    for (const mark of ['area', 'line'] as const) {
+        const m = await model({ ...spec, mark }, shuffled.slice(0, 5));
+        const paths = fullScene(m).items.filter(p => p.kind === 'path' && p.layer === 'body').map(p => p.path!.slice(1).split('L'));
+        assert.equal(paths.length, 2);
+        assert.ok(paths.every(p => p.length === 3));
+        const at = (p: string) => +p.split(',')[1];
+        assert.ok(paths[0].every((p, i) => at(p) > at(paths[1][i])));
+        assert.equal(hits(m).length, 5);
+    }
+});
+
+test('Details alone gives every categorical bar the same segment order', async () => {
+    for (const stack of [true, 'center', 'normalize'] as const) {
+        const m = await model({ ...chart, stack, color: undefined, detail: ['region'] }, shuffled);
+        for (const position of ['Jan', 'Feb', 'Mar']) {
+            const pair = m.panes[0].marks.filter(p => p.record.category === position);
+            assert.deepEqual(pair.map(m => m.record.region), ['B', 'A']);
+            assert.equal(pair[0].end, pair[1].start);
+        }
+    }
+});
