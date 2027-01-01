@@ -164,3 +164,16 @@ test.each([true, false])('a missing duplicate does not cut a raw area at a popul
     const gap = await drawn(c, [first, point(1, null), point(2, 15)]);
     expect(scene(gap.model).filter(p => p.kind === 'shape')).toHaveLength(0);
 });
+
+test.each([false, true])('Auto never sums year identifiers when aggregate values tie, horizontal = %s', async horizontal => {
+    const year = { ...dim('Year'), semanticType: 'quantitative' as const };
+    const axes = horizontal ? { columns: [sales], rows: [year] } : { columns: [year], rows: [sales] };
+    const c = chart(axes, { geoms: ['auto'] });
+    const { model, csv } = await drawn(c, [{ Year: 2022, Sales: 10 }, { Year: 2023, Sales: 10 }]);
+    const marks = scene(model).filter(p => p.selection);
+    expect(marks).toHaveLength(2);
+    expect(new Set(marks.map(p => horizontal ? p.y : p.x)).size).toBe(2);
+    expect(new Set(marks.map(p => horizontal ? p.x : p.y)).size).toBe(1);
+    expect((horizontal ? model.panes[0].yDomain : model.panes[0].xDomain)![1]).toBeLessThan(3000);
+    expect(csv[0]).toContain('2023,10');
+});
