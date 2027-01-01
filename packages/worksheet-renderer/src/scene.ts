@@ -5,7 +5,7 @@ import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isRawNumericBar, valueAxis } from './compiler';
 import { stackMode } from './model';
-import { fitText, leafRange, metrics, setFont, spansIn, textWidth } from './layout';
+import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, positionValue } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
 
@@ -97,9 +97,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     // Distance of a value from the start of its slot.
     const along = (leaf: AxisLeaf, value: number) => {
-        // A value with no place on the axis, such as the zero a bar starts from on a log axis, sits at its start.
-        const share = position(leaf.scale!.domain, value, leaf.scale!.type);
-        return metrics.scalePadStart + (Number.isNaN(share) ? 0 : share) * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
+        // Zero lies at the near-zero edge of a log axis, where bars and areas start.
+        const { domain, type } = leaf.scale!;
+        const share = position(domain, value, type);
+        const baseline = type === 'log' && domain[1] < 0 ? 1 : 0;
+        const { start, end } = scaleInsets(leaf);
+        return start + (Number.isNaN(share) ? baseline : share) * (leaf.size - start - end);
     };
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
@@ -207,13 +210,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const paneFill = own?.color && model.colorScale ? fillOf(colorField, model.colors, { ...model.colorScale, domain: own.color }, ink, cells) : fill;
         const paneSize = own?.size && sizeScale ? { ...sizeScale, domain: own.size } : sizeScale;
         const paneOpacity = own?.opacity && opacityScale ? { ...opacityScale, domain: own.opacity } : opacityScale;
-        // A value that has no place on an axis, such as zero or less on a log axis, leaves no mark.
-        const placed = (leaf: AxisLeaf, value: number) => leaf.scale!.type !== 'log' || value > 0;
+        // Only values on the same side of zero as the log domain can be drawn.
+        const placed = (leaf: AxisLeaf, value: number) => leaf.scale!.type !== 'log' || (leaf.scale!.domain[0] < 0 ? value < 0 : value > 0);
         // What counts as inside is the range of the axes themselves, without the margin a slot keeps around it.
         // A mark that lies wholly in that margin is outside the range and is not drawn.
+        const xInset = xContinuous && scaleInsets(pane.xAxis ?? columns.leaves[pane.column.start]);
+        const yInset = yContinuous && scaleInsets(pane.yAxis ?? rows.leaves[pane.row.start]);
         const range: Box | undefined = clip && {
-            x0: clip.x0 + (xContinuous ? metrics.scalePadStart : 0), x1: clip.x1 - (xContinuous ? metrics.scalePadEnd : 0),
-            y0: clip.y0 + (yContinuous ? metrics.scalePadEnd : 0), y1: clip.y1 - (yContinuous ? metrics.scalePadStart : 0),
+            x0: clip.x0 + (xInset ? xInset.start : 0), x1: clip.x1 - (xInset ? xInset.end : 0),
+            y0: clip.y0 + (yInset ? yInset.end : 0), y1: clip.y1 - (yInset ? yInset.start : 0),
         };
         const bar = (x: number, y: number, width: number, height: number, fill: string, extra: Partial<Primitive>) => {
             if (range && !clipRect(range, x, y, Math.max(width, 1e-6), Math.max(height, 1e-6))) return;
@@ -346,6 +351,17 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (xContinuous) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
                 else { const w = length(columnLeaf.size, false); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
                 if (label) write(label, labelWidth, xContinuous ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
+            } else if (spec.mark === 'bar' && !lengthAxis) {
+                // Match a band on every category axis and fill an omitted axis.
+                // No measure is implied and sparse intersections stay empty.
+                const extent = (step: number, member: boolean) => {
+                    const full = member ? step * .9 : step;
+                    if (!sized) return full;
+                    return sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * thicknessShare(sizeLevel);
+                };
+                const width = extent(columnLeaf.size, !!xField), height = extent(rowLeaf.size, !!yField);
+                bar(x - width / 2, y - height / 2, width, height, color, extra);
+                if (label) write(label, labelWidth, [width >= labelWidth + 4 && height >= 12 && { x, y: y + 4, align: 'center', fill: inkOn(color) }]);
             } else if (spec.mark === 'bar') {
                 if (!Number.isFinite(mark.start) || !Number.isFinite(mark.end)) continue;
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
@@ -357,15 +373,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // neighbour's. A bar on its own is labelled past its end, or just inside the end when there is no room.
                 const piled = mark.stackTotal !== undefined || (Boolean(stackMode(model.plan)) && seriesFields.length > 0);
                 const forward = mark.end >= mark.start;
+                // Zero on a log axis is drawn at the edge nearest zero. Test the true end
+                // before giving an in-range bar a minimum half pixel of length inward.
+                const { type, domain } = (lengthAxis === 'x' ? columnLeaf : rowLeaf).scale!;
+                const logBase = type === 'log' && mark.start === 0;
+                if (logBase && (domain[0] < 0 ? mark.end > domain[1] : mark.end < domain[0])) continue;
                 if (lengthAxis === 'x') {
                     const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end), thickness = thick(yContinuous ? barAt(rowLeaf) : Math.max(1, rowLeaf.size * metrics.barFill), rowLeaf.size);
-                    bar(Math.min(a, b), y - thickness / 2, Math.max(.5, Math.abs(b - a)), thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
+                    const width = Math.max(.5, Math.abs(b - a));
+                    bar(logBase && !forward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
                     if (label) write(label, labelWidth, piled ? [fits && { x: (a + b) / 2, y: y + 4, align: 'center', fill: inkOn(color) }]
                         : [{ x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' }, fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) }]);
                 } else {
                     const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end), thickness = thick(xContinuous ? barAt(columnLeaf) : Math.max(1, columnLeaf.size * metrics.barFill), columnLeaf.size);
-                    bar(x - thickness / 2, Math.min(a, b), thickness, Math.max(.5, Math.abs(b - a)), color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
+                    const height = Math.max(.5, Math.abs(b - a));
+                    bar(x - thickness / 2, logBase && forward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
                     if (label) write(label, labelWidth, piled ? [fits && { x, y: (a + b) / 2 + 4, align: 'center', fill: inkOn(color) }]
                         : [{ x, y: forward ? end - 4 : end + 12, align: 'center' }, fits && { x, y: forward ? end + 12 : end - 4, align: 'center', fill: inkOn(color) }]);
