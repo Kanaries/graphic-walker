@@ -678,7 +678,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         paneIndex.set(id, pane);
     }
     const floors = leafFloors(spec);
-    if (boxSlotCount > 1 && rows.leaves.length && columns.leaves.length) {
+    if (boxSlotCount > 0 && rows.leaves.length && columns.leaves.length) {
         // Give dense groups room in the default layout. Explicit band sizes and fit requests still win.
         const flat = valueAxis('boxplot', columns.leaves[0]?.branch.position, rows.leaves[0]?.branch.position) === 'x';
         const axis = flat ? rows : columns;

@@ -194,3 +194,12 @@ test('stretch reserves room across dates while an explicit narrow pane keeps eve
     assert.equal(marks.length, 1000);
     assert.ok(marks.every(b => b.x >= narrow.frame.left && b.x + b.width! <= narrow.frame.left + 80));
 });
+
+test('a year of daily distributions stays legible without a grouping channel', async () => {
+    const data = observations(Array.from({ length: 365 }, (_, i) => i + 1));
+    const plan = compileWorksheet({ ...base, columns: field('time'), stretch: 'both' });
+    const m = buildModel(plan, await executePlan(plan, reference(data)), { width: 600, height: 360 });
+    const boxes = bodies(m);
+    assert.equal(boxes.length, 365);
+    assert.ok(boxes.every(b => b.width! >= 2.99));
+});
