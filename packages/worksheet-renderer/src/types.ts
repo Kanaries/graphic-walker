@@ -231,6 +231,8 @@ export interface Ranking {
     taskId: string;
 }
 export interface Plan {
+    /** Bound to the query result, so resizing, scrolling and image exports share the same mapping. */
+    colorMapping?: ColorMapping;
     spec: WorksheetSpec;
     rows: AxisBranch[];
     columns: AxisBranch[];
@@ -369,8 +371,28 @@ export interface Pane {
     /** The pane's own range on a channel that is set to range independently. */
     domains?: { color?: [number, number]; size?: [number, number]; opacity?: [number, number] };
 }
+/** A host may order the members on color, supply their palette, or define a continuous ramp. */
+export interface ColorMapping {
+    domain?: Value[];
+    range?: string[];
+    min?: number;
+    max?: number;
+    /** Interior values of a numeric domain, such as the center of a diverging scale. */
+    stops?: number[];
+    interpolate?: (fraction: number) => string;
+}
+export type ColorSource = ColorMapping | ((values: Value[]) => ColorMapping | undefined);
+export interface ColorScale {
+    field: FieldInstance;
+    domain: [number, number];
+    diverging: boolean;
+    type?: import('./warp').ScaleType;
+    /** A host-specified domain runs in its declared order, even for negative measures. */
+    ordered?: boolean;
+    stops?: number[];
+    interpolate?: ColorMapping['interpolate'];
+}
 /** Fixed chrome around the scrolling body, in CSS px. */
-export interface ColorScale { field: FieldInstance; domain: [number, number]; diverging: boolean; type?: import('./warp').ScaleType }
 export interface Frame {
     left: number;
     top: number;

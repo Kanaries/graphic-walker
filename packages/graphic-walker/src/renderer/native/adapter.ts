@@ -142,9 +142,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             (geom === 'arc' && [encodings.theta[0], encodings.radius[0]].some(field => field?.fid === f.fid)));
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
-        // Color, size and opacity group dimensions by the original value, including continuous scales.
+        // Color, size and opacity place each dimension value on its own scale, while
+        // the original value still groups the marks. Color uses the lower
+        // bound of a bin. Other channels treat the pair as a member.
         const binned = (f.expression ?? defined.get(f.fid)?.expression)?.op === 'bin';
-        if (position === 'channel' && !binned && (f.semanticType === 'quantitative' || time)) {
+        if (position === 'channel' && (binned ? id === 'color' : f.semanticType === 'quantitative' || time)) {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true, ...(time ?? { scale: 'linear' as const }) });
         }
         // Quantitative dimensions keep their own grain while sizing a polar interval.
