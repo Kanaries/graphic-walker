@@ -23,7 +23,9 @@ export interface LegendBlock {
     title: string;
     /** The facet headers that identify the scope of an independent channel. */
     facets: string[];
-    /** Top of this block in the unscrolled legend. */
+    /** Exported multi-column lists place the block relative to its own column. */
+    column?: { left: number; width: number };
+    /** Top of this block in its column of the unscrolled legend. */
     offset: number;
     /** The exact ramp used for this block's marks. */
     colorScale?: ColorScale;
