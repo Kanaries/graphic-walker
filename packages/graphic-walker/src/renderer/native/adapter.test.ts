@@ -182,6 +182,7 @@ describe('chartToWorksheet', () => {
         }));
         expect(spec!.scales).toEqual({
             columns: { type: 'log', min: 1 },
+            rows: { type: 'pow' },
             color: { type: 'symlog', min: -5, max: 5, independent: true },
             size: { range: [4, 80], independent: true },
             // Opacity is on a dimension: its range applies, a scale type and independence do not.
@@ -193,6 +194,10 @@ describe('chartToWorksheet', () => {
             'The theta scale is not applied.',
         ]);
         expect(chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] })).spec!.scales).toBeUndefined();
+    });
+    test('a trail never acquires a cumulative stack from the temporary line fallback', () => {
+        const { spec } = chartToWorksheet(chart({ columns: [dim('Cat')], rows: [mea('Sales')] }, { geoms: ['trail'] }, { stack: 'normalize' }));
+        expect(spec!.stack).toBe(false);
     });
     test('layout options carry over', () => {
         const base = { rows: [dim('Region')], columns: [mea('Sales')] };

@@ -232,7 +232,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const set = layout.scale?.[from];
         const channel = to !== 'rows' && to !== 'columns';
         const options: ScaleOptions = {};
-        if (set?.type && set.type !== 'linear' && set.type !== 'pow') options.type = set.type;
+        if (set?.type && set.type !== 'linear' && (!channel || set.type !== 'pow')) options.type = set.type;
         if (isNumber(set?.domainMin)) options.min = set!.domainMin;
         if (isNumber(set?.domainMax)) options.max = set!.domainMax;
         if (channel && to !== 'color' && isNumber(set?.rangeMin) && isNumber(set?.rangeMax)) options.range = [set!.rangeMin!, set!.rangeMax!];

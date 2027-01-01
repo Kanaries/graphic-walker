@@ -184,6 +184,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // A line runs along x unless x is the only value axis. An area runs across its value axis.
         const alongY = isArea || endpoint ? lengthAxis === 'x' : xContinuous && !yContinuous;
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
+        // For sparse stacked lines, each missing series contributes zero to the
+        // previous series' endpoint. Extra vertices belong to the line only.
+        const levels = isLine && endpoint && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
         const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
@@ -265,6 +268,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             if (joined) {
                 const order = alongY ? (yContinuous ? y : mark.row) : (xContinuous ? x : mark.column);
                 if (Number.isFinite(order)) {
+                    if (levels && !missing && !levels.has(order)) {
+                        levels.set(order, endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
+                    }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[f.field])));
                     const line = lines.get(key) ?? { selected: false, points: [] };
                     line.points.push({ order, x, y, bx, by, missing, color, size: sizeLevel, alpha });
@@ -390,12 +396,26 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
         const areaOpacity = stackMode(model.plan) ? 0.85 : 0.5;
         for (const { points, selected } of lines.values()) {
-            points.sort((a, b) => a.order - b.order);
-            // A missing value ends the current segment; the next valid point starts a new one.
             type Point = typeof points[number];
+            let vertices = points;
+            if (levels && lines.size > 1) {
+                const present = new Set<number>();
+                for (const point of points) {
+                    present.add(point.order);
+                    if (!point.missing) levels.set(point.order, { x: point.x, y: point.y });
+                }
+                if (present.size < levels.size || points.some(p => p.missing)) {
+                    vertices = [...points];
+                    for (const [order, pos] of levels) if (!present.has(order)) {
+                        vertices.push({ ...points[0], ...pos, order, missing: false, size: NaN, alpha: NaN });
+                    }
+                }
+            }
+            vertices.sort((a, b) => a.order - b.order);
+            // A missing value ends the current segment; the next valid point starts a new one.
             const segments: Point[][] = [];
             let open: Point[] | undefined;
-            for (const point of points) {
+            for (const point of vertices) {
                 if (point.missing) { open = undefined; continue; }
                 if (!open) segments.push(open = []);
                 open.push(point);

@@ -176,3 +176,35 @@ test('explicit normalization uses the first quantitative axis, never a time axis
     assert.equal(time.panes[0].marks[0].share, undefined);
     assert.ok(time.panes[0].xDomain[0] > 100000);
 });
+
+test('non-linear axes keep original positions instead of stacking to fractions outside the range', async () => {
+    for (const type of ['log', 'sqrt', 'symlog', 'pow'] as const) {
+        for (const mark of ['point', 'line', 'circle', 'tick', 'text'] as const) {
+            const m = await model({ ...bars, mark, stack: 'normalize', rows: field('sum'), columns: field('product'),
+                scales: { rows: { type, min: 1, max: 100 } } }, piles);
+            assert.deepEqual(m.panes[0].yDomain, [1, 100]);
+            assert.ok(m.rows.leaves[0].scale!.labels!.every(label => !label.includes('%')));
+            assert.equal(fullScene(m).items.filter(p => p.selection).length, 5);
+            assert.ok(m.panes[0].marks.every(t => t.share === undefined));
+        }
+    }
+});
+
+test('text alone can order a normalized stack', async () => {
+    const m = await model({ ...bars, mark: 'text', stack: 'normalize', color: undefined, text: 'segment', rows: field('sum'), columns: field('product') }, piles);
+    const p = m.panes[0].marks.filter(t => t.record.product === 'p');
+    assert.deepEqual(p.map(t => [t.record.segment, t.end]), [['b', .75], ['a', 1]]);
+});
+
+test('a gap in a normalized line adds a zero contribution to the path without creating records', async () => {
+    const rows = series.filter(r => !(r.month === months[1] && r.segment === 'b'));
+    const m = await model({ ...area, mark: 'line', stack: 'normalize' }, rows);
+    const scene = fullScene(m);
+    assert.equal(m.panes[0].records.length, 5);
+    assert.equal(scene.items.filter(p => p.selection).length, 5);
+    const paths = scene.items.filter(p => p.kind === 'path' && !p.under).map(p => corners(p.path!));
+    assert.equal(paths.length, 2);
+    assert.deepEqual(paths.map(p => p.length), [3, 3]);
+    assert.ok(near(paths[0][1][1], m.frame.top + m.rows.size - metrics.scalePadStart));
+    assert.ok(near(paths[1][1][1], m.frame.top + metrics.scalePadEnd));
+});

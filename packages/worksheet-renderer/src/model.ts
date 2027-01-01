@@ -20,7 +20,11 @@ function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDra
 export function normalizedAxis(spec: WorksheetSpec, x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
     if (spec.stack !== 'normalize' || !['point', 'circle', 'tick', 'line', 'text'].includes(spec.mark)) return;
     const quantitative = (f?: FieldInstance) => f?.display === 'continuous' && f.scale !== 'time';
-    return quantitative(x) ? 'x' : quantitative(y) ? 'y' : undefined;
+    const axis = quantitative(x) ? 'x' : quantitative(y) ? 'y' : undefined;
+    if (!axis) return;
+    // Vega-Lite suppresses the stack transform on non-linear value scales.
+    const type = spec.scales?.[axis === 'x' ? 'columns' : 'rows']?.type;
+    return type && type !== 'linear' ? undefined : axis;
 }
 
 /** Bars and areas represent the full interval of a stack. */
@@ -55,7 +59,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // The first series is drawn at the top of a vertical stack or at the left
     // of a horizontal one. Preserve input order within equal series. Quantitative
     // visual channels can order endpoints without splitting the line itself.
-    const order = endpoint ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape]
+    const order = endpoint ? [plan.spec.color, plan.spec.opacity, plan.spec.size, plan.spec.shape, plan.spec.mark === 'text' ? plan.spec.text : undefined]
         .filter((id): id is string => Boolean(id)).map(id => resultKey(plan.spec.instances[id])) : series.map(f => f.field);
     const sorted = [...items].sort((a, b) => {
         for (const key of order) {
