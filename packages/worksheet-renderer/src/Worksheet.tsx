@@ -6,13 +6,13 @@ import { valueKey } from './keys';
 import { defaultFont, setTextMeasure } from './layout';
 import type { Formats } from './formats';
 import { memberLabel } from './time';
-import { buildModel, type Zoom } from './model';
+import { buildModel, markQuery, type Zoom } from './model';
 import { withoutAxis, axesAt, panned, withRange, zoomed } from './zoom';
 import { buildScene, type Primitive, type Scene } from './scene';
 import { exportVegaSpec, sceneData, vegaSpec } from './vegaBackend';
 import { WorksheetExportError, worksheetImage, worksheetImageGrid, worksheetImageScene, worksheetImageSize, type WorksheetImageGrid } from './imageExport';
 import { resultTables, type ResultTable } from './export';
-import type { Computation, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
+import type { Computation, MarkQuery, Row, Selection, WorksheetSpec, WorksheetWarning } from './types';
 
 export interface WorksheetHandle {
     /** The whole sheet, not only the part in the window, with headers, axes and legend. */
@@ -52,7 +52,7 @@ export interface WorksheetProps {
      * Called with the mark under a plain click, after the sheet's own selection, and with the DOM
      * event, whose position places a menu and whose propagation the host may stop.
      */
-    onMarkClick?: (selection: Selection, event: MouseEvent) => void;
+    onMarkClick?: (selection: Selection, event: MouseEvent, query?: MarkQuery) => void;
     onStatusChange?: (status: WorksheetStatus) => void;
     /** Data-dependent omissions in the current sheet. An empty list clears earlier warnings. */
     onWarningsChange?: (warnings: readonly WorksheetWarning[]) => void;
@@ -397,7 +397,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
                         const next = new Map(additive ? selection : []);
                         if (additive && next.has(hit.id)) next.delete(hit.id); else next.set(hit.id, hit);
                         select(next);
-                        if (!additive) markClick.current?.(hit, event);
+                        if (!additive) markClick.current?.(hit, event, model && markQuery(model, hit));
                     }} />
                 </div>
             </div>
