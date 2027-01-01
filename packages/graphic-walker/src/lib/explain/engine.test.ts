@@ -1,5 +1,5 @@
 import { isMarkRow, markFilters } from './queries';
-import { markKeyOf } from './explainers/modelCommon';
+import { baseFeatures, markKeyOf } from './explainers/modelCommon';
 import type { IDataQueryPayload, IRow, IViewField } from '../../interfaces';
 import { explainMarkAll, explainMark } from './engine';
 import type { IExplainContext, IExplainer } from './types';
@@ -76,6 +76,13 @@ describe('explain engine', () => {
         expect(isMarkRow({ id: new Date(1) }, ctx)).toBe(true);
         expect(isMarkRow({ id: '10' }, { ...ctx, selectedMark: { id: 10 } })).toBe(true);
         expect(markKeyOf({ id: 10 }, ctx)).toEqual(markKeyOf({ id: '10' }, ctx));
+    });
+
+    it('does not invent per-second categories for distinct millisecond marks in the base model', () => {
+        const ctx = { ...CTX, viewDimensions: [{ fid: 'id' } as IViewField] };
+        const rows = Array.from({ length: 12 }, (_, i) => ({ id: new Date(Math.floor(i / 3) * 1000 + i % 3) }));
+        const features = baseFeatures(ctx, { rows, selectedIndex: 0, y: rows.map((_, i) => i) });
+        expect(features).toEqual(rows.map(() => []));
     });
 
     it('respects the concurrency cap', async () => {

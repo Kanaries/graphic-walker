@@ -89,13 +89,14 @@ export function baseFeatures(ctx: IExplainContext, table: IMarksTable): number[]
     const n = table.rows.length;
     const cols: number[][] = [];
     for (const dim of ctx.viewDimensions) {
-        const values = table.rows.map((row) => String(row[dim.fid]));
+        const values = table.rows.map((row) => markMemberKey(row[dim.fid]));
         const distinct = [...new Set(values)];
+        // Fall back before allocating one column per distinct timestamp.
+        if (cols.length + distinct.length - 1 > n / 2) return table.rows.map(() => []);
         for (const v of distinct.slice(1)) {
             cols.push(values.map((x) => (x === v ? 1 : 0)));
         }
     }
-    if (cols.length > n / 2) return table.rows.map(() => []);
     // transpose to row-major
     return table.rows.map((_, r) => cols.map((col) => col[r]));
 }
