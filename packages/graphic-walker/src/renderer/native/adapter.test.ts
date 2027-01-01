@@ -75,7 +75,10 @@ describe('chartToWorksheet', () => {
         expect(viewMeasures.map((f) => f.fid)).toEqual(['Profit']);
         expect(notes).toEqual(['Measures on the row shelf are not part of a pie. The angle shelf sizes the slices.', 'Not drawn yet: radius.']);
         expect(chartToWorksheet(chart({ color: [dim('Segment')] }, { geoms: ['arc'] })).spec!.angle).toBeUndefined();
-        expect(chartToWorksheet(chart({ theta: [dim('Segment')] }, { geoms: ['arc'] })).error).toMatch(/Angle is a dimension/);
+        const category = chartToWorksheet(chart({ theta: [dim('Segment')] }, { geoms: ['arc'] }));
+        expect(category.spec!.instances[category.spec!.angle!]).toMatchObject({ field: 'Segment', display: 'discrete' });
+        expect(category.viewDimensions.map(f => f.fid)).toEqual(['Segment']);
+        expect(category.viewMeasures).toEqual([]);
     });
     test('a box plot keeps every dimension as a header and does not start its axis from zero', () => {
         const { spec, notes } = chartToWorksheet(chart({
