@@ -50,3 +50,13 @@ test('only ordered interior stops change legend sampling', async () => {
         colors.forEach((p, i) => assert.equal(p.fill, continuousColor(m.colorScale!, 100 * (i + .5) / 40)));
     }
 });
+
+test('stops in the same pixel paint in domain order and a wide export stays bounded', async () => {
+    const m = await sheet(-1, 1000, [0, 1]);
+    const colors = ramp(fullScene(m));
+    assert.equal(colors[0].fill, continuousColor(m.colorScale!, 1));
+    assert.notEqual(colors[0].fill, continuousColor(m.colorScale!, 0));
+    const wide = worksheetImageScene({ ...m, legendWidth: 12_000 }, lightTheme);
+    assert.ok(wide.width >= 12_000);
+    assert.equal(ramp(wide).length, 256);
+});

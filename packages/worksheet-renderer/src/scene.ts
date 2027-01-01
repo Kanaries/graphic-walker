@@ -1072,8 +1072,9 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // On an asymmetric ramp the middle color may occupy less
                 // than a regular sample. Paint its exact value at its pixel,
                 // keeping the number of rectangles bounded by the strip.
-                const steps = stops?.length ? Math.max(40, Math.floor(inner)) : 40;
+                const steps = stops?.length ? Math.min(256, Math.max(40, Math.floor(inner))) : 40;
                 const samples = Array.from({ length: steps }, (_, i) => low + (high - low) * (i + .5) / steps);
+                // As in paint order, the last stop in a shared sample wins.
                 for (const stop of stops ?? []) {
                     const t = (stop - low) / (high - low);
                     if (t >= 0 && t <= 1) samples[Math.min(steps - 1, Math.floor(t * steps))] = stop;
