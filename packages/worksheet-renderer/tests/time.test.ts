@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { angleDomain } from '../src/angle';
 import { compileWorksheet } from '../src/compiler';
 import { timeScale, timeValue } from '../src/time';
 import { field, nest, type Row, type WorksheetSpec } from '../src/types';
@@ -111,4 +112,64 @@ test('a date axis that passes the start of 1970 draws no zero line there', async
     // The value axis starts at zero and keeps its zero line; it is the only one.
     const zero = scene.items.filter(p => p.kind === 'rect' && p.fill === lightTheme.zero);
     assert.ok(zero.length === 1 && zero[0].height === 1, `zero lines: ${JSON.stringify(zero.map(p => [p.width, p.height]))}`);
+});
+
+test('calendar ticks sample whole periods, including Sunday and ISO weeks across New Year', () => {
+    const mon = utc('2020-12-28');
+    const iso = timeScale(mon, utc('2021-02-01'), 620, 62, undefined, 'iso_week');
+    assert.deepEqual(iso.labels, ['2020 W53', '2021 W01', '2021 W02', '2021 W03', '2021 W04', '2021 W05']);
+    assert.ok(iso.ticks.every(t => new Date(t).getUTCDay() === 1));
+    const sun = timeScale(utc('2023-12-31'), utc('2024-01-07'), 500, 62, undefined, 'week');
+    assert.deepEqual(sun.labels, ['2023 W53', '2024 W01']);
+    assert.ok(sun.ticks.every(t => new Date(t).getUTCDay() === 0));
+    assert.deepEqual(timeScale(mon, mon, 500, 62, undefined, 'iso_week').labels, ['2020 W53']);
+    assert.deepEqual(timeScale(utc('2023-10-01'), utc('2024-04-01'), 500, 62, undefined, 'quarter').labels, ['2023 Q4', '2024 Q1', '2024 Q2']);
+    assert.deepEqual(timeScale(utc('2024-01-01'), utc('2024-12-30'), 500, 62, undefined, 'iso_year').labels, ['2024', '2025']);
+    assert.deepEqual(timeScale(utc('2024-12-30'), utc('2024-01-01'), 500, 62, undefined, 'iso_year').labels, ['2025', '2024']);
+    const many = timeScale(utc('2000-01-01'), utc('2025-01-01'), 600, 60, undefined, 'second');
+    assert.equal(many.ticks.length, 10);
+    assert.equal(new Set(many.labels).size, 10);
+});
+
+test('drilled weeks keep the same label on axes, headers, color and tooltips in both display zones', async () => {
+    for (const timeOffset of [-7 * 3600000, 8 * 3600000]) {
+        const date = { ...instances.date, timeOffset, timeUnit: 'iso_week' as const };
+        const members = { ...instances, date, key: { ...date, id: 'key', display: 'discrete' as const } };
+        const rows = [utc('2020-12-28'), utc('2021-01-04')].map((t, i) => ({ date: t - timeOffset, value: i + 1 }));
+        const line = await model({ ...base, instances: members, rows: field('sum'), columns: field('date'), mark: 'line', color: 'key' }, rows);
+        const labels = ['2020 W53', '2021 W01'];
+        assert.deepEqual(line.columns.leaves[0].scale?.labels, labels);
+        assert.deepEqual(line.legends[0].entries.map(e => e.label), labels);
+        const bars = await model({ ...base, instances: members, rows: field('key'), columns: field('sum'), mark: 'bar' }, rows);
+        assert.deepEqual(fullScene(bars).items.filter(p => p.layer === 'rowHeader' && p.tooltip?.startsWith('Date')).map(p => p.text), labels);
+        for (const sheet of [line, bars]) {
+            const marks = fullScene(sheet).items.filter(p => p.selection);
+            for (const label of labels) assert.ok(marks.some(p => p.tooltip?.includes('Date: ' + label)));
+        }
+    }
+});
+
+test('ISO year angle spans from actual Monday timestamps abut across both 52 and 53 week years', () => {
+    const date = { ...instances.date, timeUnit: 'iso_year' as const };
+    const rows = ['2019-12-30', '2021-01-04', '2022-01-03'].map(iso => ({ date: utc(iso) }));
+    const domain = angleDomain(date);
+    for (const row of rows) domain.add(row);
+    assert.deepEqual(rows.map(domain.resolve()), [
+        { start: 0, end: 53 / 157 },
+        { start: 53 / 157, end: 105 / 157 },
+        { start: 105 / 157, end: 1 },
+    ]);
+});
+
+test('drilled year boundaries keep years below 100 in order and zoom can omit all boundaries', () => {
+    const first = utc('0000-01-01T00:00:00Z');
+    const years = timeScale(first, utc('2024-01-01'), 600, 62, undefined, 'year');
+    assert.equal(years.ticks[0], first);
+    assert.ok(years.ticks.every((t, i) => !i || t > years.ticks[i - 1]));
+    const iso = timeScale(utc('0097-12-01'), utc('0100-01-15'), 600, 62, undefined, 'iso_year');
+    assert.deepEqual(iso.labels, ['98', '99', '100']);
+    assert.ok(iso.ticks.every(t => new Date(t).getUTCDay() === 1));
+    const zoom = timeScale(utc('2024-08-05'), utc('2024-08-12'), 400, 62, undefined, 'quarter');
+    assert.deepEqual(zoom.ticks, [utc('2024-08-05')]);
+    assert.deepEqual(zoom.labels, ['2024 Q3']);
 });

@@ -1,6 +1,6 @@
 import type { IChart } from '../interfaces';
 import { CLASSIC_CROSS_LIMIT } from '../lib/gog';
-import type { NativeRenderer } from './nativeTypes';
+import type { NativeRenderer, NativeUnsupported } from './nativeTypes';
 
 /** Raw previews may predate the renderer setting. They retain their original
  * Vega route unless the chart explicitly names the worksheet renderer. */
@@ -21,7 +21,8 @@ export interface ShelfOverflow {
  * - levels: the chart has more dimensions on a shelf than its renderer shows.
  */
 export type ChartNoticeContent =
-    | { state: 'unsupported' | 'failed'; reason: string }
+    | ({ state: 'unsupported' } & Pick<NativeUnsupported, 'reason' | 'message'>)
+    | { state: 'failed'; reason: string }
     | { state: 'levels'; renderer: 'vega-lite' | 'observable-plot'; shelves: ShelfOverflow[] };
 
 /**
@@ -47,7 +48,7 @@ export function routeChart(chart: IChart, worksheet: NativeRenderer): ChartRoute
     if (renderer === 'native') {
         const cannot = worksheet.check(chart);
         if (!cannot) return { to: 'native' };
-        return cannot.empty ? { to: 'blank' } : { to: 'notice', notice: { state: 'unsupported', reason: cannot.reason } };
+        return cannot.empty ? { to: 'blank' } : { to: 'notice', notice: { state: 'unsupported', reason: cannot.reason, message: cannot.message } };
     }
     // The editor keeps these shelves within the limit while one of these renderers is chosen. A chart
     // built under the worksheet renderer can hold more, and would be drawn here with levels left out.

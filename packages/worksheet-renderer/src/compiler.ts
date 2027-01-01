@@ -1,18 +1,24 @@
 import { applyFold, planFold } from './fold';
 import { resultKey, type AxisBranch, type AxisExpr, type Binding, type Computation, type FieldInstance, type Plan, type QueryTask, type Ranking, type Row, type WorksheetSpec } from './types';
 
+/** An unsupported chart configuration the host can explain in its own language.
+ * Other errors (including computation failures) keep their original text. */
+export class WorksheetValidationError extends Error {
+    constructor(readonly code: string, message: string) { super(message); }
+}
+
 function expand(expr: AxisExpr): string[][] {
     if (expr.kind === 'empty') return [[]];
     if (expr.kind === 'field') return [[expr.instanceId]];
     if (!expr.items.length) throw new Error(`${expr.kind} must contain at least one expression.`);
     if (expr.kind === 'concat') {
         const branches = expr.items.flatMap(expand);
-        if (branches.length > 256) throw new Error('V0 supports at most 256 axis branches. Reduce concatenated alternatives.');
+        if (branches.length > 256) throw new WorksheetValidationError('concat_limit', 'V0 supports at most 256 axis branches. Reduce concatenated alternatives.');
         return branches;
     }
     return expr.items.reduce<string[][]>((left, item) => {
         const right = expand(item);
-        if (left.length * right.length > 256) throw new Error('V0 supports at most 256 axis branches. Reduce crossed alternatives.');
+        if (left.length * right.length > 256) throw new WorksheetValidationError('cross_limit', 'V0 supports at most 256 axis branches. Reduce crossed alternatives.');
         return left.flatMap(a => right.map(b => [...a, ...b]));
     }, [[]]);
 }
@@ -88,17 +94,17 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     for (const [id, role] of [[spec.size, 'Size'], [spec.opacity, 'Opacity']] as const) {
         if (!id) continue;
         const f = instance(id, role);
-        if (f.scale === 'time' && f.display === 'continuous') throw new Error(`${role} takes a dimension or a measure, not a date axis.`);
+        if (f.scale === 'time' && f.display === 'continuous') throw new WorksheetValidationError(role === 'Size' ? 'size_date' : 'opacity_date', `${role} takes a dimension or a measure, not a date axis.`);
         encodings.push(f);
     }
     if (spec.shape) {
         const f = instance(spec.shape, 'Shape');
-        if (f.aggregate || f.display !== 'discrete') throw new Error('Shape takes a dimension.');
+        if (f.aggregate || f.display !== 'discrete') throw new WorksheetValidationError('shape_dimension', 'Shape takes a dimension.');
         encodings.push(f);
     }
     if (spec.angle && spec.mark === 'arc') {
         const f = instance(spec.angle, 'Angle');
-        if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new Error('Only a numeric angle can be aggregated.');
+        if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new WorksheetValidationError('angle_numeric', 'Only a numeric angle can be aggregated.');
         encodings.push(f);
     }
     const tasks = new Map<string, QueryTask>();
@@ -121,11 +127,11 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const rawBar = isRawNumericBar(spec.mark, column.position, row.position);
         const aggregateBar = isAggregateNumericBar(spec.mark, column.position, row.position);
         if (!rawBar && !aggregateBar && (spec.mark === 'bar' || spec.mark === 'area') && ((spec.mark === 'area' && !continuous.length) || (continuous.length === 2 && continuous.filter(f => f!.aggregate).length !== 1))) {
-            throw new Error(`${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
+            throw new WorksheetValidationError(spec.mark === 'bar' ? 'bar_axis' : 'area_axis', `${spec.mark === 'bar' ? 'Bar' : 'Area'} marks need one measure axis. The other axis can be discrete, or an unaggregated continuous field such as a date.`);
         }
-        if (spec.mark === 'arc' && continuous.length) throw new Error('Arc marks take dimensions on rows and columns. The measure goes on angle.');
+        if (spec.mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
         if (spec.mark === 'boxplot' && (continuous.length !== 1 || continuous[0]!.scale === 'time')) {
-            throw new Error('A box plot needs exactly one measure axis. The other axis takes dimensions.');
+            throw new WorksheetValidationError('box_axis', 'A box plot needs exactly one measure axis. The other axis takes dimensions.');
         }
         if (shared) {
             bindings.push({ row, column, taskId: shared.id });
@@ -137,7 +143,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         const raw = (rawBar && !used.some(f => f.aggregate)) || (spec.mark === 'boxplot' && !continuous[0]!.aggregate);
         // Only fields used to split boxes have to exist on each raw observation.
         if (spec.mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
-            throw new Error('A box plot of individual records takes unaggregated fields on its channels.');
+            throw new WorksheetValidationError('box_raw_channels', 'A box plot of individual records takes unaggregated fields on its channels.');
         }
         const id = (raw ? 'raw:' : '') + JSON.stringify(groupBy);
         let task = tasks.get(id);
@@ -190,7 +196,7 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     for (const task of tasks.values()) {
         // Alias collisions must fail before dispatch rather than overwrite grouped data.
-        if (task.measures.some(m => task.groupBy.includes(resultKey(m)))) throw new Error('A source field conflicts with a reserved worksheet result alias.');
+        if (task.measures.some(m => task.groupBy.includes(resultKey(m)))) throw new WorksheetValidationError('reserved_field', 'A source field conflicts with a reserved worksheet result alias.');
         const by = limited.get(task.id);
         task.payload = { workflow: [
             ...(spec.filters?.length ? [{ type: 'filter' as const, filters: spec.filters.map(f => ({ fid: f.field, rule: { type: 'one of' as const, value: f.values } })) }] : []),

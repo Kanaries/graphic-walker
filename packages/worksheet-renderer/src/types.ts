@@ -18,7 +18,7 @@ export interface FieldInstance {
      * 'bin' positions a mark between the two numeric bounds of a [lower, upper] pair.
      */
     scale?: 'linear' | 'time' | 'bin';
-    /** For a discrete time field: the calendar unit its members were truncated to, which picks the label. A full date without it. */
+    /** Calendar unit used for grouping, tick boundaries, member labels and date sectors. */
     timeUnit?: TimeUnit;
     /**
      * Milliseconds added to every time of this field before it is placed or labelled. Labels are
