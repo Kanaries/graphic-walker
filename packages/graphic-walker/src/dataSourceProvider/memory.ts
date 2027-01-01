@@ -59,7 +59,7 @@ export interface IMemoryDataSourceProvider extends IDataSourceProvider {
 }
 
 export function createMemoryProvider(initData?: string | null): IMemoryDataSourceProvider {
-    const store = new DataStore();
+    const store = new DataStore({ deferRenderer: true });
     const listeners = createListenerRegistry<IDataSourceListener>();
     /** Datasets the console has already been told about. */
     const reportedOmissions = new Set<string>();
@@ -139,7 +139,7 @@ export function createMemoryProvider(initData?: string | null): IMemoryDataSourc
                 throw new Error('cannot find dataset');
             }
             const metaId = dataSet.metaId;
-            const specs = store.visDict[metaId];
+            const specs = store.ensureSpecs(metaId);
             if (!specs) {
                 throw new Error('cannot find specs');
             }

@@ -121,6 +121,7 @@ export interface WorksheetSpec {
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
      * the pile, so every pile runs from 0 to 100%. 'center' stacks them end to end with the
      * pile centered on zero. Both of those pile magnitudes, whatever the sign.
+     * Lines, points, circles, ticks and text use the cumulative endpoint for 'normalize'.
      */
     stack?: boolean | 'normalize' | 'center';
     /**
@@ -137,8 +138,9 @@ export interface WorksheetSpec {
     /**
      * Keeps only the first `rows` records of each result, as a query limit does. With `by`
      * the records are first ordered by that field, which makes it a top or bottom N.
+     * Ties use each instance in `thenBy` in turn, in the same direction.
      */
-    limit?: { rows: number; by?: string; direction?: 'ascending' | 'descending' };
+    limit?: { rows: number; by?: string; thenBy?: string[]; direction?: 'ascending' | 'descending' };
     /** Where the innermost column headers go. By default at the bottom when rows carry a value axis, as in Tableau. */
     innerColumnHeader?: 'top' | 'bottom';
     filters?: { field: string; values: Value[] }[];

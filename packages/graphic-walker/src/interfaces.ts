@@ -509,8 +509,8 @@ export interface IChartExportResult<T extends 'svg' | 'data-url' = 'svg' | 'data
     mode: T;
     title: string;
     /**
-     * The complete chart, with repeated Vega views composed into one image.
-     * Individual view exports remain available in `charts`.
+     * The complete chart, including every repeated view. Worksheet returns the whole sheet here.
+     * Individual views in `charts` follow the repeated row and column fields in row-major order.
      */
     combinedData?: string;
     nCols: number;
@@ -529,9 +529,14 @@ export interface IChartExportResult<T extends 'svg' | 'data-url' = 'svg' | 'data
     chartType?: string;
 }
 
+export interface IChartExportOptions {
+    /** Export only the whole Worksheet without rendering its repeated cells separately. Other renderers ignore this option. */
+    worksheet?: 'combined';
+}
+
 interface IExportChart {
-    <T extends Extract<IChartExportResult['mode'], 'svg'>>(mode?: T): Promise<IChartExportResult<T>>;
-    <T extends IChartExportResult['mode']>(mode: T): Promise<IChartExportResult<T>>;
+    <T extends Extract<IChartExportResult['mode'], 'svg'>>(mode?: T, options?: IChartExportOptions): Promise<IChartExportResult<T>>;
+    <T extends IChartExportResult['mode']>(mode: T, options?: IChartExportOptions): Promise<IChartExportResult<T>>;
 }
 
 export interface IChartListExportResult<T extends 'svg' | 'data-url' = 'svg' | 'data-url'> {
@@ -1079,7 +1084,9 @@ export interface IVizStoreProps {
     defaultConfig?: IDefaultConfig;
     /** Initial UI defaults. Changes do not override user actions or a reused keepAlive store. */
     defaultUIConfig?: IDefaultUIConfig;
-    defaultRenderer?: 'vega-lite' | 'observable-plot' | 'native';
+    /** Default for new charts and imports without layout.renderer. A saved renderer takes precedence,
+     * followed by defaultConfig.layout.renderer, this prop and finally 'native'. */
+    defaultRenderer?: IVisualLayout['renderer'];
 }
 
 export interface ILocalComputationProps {
