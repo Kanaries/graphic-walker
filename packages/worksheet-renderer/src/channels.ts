@@ -1,6 +1,6 @@
 import { valueKey } from './keys';
 import { positionValue } from './time';
-import type { FieldInstance, Row, Value } from './types';
+import { resultKey, type FieldInstance, type Row, type Value } from './types';
 import { position, type ScaleType } from './warp';
 
 /**
