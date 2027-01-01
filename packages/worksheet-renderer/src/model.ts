@@ -263,6 +263,7 @@ interface AxisCounts {
     field: string;
     label: string;
     time: boolean;
+    bin: boolean;
     hasValue: boolean;
     missing: number;
     invalid: number;
@@ -271,13 +272,14 @@ interface AxisCounts {
 function countsFor(omissions: Map<string, AxisCounts>, f: FieldInstance): AxisCounts {
     let counts = omissions.get(f.id);
     if (!counts) {
-        counts = { field: f.field, label: f.label, time: f.scale === 'time', hasValue: false, missing: 0, invalid: 0 };
+        counts = { field: f.field, label: f.label, time: f.scale === 'time', bin: f.scale === 'bin', hasValue: false, missing: 0, invalid: 0 };
         omissions.set(f.id, counts);
     }
     return counts;
 }
 function omit(counts: AxisCounts, raw: unknown) {
-    if (raw == null || (typeof raw === 'string' && !raw.trim()) || (typeof raw === 'number' && !Number.isFinite(raw))) counts.missing++;
+    const missingBounds = counts.bin && Array.isArray(raw) && raw.length === 2 && (raw[0] == null || raw[1] == null);
+    if (raw == null || missingBounds || (typeof raw === 'string' && !raw.trim()) || (typeof raw === 'number' && !Number.isFinite(raw))) counts.missing++;
     else {
         counts.invalid++;
         counts.example ??= raw;
@@ -373,7 +375,11 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             const raw = mark.record[resultKey(f)];
             // A missing interval has no drawable coordinate on either axis.
             // Keep the source row for exports without stretching its partner.
-            if ((f.scale === 'bin' && !isBin(raw)) || (other?.scale === 'bin' && !isBin(mark.record[other.field]))) continue;
+            if (f.scale === 'bin' && !isBin(raw)) {
+                omit(counts, raw);
+                continue;
+            }
+            if (other?.scale === 'bin' && !isBin(mark.record[other.field])) continue;
             // Summary timestamps have already been shifted to the display time zone.
             const value = mark.box && carriesValue ? mark.box.median : positionValue(f, mark.record, spec.mark);
             if (!Number.isFinite(value)) {
@@ -392,9 +398,16 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             if (log && (!crossesZero || (!bars && spec.mark !== 'rect'))) log[value === 0 ? 'zero' : value < 0 ? 'negative' : 'positive']++;
             // Zero cannot be a log endpoint. Reserve a decade on each side the
             // interval reaches. A crossing bin can be shown on either signed axis.
-            const edges = crossesZero ? [raw[0], raw[0] / 10, raw[1] / 10, raw[1]]
-                : bin && log && (raw[0] === 0 || raw[1] === 0)
-                    ? [raw[0] || raw[1] / 10, raw[1] || raw[0] / 10] : raw;
+            let edges = raw;
+            if (crossesZero) {
+                // Only intervals can straddle zero. A mark placed at its
+                // midpoint can contribute to the domain of just that sign.
+                if (bars || spec.mark === 'rect') edges = [raw[0], raw[0] / 10, raw[1] / 10, raw[1]];
+                else if (value !== 0) edges = value < 0 ? [raw[0], value / 10] : [value / 10, raw[1]];
+                else continue;
+            } else if (bin && log && (raw[0] === 0 || raw[1] === 0)) {
+                edges = [raw[0] || raw[1] / 10, raw[1] || raw[0] / 10];
+            }
             for (const v of bin ? edges : (spans || stack) && carriesValue ? [mark.start, mark.end] : [value]) {
                 if (!Number.isFinite(v) || (log && v === 0)) continue;
                 populated = true;
@@ -742,7 +755,10 @@ function buildFrame(rows: AxisLayout, columns: AxisLayout, panes: Pane[], spec: 
 /** Ranges that replace what the data asks for, by the key of the axis scale. */
 export type Zoom = Readonly<Record<string, readonly [number, number]>>;
 
-export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number; boxSource?: WorksheetModel; imageCell?: boolean }, formats?: Formats, zoom?: Zoom): WorksheetModel {
+export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
+    width: number; height: number; headerWidth?: number; font?: string; scrollbar?: number;
+    boxSource?: WorksheetModel; imageCell?: boolean; imageSteps?: ReadonlyMap<string, number>;
+}, formats?: Formats, zoom?: Zoom): WorksheetModel {
     const { spec } = plan;
     setFont(target?.font);
     const format = resolveFormats(formats);
@@ -955,6 +971,12 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const warnings: WorksheetWarning[] = [];
     const scaleColumns = assignScales(columns, 'x', panes, plan, format, warnings, omissions.x, zoom, source?.columns, target?.imageCell);
     const scaleRows = assignScales(rows, 'y', panes, plan, format, warnings, omissions.y, zoom, source?.rows, target?.imageCell);
+    // A split image inherits the final plot geometry. Its own tick labels
+    // and legend are measured outside that plot, even for very narrow cells.
+    const imageSteps = target?.imageSteps;
+    if (imageSteps) for (const axis of [columns, rows]) {
+        resizeAxis(axis, leaf => imageSteps.get(axis.groups[leaf.group].id) ?? leaf.size);
+    }
     const scales = () => { scaleColumns(); scaleRows(); };
     scales();
     // A color range comes from the complete result, like an axis range.
@@ -1053,8 +1075,9 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     }
     // Keep room for the marks when long labels need a horizontally scrolling legend.
     const plotWidth = (width: number) => width - frame.left - (width - frame.left - frame.right < metrics.slotMinWidth ? 0 : frame.right);
-    const fitWidth = target && (spec.fit === 'width' || spec.fit === 'both') && columns.size > 0;
-    const fitHeight = target && (spec.fit === 'height' || spec.fit === 'both') && rows.size > 0;
+    const resize = target && !imageSteps;
+    const fitWidth = resize && (spec.fit === 'width' || spec.fit === 'both') && columns.size > 0;
+    const fitHeight = resize && (spec.fit === 'height' || spec.fit === 'both') && rows.size > 0;
     // Header and axis sizes depend on the steps and the steps on what the headers leave over.
     // Two rounds settle it; the frame of the first round is kept so the second fits it exactly.
     if (fitWidth || fitHeight) for (let round = 0; round < 2; round++) {
@@ -1063,7 +1086,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
         scales();
         if (round === 0) frame = measure();
     }
-    const stretch = target && !spec.fit ? spec.stretch : undefined;
+    const stretch = resize && !spec.fit ? spec.stretch : undefined;
     if (target && stretch && columns.leaves.length && rows.leaves.length) {
         const { width: windowWidth, height: windowHeight } = target;
         const pie = spec.mark === 'arc', wide = stretch !== 'height', tall = stretch !== 'width';
