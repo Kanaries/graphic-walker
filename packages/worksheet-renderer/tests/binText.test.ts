@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compileWorksheet, executePlan } from '../src/compiler';
+import { lightTheme } from '../src/color';
+import { worksheetImageScene, worksheetImageSize } from '../src/imageExport';
 import { resultTables, tableToCSV } from '../src/export';
 import { metrics, scaleInsets, textWidth } from '../src/layout';
 import { buildModel } from '../src/model';
@@ -69,6 +71,69 @@ for (const transpose of [false, true]) {
         });
     }
 }
+
+test('a horizontal scrollbar takes space only in an overflowing fitted viewport', async () => {
+    const plan = compileWorksheet({ ...table, fit: 'both' });
+    const results = await executePlan(plan, reference(dense));
+    const target = { width: 350, height: 198 };
+    const original = buildModel(plan, results, target);
+    assert.ok(original.width > target.width);
+    for (const scrollbar of [14, 0, 22]) {
+        const live = buildModel(plan, results, { ...target, scrollbar });
+        assert.equal(live.width, original.width);
+        assert.ok(near(live.height, target.height - scrollbar, 1e-6));
+        assert.deepEqual(worksheetImageSize(live, lightTheme), worksheetImageSize(original, lightTheme));
+        assert.equal(worksheetImageScene(live, lightTheme).items.filter(p => p.selection).length, dense.length);
+        checkTable(live, dense.length);
+        const wide = buildModel(plan, results, { ...target, width: original.width + 1, scrollbar });
+        assert.ok(near(wide.height, target.height, 1e-6));
+    }
+});
+
+test('fit height reserves a horizontal scrollbar for a naturally wide sheet', async () => {
+    const plan = compileWorksheet({ ...table, fit: 'height' });
+    const results = await executePlan(plan, reference(dense));
+    const target = { width: 350, height: 198 };
+    const overlay = buildModel(plan, results, target);
+    const classic = buildModel(plan, results, { ...target, scrollbar: 15 });
+    assert.equal(classic.width, overlay.width);
+    assert.equal(classic.height, target.height - 15);
+    assert.deepEqual(worksheetImageSize(classic, lightTheme), worksheetImageSize(overlay, lightTheme));
+    const wide = buildModel(plan, results, { ...target, width: classic.width, scrollbar: 15 });
+    assert.equal(wide.height, target.height);
+    checkTable(classic, dense.length);
+});
+
+test('fitting with classic scrollbars preserves minimum row heights and zoom', async () => {
+    const plan = compileWorksheet({ ...table, fit: 'both' });
+    const results = await executePlan(plan, reference(dense));
+    const target = { width: 350, height: 108, scrollbar: 14 };
+    const live = buildModel(plan, results, target);
+    assert.ok(live.height > target.height);
+    checkTable(live, dense.length);
+    const key = live.columns.leaves[0].scale!.key!;
+    const zoomed = buildModel(plan, results, { ...target, height: 198 }, undefined, { [key]: [20, 70] });
+    assert.ok(near(zoomed.height, 184, 1e-6));
+    assert.equal(marks(zoomed).length, 36);
+    const image = worksheetImageScene(zoomed, lightTheme);
+    assert.equal(image.height, 198);
+    assert.equal(image.items.filter(p => p.selection).length, 36);
+});
+
+test('fewer Y ticks must not switch off the horizontal scrollbar that shortened the scale', async () => {
+    const plan = compileWorksheet({ ...table, columns: field('bin'), rows: field('sum'), fit: 'both' });
+    const source = bins.map((bin, i) => ({ bin, value: 1250 * i / 9 }));
+    const results = await executePlan(plan, reference(source));
+    const height = 180;
+    const natural = buildModel(plan, results, { width: 140, height });
+    const width = natural.width - 1;
+    const overlay = buildModel(plan, results, { width, height });
+    const classic = buildModel(plan, results, { width, height, scrollbar: 14 });
+    assert.ok(overlay.width > width);
+    assert.equal(classic.width, overlay.width);
+    assert.equal(classic.height, height - 14);
+    assert.deepEqual(worksheetImageSize(classic, lightTheme), worksheetImageSize(overlay, lightTheme));
+});
 
 test('two binned text axes use real lower bounds and independent observed gaps on logarithmic and linear scales', async () => {
     const spec: WorksheetSpec = { ...table, rows: field('other'), scaleScope: 'pane', stretch: 'both', scales: { columns: { type: 'log' } } };
