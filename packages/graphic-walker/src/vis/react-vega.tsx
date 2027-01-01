@@ -154,7 +154,9 @@ const ReactVega = forwardRef<IReactVegaHandler, ReactVegaProps>(function ReactVe
     const [viewPlaceholders, setViewPlaceholders] = useState<React.RefObject<HTMLDivElement>[]>([]);
     const mediaTheme = useContext(themeContext);
     const scales = useMemo(() => {
-        const cs = channelScaleRaw ?? {};
+        // A host may share this object (and its callbacks) across saved
+        // charts and renderer switches. Keep this chart's overrides local.
+        const cs: IChannelScales = { ...channelScaleRaw };
         if (scale) {
             for (const key of Object.keys(scale)) {
                 cs[key] = {

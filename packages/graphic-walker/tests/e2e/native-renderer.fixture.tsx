@@ -46,6 +46,7 @@ export interface RendererFixture {
     failQueries(on: boolean): void;
     releaseQueries(): Promise<void>;
     queries(): IDataQueryPayload[];
+    setScales(scales?: IChannelScales, appearance?: 'light' | 'dark'): void;
     setColorScale(color?: IChannelScales['color'], appearance?: 'light' | 'dark'): void;
     selection(): unknown;
     host: {
@@ -215,6 +216,7 @@ window.gw = {
         await Promise.all(pending);
     },
     queries: () => queries,
+    setScales: (scales, appearance) => mount(undefined, undefined, appearance, scales),
     setColorScale: (color, appearance) => mount(undefined, color, appearance),
     selection: () => store().selectedMarkObject,
     host: {
@@ -248,7 +250,7 @@ window.pureExport = () => pureRef.current!.getSVGData();
 const Component = params.has('viewer') ? GraphicRenderer : GraphicWalker;
 const imported = params.has('import') ? [chartOf({ name: 'Imported', rows: ['Region'], columns: ['Sales'] }, 0)] : undefined;
 const root = createRoot(document.getElementById('root')!);
-function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelScales['color'], appearance: 'light' | 'dark' = 'light') {
+function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelScales['color'], appearance: 'light' | 'dark' = 'light', scales?: IChannelScales) {
     root.render(
         pure ? (
             <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} />
@@ -269,7 +271,7 @@ function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelS
                     encoding: { x: { field: 'Category', type: 'nominal' }, y: { field: 'Sales', type: 'quantitative', aggregate: 'sum' } },
                 } : undefined}
                 appearance={appearance}
-                scales={color && { color }}
+                scales={scales ?? (color && { color })}
                 style={{ width: '100%', height: '100%' }}
             />
         )
