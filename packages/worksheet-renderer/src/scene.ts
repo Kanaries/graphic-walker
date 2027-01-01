@@ -1,6 +1,7 @@
 import { continuousColor, fillOf, labelInk, lightTheme, type Theme } from './color';
 import { inRange, legendFacetHeight, legendTitleHeight, level, memberIndex, opacityAt, paneChannel, paneColor, pointArea, shapes, thicknessShare } from './channels';
 import { trailPath } from './trail';
+import { binTextRoom, markFontSize, markText } from './text';
 import { position, warp } from './warp';
 import { isBin, isStructured, valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
@@ -37,6 +38,8 @@ export interface Primitive {
     radius?: [number, number, number, number];
     /** Font family of a text. The system font when absent. */
     font?: string;
+    /** Vertical text offset in px, preserving the data anchor at a pane edge. */
+    dy?: number;
     /** Outline of a symbol. A circle when absent. */
     symbol?: string;
     align?: 'left' | 'center' | 'right'; angle?: number; size?: number; fontSize?: number; fontWeight?: number; opacity?: number;
@@ -430,6 +433,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const dateBar = spec.mark === 'bar' && (dateX || dateY);
         const unit = dateBar && dateX !== dateY && !binX && !binY ? (dateX ? xField : yField)?.timeUnit : undefined;
         const clip: Box | undefined = aggregateBar || dateBar || binX || binY || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
+        const labelValue = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
+        const textWidths = spec.mark === 'text' && binX ? binTextRoom(pane, labelValue,
+            value => px(pane.xAxis ?? columns.leaves[pane.column.start], value), box.x0, box.x1, true, r0, r1) : undefined;
+        const textHeights = spec.mark === 'text' && binY ? binTextRoom(pane, labelValue,
+            value => py(pane.yAxis ?? rows.leaves[pane.row.start], value), box.y0, box.y1, false, c0, c1) : undefined;
         // A pane that ranges over its own values on a channel reads its marks against that range.
         const paneFill = pane.members?.color || pane.domains?.color
             ? fillOf(colorField, pane.members?.color ?? model.colors, paneColor(model.colorScale, pane), pane.palette ? { ...ink, category: pane.palette } : ink, cells)
@@ -834,19 +842,34 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     }
                 }
             } else if (spec.mark === 'text') {
-                // In a cell the number is written in full; along a value axis it is abbreviated like a tick.
-                const f = textField ?? (xField?.aggregate ? xField : yField?.aggregate ? yField : undefined);
-                const raw = f ? record[resultKey(f)] : undefined;
                 // Bins change position on a numeric scale but still identify a text table's cells.
                 const cell = (!xContinuous || binX) && (!yContinuous || binY);
-                const shown = !f ? '•' : raw == null ? '' : read(f, raw, n =>
-                    cell || (n !== 0 && Math.abs(n) < 1) ? format.number(n) : format.tick(n));
-                const fontSize = !sized ? metrics.fontSize : sizeRange ? Math.max(6, Math.round(inRange(sizeRange, sizeLevel))) : Math.round(9 + 15 * sizeLevel);
-                const content = cell ? fitText(shown, columnLeaf.size - 6, fontSize) : shown;
-                const half = binX ? textWidth(content, fontSize) / 2 : 0;
-                const list = noAxes && (f?.display === 'discrete' || columnLeaf.size > bodyRight - left);
+                const shown = markText(labelValue, record, format, cell);
+                if (!shown) continue;
+                let fontSize = markFontSize(sizeLevel, sizeRange);
+                let width = cell ? columnLeaf.size - 6 : Infinity;
+                const fill = colorField ? color : ink.text;
+                if (binX || binY) {
+                    const height = Math.min(rowLeaf.size, textHeights?.get(mark.column)?.get(y) ?? Infinity);
+                    const before = x - box.x0, after = box.x1 - x;
+                    width = Math.min(width, textWidths?.get(mark.row)?.get(x) ?? Infinity, Math.max(before, after, 2 * Math.min(before, after)));
+                    fontSize = Math.min(fontSize, Math.floor(height / 1.2));
+                    if (fontSize < 6 || (width < textWidth('…', fontSize) && width < textWidth(shown, fontSize))) {
+                        // Even an ellipsis cannot fit. Keep a small target for the
+                        // original value and tooltip until the viewer zooms in.
+                        const w = Math.max(1, Math.min(4, width)), h = Math.max(1, Math.min(4, height));
+                        rect('body', x - w / 2, y - h / 2, w, h, fill, extra);
+                        continue;
+                    }
+                    // Large Size settings need more than the normal 7px inset.
+                    const aligned = Math.max(box.y0 + fontSize * .6, Math.min(box.y1 - fontSize * .6, y));
+                    if (aligned !== y) extra.dy = aligned - y;
+                }
+                const content = width === Infinity ? shown : fitText(shown, width, fontSize) || (binX || binY ? '…' : '');
+                const half = binX || binY ? textWidth(content, fontSize) / 2 : 0;
+                const list = noAxes && (labelValue?.display === 'discrete' || columnLeaf.size > bodyRight - left);
                 const align = list || x - half < box.x0 ? 'left' : x + half > box.x1 ? 'right' : 'center';
-                text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, content, { align, fill: colorField ? color : ink.text, fontSize, ...extra });
+                text('body', list ? sx(columnLeaf.offset) + 3 : x, y + fontSize * 0.36, content, { align, fill, fontSize, ...extra });
             } else if (noAxes && (spec.mark === 'rect' || spec.mark === 'bar' || spec.mark === 'area')) {
                 // Every record shares this centre. Paint the widest cells first
                 // so smaller records can still be selected and labelled.
@@ -1125,13 +1148,34 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     function drawYAxis(leaf: AxisLeaf, layer: Layer, edge: number) {
         // A repeated measure with no finite values has a title but no pane scale.
         if (!leaf.scale && !(spec.mark === 'boxplot' && leaf.kind === 'continuous')) return;
+        const y0 = Math.max(sy(leaf.offset), top), y1 = Math.min(sy(leaf.offset + leaf.size), axisY);
+        // A 10px tick can extend 11px above its baseline and 3px below it.
+        // Leave a pixel above the next facet or the frozen strip.
+        const firstBaseline = y0 + 11, lastBaseline = y1 - 4, lineHeight = 14;
+        const labels: { y: number; baseline: number; value: string }[] = [];
         leaf.scale?.ticks.forEach((tick, index) => {
             const y = Math.round(py(leaf, tick));
             if (y < top || y > axisY) return;
             rect(layer, edge - 4, y, 4, 1, ink.line);
-            text(layer, edge - 7, y + 3.5, tickLabel(leaf, index), { align: 'right', fontSize: 10, fill: ink.muted });
+            const value = tickLabel(leaf, index);
+            if (!value || lastBaseline < firstBaseline) return;
+            labels.push({ y, baseline: Math.max(firstBaseline, Math.min(y + 3.5, lastBaseline)), value });
         });
-        const y0 = Math.max(sy(leaf.offset), top), y1 = Math.min(sy(leaf.offset + leaf.size), axisY);
+        // Clamping the ends can bring neighbours together, particularly on
+        // a non-linear scale. Keep both ends if they fit in the visible part.
+        labels.sort((a, b) => b.y - a.y);
+        const bottom = labels[0], upper = labels[labels.length - 1];
+        const reserveTop = bottom && bottom.y - upper.y >= lineHeight && lastBaseline - firstBaseline >= lineHeight;
+        if (reserveTop) {
+            upper.baseline = Math.min(upper.baseline, lastBaseline - lineHeight);
+            bottom.baseline = Math.max(bottom.baseline, firstBaseline + lineHeight);
+        }
+        let free = Infinity;
+        for (const label of labels) {
+            if (label.baseline > free || (reserveTop && label !== upper && label.baseline - lineHeight < upper.baseline)) continue;
+            text(layer, edge - 7, label.baseline, label.value, { align: 'right', fontSize: 10, fill: ink.muted });
+            free = label.baseline - lineHeight;
+        }
         const yField = leaf.branch.position!;
         const title = stackColumns?.every(column => {
             const view = viewSpec(spec, leaf.branch, column);
@@ -1206,15 +1250,34 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         if (!leaf.scale && !(spec.mark === 'boxplot' && leaf.kind === 'continuous')) return;
         const s0 = sx(leaf.offset), s1 = s0 + leaf.size;
         if (s0 >= left && leaf.offset > 0) rect(layer, s0, edge, 1, frame.bottom, ink.line);
+        const v0 = Math.max(s0, left), v1 = Math.min(s1, bodyRight);
+        const labels: { x: number; start: number; end: number; value: string; align: Primitive['align']; tooltip?: string }[] = [];
         leaf.scale?.ticks.forEach((tick, index) => {
             const x = Math.round(px(leaf, tick));
             if (x < left || x > bodyRight) return;
-            const label = tickLabel(leaf, index);
-            const half = textWidth(label, 10) / 2;
             rect(layer, x, edge, 1, 4, ink.line);
-            text(layer, x, edge + 15, label, { align: x - half < s0 + 2 ? 'left' : x + half > s1 - 2 ? 'right' : 'center', fontSize: 10, fill: ink.muted });
+            const label = tickLabel(leaf, index);
+            const value = fitText(label, v1 - v0 - 4, 10);
+            if (!value) return;
+            // The model spaces centred labels. At an edge a date may need
+            // to move into the slot, taking space from its neighbour.
+            const width = textWidth(value, 10);
+            const align = x - width / 2 < v0 + 2 ? 'left' : x + width / 2 > v1 - 2 ? 'right' : 'center';
+            const start = align === 'left' ? v0 + 2 : align === 'right' ? v1 - 2 - width : x - width / 2;
+            labels.push({ x, start, end: start + width, align, value, tooltip: value === label ? undefined : label });
         });
-        const v0 = Math.max(s0, left), v1 = Math.min(s1, bodyRight);
+        // Keep both ends when possible. Skip only the text that would touch
+        // another label, leaving the tick and its grid line in place.
+        labels.sort((a, b) => a.x - b.x);
+        const first = labels[0], last = labels[labels.length - 1];
+        const reserveLast = first && first.end + 6 <= last.start;
+        let free = -Infinity;
+        for (const label of labels) {
+            if (label.start < free || (reserveLast && label !== last && label.end + 6 > last.start)) continue;
+            const x = label.align === 'left' ? label.start : label.align === 'right' ? label.end : label.x;
+            text(layer, x, edge + 15, label.value, { align: label.align, fontSize: 10, fill: ink.muted, tooltip: label.tooltip });
+            free = label.end + 6;
+        }
         const title = leaf.branch.position!.label;
         if (v1 - v0 > 40) text(layer, (v0 + v1) / 2, edge + 31, fitText(title, v1 - v0 - 8, 10, 600), { align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
     }
@@ -1260,7 +1323,12 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             block.facets.forEach((line, i) => text('legend', x + 12, titleY + 17 + (i + 1) * legendFacetHeight, fitText(line, inner), { fill: ink.muted, tooltip: line }));
             if (block.kind === 'ramp' && block.colorScale) {
                 const scale = block.colorScale;
-                const { domain: [low, high], stops } = scale;
+                const [low, high] = scale.domain;
+                // Time interpolators already place stops by elapsed time.
+                // Sample those colors without remapping the marks a second time.
+                const stops = scale.stops ?? (scale.field.scale === 'time' && low !== high
+                    ? model.plan.colorMapping?.legendFractions?.map(t => low + (high - low) * t)
+                    : undefined);
                 // On an asymmetric ramp the middle color may occupy less
                 // than a regular sample. Paint its exact value at its pixel,
                 // keeping the number of rectangles bounded by the strip.

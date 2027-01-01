@@ -1,3 +1,4 @@
+import { timeValue } from '@kanaries/worksheet-renderer';
 import { COUNT_FIELD_ID, MEA_KEY_ID, MEA_VAL_ID } from '../constants';
 import type { IChart, IComputationFunction, IRow, IViewField, IVisFilter } from '../interfaces';
 import { getAllFields, getViewEncodingFields, type MarkSource } from '../store/storeStateLib';
@@ -176,7 +177,7 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     if (!box || box.folded?.length === 0 || box.dimensions.some(fid => !selected.has(fid)) || box.aggregates.some(f => f.value === undefined)) {
         return { kind: 'missing' };
     }
-    const { temporal, aggregates } = box;
+    const { temporal, timeOffset, aggregates } = box;
     const sources = box.folded ?? [box];
     // Aggregate coordinates distinguish boxes in the grouped result only. They are
     // neither source fields nor part of the selection sent to external consumers.
@@ -208,7 +209,13 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
                 if (aggregates.some(({ key, value }) => memberKey(row[key]) !== memberKey(value))) return false;
                 const value = row[valueKey];
                 if (value === undefined && !groupBy.includes(valueKey)) throw new Error('Missing observation in grouped result');
-                return value != null && Number.isFinite(temporal ? new Date(value).getTime() : Number(value));
+                if (value == null) return false;
+                if (!temporal) return Number.isFinite(Number(value));
+                // Vega accepts dates normalized by the browser. Worksheet
+                // checks the calendar and applies the observation's offset.
+                // Either way the source filter keeps the original typed key.
+                if (!source && typeof value === 'string') return Number.isFinite(Date.parse(value));
+                return Number.isFinite(timeValue(value, timeOffset));
             })) {
                 wholeBox = false;
                 continue;

@@ -51,8 +51,8 @@ import { getFieldIdentifier, getSort, getSortedEncoding } from '../utils';
 import { getSQLItemAnalyticType, parseSQLExpr } from '../lib/sql';
 import { IPaintMapAdapter } from '../lib/paint';
 import { toChatMessage } from '@/models/chat';
-import { shelfFields, viewEncodingKeys } from '@/models/visSpec';
-import { getAllFields, getViewEncodingFields, markSources } from './storeStateLib';
+import { pieFoldEncodings, shelfFields, viewEncodingKeys } from '@/models/visSpec';
+import { getAllFields, markSources } from './storeStateLib';
 
 const encodingKeys = (Object.keys(emptyEncodings) as (keyof DraggableFieldState)[]).filter((dkey) => !GLOBAL_CONFIG.META_FIELD_KEYS.includes(dkey));
 
@@ -219,8 +219,9 @@ export class VizSpecStore {
     get viewEncodings(): Partial<Omit<DraggableFieldState, 'filters'>> {
         const result: Record<string, IViewField[]> = {};
         const geom = this.config.geoms[0];
+        const encodings = pieFoldEncodings(this.currentVis);
         viewEncodingKeys(geom, this.layout).forEach((k) => {
-            result[k] = shelfFields(geom, k, this.currentEncodings[k]);
+            result[k] = shelfFields(geom, k, encodings[k]);
         });
         return result;
     }
@@ -923,14 +924,18 @@ export function renderSpec(spec: Specification, meta: IMutField[], name: string,
     if ((spec.geomType?.length ?? 0) > 0) {
         chart.config.geoms = spec.geomType?.map((g) => geomAdapter(g)) ?? ['tick'];
     }
-    if ((spec.facets?.length ?? 0) > 0) {
+    const pie = chart.config.geoms[0] === 'arc';
+    if (spec.facets?.length || (pie && spec.highFacets?.length)) {
         const facets = (spec.facets || []).concat(spec.highFacets || []);
         for (let facet of facets) {
             const f = fields.find((f) => f.fid === facet);
             f && (chart.encodings.rows = chart.encodings.rows.concat([f]));
         }
+        if (pie && chart.encodings.rows.some((field) => field.analyticType === 'dimension')) {
+            chart.layout = { ...chart.layout, pieFacets: true };
+        }
     }
-    if (spec.position) {
+    if (spec.position && !chart.layout.pieFacets) {
         const [cols, rows] = spec.position;
         if (cols) {
             const f = fields.find((f) => f.fid === cols);

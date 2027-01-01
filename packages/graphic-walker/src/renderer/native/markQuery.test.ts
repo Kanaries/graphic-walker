@@ -336,6 +336,55 @@ test.each([false, true])('a complete folded box with sparse detail pairs opens a
     }
 });
 
+const recorded = { ...dim('recorded'), semanticType: 'temporal' as const, offset: 0 };
+
+test.each([false, true])('temporal boxes retain the typed epoch keys of valid observations after HAVING, columnar = %s', async columnar => {
+    const c = chart({ ...base, rows: [recorded], dimensions: [category, recorded] },
+        { geoms: ['boxplot'], timezoneDisplayOffset: -60 });
+    for (const encode of [String, BigInt]) {
+        const rows = [
+            { category: 'A', recorded: encode(1704067200000), sales: 6 },
+            { category: 'A', recorded: encode(1704067200000), sales: 5 },
+            { category: 'A', recorded: encode(-946684800000), sales: 14 },
+            { category: 'A', recorded: encode(1704240000000), sales: 2 },
+            { category: 'A', recorded: encode(8640000000000000), sales: 11 },
+            { category: 'A', recorded: '2024-02-31', sales: 13 },
+            { category: 'B', recorded: encode(1704067200000), sales: 20 },
+        ];
+        const hits = await selections(c, rows, columnar);
+        const { box, plan, mark } = hits.find(hit => hit.fields.category === 'A')!;
+        expect(box?.temporal).toBe(true);
+        expect(mark.values.count).toEqual(2);
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const groups = await plan.load();
+        expect(groups).toHaveLength(1);
+        expect(await groups[0].computation({ workflow: [] })).toEqual(rows.slice(0, 3));
+    }
+});
+
+test.each([false, true])('a limited temporal box matches the selected folded measure and its source dates, columnar = %s', async columnar => {
+    const c = chart({
+        ...folded, rows: [recorded], dimensions: [category, name, recorded], color: [value], details: [],
+    }, { ...folds, limit: 2 });
+    const rows = [
+        { category: 'A', recorded: BigInt(1704067200000), sales: 10, cost: 15 },
+        { category: 'A', recorded: '1704153600000', sales: 15, cost: 10 },
+        { category: 'A', recorded: '1704240000000', sales: 10, cost: 10 },
+    ];
+    const hits = await selections(c, rows, columnar);
+    expect(hits).toHaveLength(4);
+    for (const { plan, box, mark } of hits) {
+        expect(box?.temporal).toBe(true);
+        if (plan.kind !== 'groups') throw Error(plan.kind);
+        const groups = await plan.load();
+        expect(groups).toHaveLength(1);
+        const source = mark.values[MEA_KEY_ID] === 'sum(sales)' ? 'sales' : 'cost';
+        expect(await groups[0].computation({ workflow: [] })).toEqual(
+            rows.slice(0, 2).filter(row => row[source] === mark.values.__ws_color)
+        );
+    }
+});
+
 describe.each([false, true])('worksheet line details (columnar = %s)', columnar => {
     const date = { ...category, semanticType: 'temporal' as const };
     const data = [

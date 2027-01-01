@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "repository": "Kanaries/graphic-walker",
+  "checks": {
+    "build22": {
+      "command": "bash .github/actions/proof-ci/check.sh build22",
+      "maxAgeSeconds": 86400,
+      "publicKeys": [
+        "MCowBQYDK2VwAyEAWIffuUcbLQ5f23c9uvtRr3bSG6yYL8mfJDWmQ9Ermj0"
+      ],
+      "environments": [
+        {
+          "platform": "darwin",
+          "arch": "arm64",
+          "node": "22.20.0"
+        }
+      ],
+      "allowTreeReceipts": true
+    },
+    "build20": {
+      "command": "bash .github/actions/proof-ci/check.sh build20",
+      "maxAgeSeconds": 86400,
+      "publicKeys": [
+        "MCowBQYDK2VwAyEAWIffuUcbLQ5f23c9uvtRr3bSG6yYL8mfJDWmQ9Ermj0"
+      ],
+      "environments": [
+        {
+          "platform": "darwin",
+          "arch": "arm64",
+          "node": "22.20.0"
+        }
+      ],
+      "allowTreeReceipts": true
+    },
+    "e2e": {
+      "command": "bash .github/actions/proof-ci/check.sh e2e",
+      "maxAgeSeconds": 86400,
+      "publicKeys": [
+        "MCowBQYDK2VwAyEAWIffuUcbLQ5f23c9uvtRr3bSG6yYL8mfJDWmQ9Ermj0"
+      ],
+      "environments": [
+        {
+          "platform": "darwin",
+          "arch": "arm64",
+          "node": "22.20.0"
+        }
+      ],
+      "allowTreeReceipts": true
+    }
+  }
+}
