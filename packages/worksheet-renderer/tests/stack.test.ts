@@ -14,6 +14,32 @@ const piles: Row[] = [{ product: 'p', segment: 'a', value: 10 }, { product: 'p',
 const bars: WorksheetSpec = { ...base, rows: field('product'), columns: field('sum'), mark: 'bar', color: 'segment' };
 const intervals = (m: Awaited<ReturnType<typeof model>>) => m.panes.flatMap(p => p.marks).map(k => [k.record.product, k.record.segment, k.start, k.end]);
 
+test('stack and box series default to natural order and retain typed numeric and date order', async () => {
+    for (const [values, categoryOrder, expected] of [
+        [['g10', 'g2'], undefined, ['g2', 'g10']],
+        [['g10', 'g2'], 'natural', ['g2', 'g10']],
+        [['g2', 'g10'], 'lexical', ['g10', 'g2']],
+        [[10, 2], 'lexical', [2, 10]],
+        [[new Date(10), new Date(2)], 'lexical', [new Date(2), new Date(10)]],
+    ] as const) {
+        const rows = values.map(segment => ({ product: 'p', segment, value: 1 }));
+        const bar = await model({ ...bars, categoryOrder }, rows);
+        assert.deepEqual(bar.panes[0].marks.map(m => m.record.segment), expected);
+        const boxes = await model({ ...bars, categoryOrder, mark: 'boxplot' }, rows);
+        assert.deepEqual(boxes.panes[0].marks.map(m => [m.record.segment, m.slot]), expected.map((v, i) => [v, [i, 2]]));
+    }
+});
+
+test('lexical stack order breaks category ties without changing numeric series or unstacked paint order', async () => {
+    const spec: WorksheetSpec = { ...bars, categoryOrder: 'lexical', opacity: 'region', instances: {
+        ...instances, segment: { ...instances.segment, display: 'continuous', dimension: true },
+    } };
+    const rows = ['10', '2'].flatMap(segment => ['g2', 'g10'].map(region => ({ product: 'p', segment, region, value: 1 })));
+    const order = async (stack: boolean) => (await model({ ...spec, stack }, rows)).panes[0].marks.map(m => [m.record.segment, m.record.region]);
+    assert.deepEqual(await order(true), [['2', 'g10'], ['2', 'g2'], ['10', 'g10'], ['10', 'g2']]);
+    assert.deepEqual(await order(false), [['2', 'g2'], ['2', 'g10'], ['10', 'g2'], ['10', 'g10']]);
+});
+
 test('normalize stacks shares, so every pile runs from 0 to 100%', async () => {
     const m = await model({ ...bars, stack: 'normalize' }, piles);
     assert.deepEqual(intervals(m), [['p', 'a', 0, .25], ['q', 'a', 0, .2], ['p', 'b', .25, 1], ['q', 'b', .2, .4], ['q', 'c', .4, 1]]);

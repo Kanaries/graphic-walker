@@ -139,7 +139,8 @@ function sharedBoxSlots(plan: Plan, panes: Pane[], capacity: number): WorksheetM
         groups.set(boxKey(fields, record), record);
         if (continuous && groups.size > capacity) return;
     }
-    const sorted = [...groups].sort((a, b) => compareSeries(fields, a[1], b[1]));
+    const compare = categoryComparator(plan.spec);
+    const sorted = [...groups].sort((a, b) => compareSeries(fields, a[1], b[1], compare));
     const positions = new Map(sorted.map(([key], index) => [key, index]));
     for (const pane of panes) for (const mark of pane.marks) {
         mark.slot = [positions.get(boxKey(fields, mark.record))!, positions.size];
@@ -147,9 +148,12 @@ function sharedBoxSlots(plan: Plan, panes: Pane[], capacity: number): WorksheetM
     return { fields, positions };
 }
 
-function compareSeries(fields: FieldInstance[], a: Row, b: Row) {
+const categoryComparator = (spec: WorksheetSpec) => spec.categoryOrder === 'lexical' ? compareCategory : compareValue;
+
+function compareSeries(fields: FieldInstance[], a: Row, b: Row, categories: typeof compareValue) {
     for (const f of fields) {
-        const key = resultKey(f), cmp = compareValue(a[key], b[key]);
+        const compare = f.display === 'discrete' && f.scale !== 'time' ? categories : compareValue;
+        const key = resultKey(f), cmp = compare(a[key], b[key]);
         if (cmp) return cmp;
     }
     return 0;
@@ -189,8 +193,11 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
             .filter(f => !aggregateBar || !f.aggregate);
         if (endpoint) for (const f of series) if (!order.includes(f)) order.push(f);
     }
+    // Stacks and grouped boxes use source categories, independent of any explicit palette.
+    // Preserve the existing paint order of overlapping, unstacked marks.
+    const compare = mode || spec.mark === 'boxplot' ? categoryComparator(spec) : compareValue;
     const sorted = [...items].sort((a, b) => {
-        const cmp = compareSeries(order, a.record, b.record);
+        const cmp = compareSeries(order, a.record, b.record, compare);
         // The first series appears at the top of a vertical stack or the left of a horizontal one.
         return mode && axis === 'y' ? -cmp : cmp;
     });
@@ -1094,7 +1101,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
             if (Number.isFinite(value)) { extent[0] = Math.min(extent[0], value); extent[1] = Math.max(extent[1], value); }
         }
     }
-    const categoryOrder = spec.categoryOrder === 'lexical' ? compareCategory : compareValue;
+    const categoryOrder = categoryComparator(spec);
     const members = [...colors.values()].sort(spec.mark === 'arc' && color ? (a, b) => polarOrder(color, a, b) : categoryOrder);
     const mapping = plan.colorMapping;
     const palette = source?.colors ?? (color?.display === 'discrete' ? mapping?.domain ?? members : []);
