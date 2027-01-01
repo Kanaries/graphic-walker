@@ -790,7 +790,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
     const palette = source?.colors ?? (color?.display === 'discrete' ? mapping?.domain ?? members : []);
     for (const span of spans) {
         const options = span.channel === 'shape' ? undefined : spec.scales?.[span.channel];
-        const scale: ChannelScale = span.discrete ? { field: span.field, members: [...span.members.values()].sort(span.channel === 'shape' ? compareCategory : categoryOrder) }
+        const scale: ChannelScale = span.discrete ? { field: span.field, members: [...span.members.values()].sort(categoryOrder) }
             : { field: span.field, ...continuousRange(span.field, span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
         if (options?.range) scale.range = options.range;
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
@@ -865,8 +865,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: { w
                     if (binned && missingBin(record, pane.row.branch, pane.column.branch)) continue;
                     members.set(valueKey(record[key]), record[key]);
                 }
-                (pane.members ??= {})[channel] = [...members.values()].sort(spec.mark === 'arc' && channel === 'color' ? (a, b) => polarOrder(field, a, b)
-                    : channel === 'shape' ? compareCategory : categoryOrder);
+                (pane.members ??= {})[channel] = [...members.values()].sort(spec.mark === 'arc' && channel === 'color' ? (a, b) => polarOrder(field, a, b) : categoryOrder);
                 if (channel === 'color' && mapping?.sample) pane.palette = mapping.sample(members.size);
             } else {
                 const own: [number, number] = [Infinity, -Infinity];

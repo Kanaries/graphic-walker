@@ -175,3 +175,15 @@ test('an automatic line shows shape symbols above a thick path without changing 
         expect(mark.stroke).not.toBe(mark.fill);
     }
 });
+
+test('independent Shape domains and legends use the aggregate alias in every pane', async () => {
+    const c = chart({ ...point, columns: [dim('Region'), dim('Cat')] }, { geoms: ['point'] });
+    c.layout.resolve = { ...c.layout.resolve, shape: true };
+    const { model, marks } = await scene(c);
+    expect(model.panes.map(p => p.members?.shape)).toEqual([[4, 10, 30], [2, 7, 40]]);
+    expect(model.legends.map(block => block.entries.map(e => e.label))).toEqual([['4', '10', '30'], ['2', '7', '40']]);
+    const byValue = new Map(marks.map(p => [p.selection!.values.__ws_shape, p.symbol]));
+    for (const [i, pair] of [[4, 2], [10, 7], [30, 40]].entries()) {
+        for (const value of pair) expect(byValue.get(value)).toBe(['circle', 'square', 'triangle-up'][i]);
+    }
+});
