@@ -155,12 +155,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             (geom === 'arc' && [encodings.theta[0], encodings.radius[0]].some(field => field?.fid === f.fid)));
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
-        // Color, size and opacity place each dimension value on its own scale, while
-        // the original value still groups the marks. Color uses the lower
-        // bound of a bin. Other channels treat the pair as a member.
+        // Visual scales use the lower bound of a bin. The original pair
+        // still groups and identifies the marks, including in raw queries.
         const binned = (f.expression ?? defined.get(f.fid)?.expression)?.op === 'bin';
-        if (position === 'channel' && (binned ? id === 'color' : f.semanticType === 'quantitative' || time)) {
-            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true, ...(time ?? { scale: 'linear' as const }) });
+        if (position === 'channel' && (binned || f.semanticType === 'quantitative' || time)) {
+            const scale = binned && id !== 'color' ? 'bin' : 'linear';
+            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true, ...(time ?? { scale }) });
         }
         // Quantitative dimensions keep their own grain while sizing a polar interval.
         if (polar) {
@@ -437,9 +437,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             scales[to] = { ...options, range: [isNumber(set.rangeMin) ? set.rangeMin : undefined, isNumber(set.rangeMax) ? set.rangeMax : undefined] };
             continue;
         }
-        if ((to === 'size' || to === 'opacity') && set && (isNumber(set.rangeMin) || isNumber(set.rangeMax))) {
+        // Bins use the continuous output defaults even if both bounds are automatic.
+        const binned = id && instances[id].scale === 'bin';
+        if ((to === 'size' || to === 'opacity') && (binned || isNumber(set?.rangeMin) || isNumber(set?.rangeMax))) {
             const zero = continuous(id) && options.type !== 'log' && (!id || instances[id].scale !== 'time');
-            const { rangeMin, rangeMax } = set;
+            const { rangeMin, rangeMax } = set ?? {};
             const range = (kind: WorksheetSpec['mark']): [number, number] => {
                 const [min, max] = to === 'opacity' ? [0.3, 0.8] : sizeRange(kind, zero);
                 return [isNumber(rangeMin) ? rangeMin : min, isNumber(rangeMax) ? rangeMax : max];

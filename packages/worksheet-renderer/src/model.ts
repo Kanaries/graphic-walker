@@ -8,7 +8,7 @@ import { axisOutput, buildAxis, leafFloors, leafSizes, leastSize, metrics, resiz
 import { acceptsRange, logTicks, position, valueAt, warp } from './warp';
 import { memberLabel, periodBounds, periodEnd, periodSamples, positionValue, rankingValue, timeLabel, timeScale } from './time';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, lineOrderAxis, valueAxis, viewSpec } from './compiler';
-import { legendFacetHeight, legendTitleHeight, level, levelOf, memberLevel, paneChannel, paneColor, symbolArea, tickLength, type ChannelScale, type LegendBlock } from './channels';
+import { channelValue, legendFacetHeight, legendTitleHeight, level, levelOf, memberLevel, paneChannel, paneColor, symbolArea, tickLength, type ChannelScale, type LegendBlock } from './channels';
 import { groupsMarks, resultKey, type AxisBranch, type AxisLayout, type AxisLeaf, type ColorScale, type FieldInstance, type Frame, type MarkQuery, type Pane, type PaneMark, type Plan, type Row, type ScaleOptions, type Selection, type Value, type WorksheetModel, type WorksheetSpec, type WorksheetWarning } from './types';
 
 function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDraft {
@@ -444,7 +444,8 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             }
         }
         if (log) logs.set(key, log);
-        extents.set(key, extent);
+        // Filtering the final segment must not expand the visible shares to 100%.
+        extents.set(key, carriesValue && stack?.mode === 'normalize' ? [0, 1] : extent);
         if (carriesValue && (stack?.mode === 'normalize' || (populated && (stack || bars || spec.mark === 'area')))) {
             modes.set(key, stack?.mode ?? 'none');
         }
@@ -668,7 +669,7 @@ function continuousRange(field: FieldInstance, extent: [number, number], options
     const fixed = options?.min !== undefined || options?.max !== undefined;
     let [low, high] = extent[0] <= extent[1] ? extent : [NaN, NaN];
     // Specifying only the upper size bound leaves the natural zero baseline in place.
-    if (size && fixed && options?.type !== 'log') {
+    if (size && (fixed || field.scale === 'bin') && options?.type !== 'log') {
         low = Math.min(0, low);
         high = Math.max(0, high);
     }
@@ -682,6 +683,17 @@ function continuousRange(field: FieldInstance, extent: [number, number], options
     const valid = Number.isFinite(low) && Number.isFinite(high) && (type !== 'log' || (low < 0 ? high < 0 : low > 0 && high > 0));
     return { domain: valid ? [low, high] : undefined, ...(type ? { type } : {}), ...(fixed ? { fixed } : {}) };
 }
+
+function keepMissingStyle(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance) {
+    if (mark !== 'bar') return mark === 'line' || mark === 'area' || mark === 'trail' || mark === 'boxplot';
+    // Match the host's keepBarsWithoutValue for an unbinned category multiplied by a quantity.
+    if (!x || !y || x.scale === 'bin' || y.scale === 'bin' || x.display === y.display) return false;
+    return (x.display === 'continuous' ? x : y).scale !== 'time';
+}
+
+const missingBin = (record: Row, row: AxisBranch, column: AxisBranch) =>
+    (row.position?.scale === 'bin' && !isBin(record[row.position.field]))
+    || (column.position?.scale === 'bin' && !isBin(record[column.position.field]));
 
 // One shared legend per channel, or one labelled block per populated facet.
 // Pane order follows the drawn rows and columns, not the query's return order.
@@ -740,7 +752,7 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
                 }
                 continue;
             }
-            const scale = paneChannel(channel, channels[channel], pane);
+            const scale = paneChannel(channel, channels[channel], pane, pane ? viewSpec(spec, pane.row.branch, pane.column.branch) : spec);
             if (scale?.members) {
                 list(scale.members.map((value, i) => ({
                     label: channel === 'shape' && field.display === 'continuous' && field.scale !== 'time' && typeof value === 'number'
@@ -749,6 +761,20 @@ function buildLegends(plan: Plan, panes: Pane[], colors: Value[], colorScale: Co
                     ...(isStructured(value) && { structured: true }),
                 })), channel === 'size' ? scale : undefined);
             } else if (scale?.domain && channel !== 'shape' && (!pane || pane.domains?.[channel])) {
+                if (field.scale === 'bin') {
+                    // A fixed scale controls level, never membership. Preserve gaps and
+                    // irregular widths by labelling only returned intervals in this scope.
+                    const bins = new Map<string, readonly [number, number]>();
+                    for (const scope of pane ? [pane] : panes) for (const record of scope.records) {
+                        const bin = record[resultKey(field)];
+                        if (isBin(bin) && !missingBin(record, scope.row.branch, scope.column.branch)) bins.set(valueKey(bin), bin);
+                    }
+                    list([...bins.values()].sort(compareValue).flatMap(bin => {
+                        const level = levelOf(scale, bin[0], channel === 'size');
+                        return Number.isFinite(level) ? [{ label: memberLabel(field, bin, format), level }] : [];
+                    }));
+                    continue;
+                }
                 const [low, high] = scale.domain;
                 const samples = field.timeUnit ? periodSamples(low, high, field.timeUnit) : low === high ? [low] : [low, low / 2 + high / 2, high];
                 list(labels(field, samples).map((label, i) => ({ label, level: levelOf(scale, samples[i], channel === 'size') })));
@@ -873,11 +899,28 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
     // Text with no position reads as a list. Give each result a line in query order
     // without adding a field to the query, headers or selection predicates.
     const list = spec.mark === 'text' && spec.rows.kind === 'empty' && spec.columns.kind === 'empty';
+    // A null style is valid on a path, a box or a bar of categories. Other
+    // marks can still contribute to a stack before Vega filters them out.
+    const binChannels = (['size', 'opacity'] as const).flatMap(channel => {
+        const id = spec[channel], field = id && spec.instances[id];
+        return field && field.display === 'continuous' && field.scale === 'bin' ? [{ channel, key: resultKey(field) }] : [];
+    });
+    const stackOnly = new Map<string, CellItem[]>();
     for (const binding of plan.bindings) {
         const x = binding.column.position, y = binding.row.position;
+        const view = viewSpec(spec, binding.row, binding.column);
+        const keep = keepMissingStyle(view.mark, x, y);
+        const stack = binChannels.length && !keep && (view.mark === 'arc' || cartesianStack(view, x, y));
         const boxX = spec.mark === 'boxplot' && x?.display === 'continuous' ? x : undefined;
         const boxY = spec.mark === 'boxplot' && y?.display === 'continuous' ? y : undefined;
         for (const record of results.get(binding.taskId) ?? []) {
+            let hidden = false, malformed = false;
+            for (const { channel, key } of binChannels) {
+                const value = record[key];
+                if (value != null) malformed ||= !isBin(value);
+                else if (!keep && !(channel === 'size' && (view.mark === 'rect' || view.mark === 'arc'))) hidden = true;
+            }
+            if (malformed || (hidden && !stack)) continue;
             // Filter before collecting either local or shared slots. An empty distribution takes no space.
             const badX = boxX && !Number.isFinite(positionValue(boxX, record));
             const badY = boxY && !Number.isFinite(positionValue(boxY, record));
@@ -899,9 +942,15 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
             const row = draft('row', binding.row, record);
             if (list) row.id += ':' + rowDrafts.size;
             const column = draft('column', binding.column, record);
+            const id = JSON.stringify([row.groupId, column.groupId]);
+            if (hidden) {
+                const skipped = stackOnly.get(id) ?? [];
+                skipped.push({ record, row: row.id, column: column.id });
+                stackOnly.set(id, skipped);
+                continue;
+            }
             if (!rowDrafts.has(row.id)) rowDrafts.set(row.id, row);
             if (!columnDrafts.has(column.id)) columnDrafts.set(column.id, column);
-            const id = JSON.stringify([row.groupId, column.groupId]);
             let cell = cells.get(id);
             if (!cell) cells.set(id, cell = { row: row.groupId, column: column.groupId, items: [] });
             cell.items.push({ record, row: row.id, column: column.id });
@@ -996,9 +1045,6 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         boxMembers(row, column).some(member => member.field === f.field && member.aggregate === f.aggregate));
     const groups = spec.mark === 'boxplot' ? boxChannels(spec).filter(f => !onAxis(f)) : [];
     const shared = groups.length && groups.every(f => f.display === 'discrete') ? new Map<string, Row>() : undefined;
-    const missingBin = (record: Row, row: AxisBranch, column: AxisBranch) =>
-        (row.position?.scale === 'bin' && !isBin(record[row.position.field]))
-        || (column.position?.scale === 'bin' && !isBin(record[column.position.field]));
     const binned = [...plan.rows, ...plan.columns].some(branch => branch.position?.scale === 'bin');
     for (const cell of cells.values()) for (const { record } of cell.items) {
         if (binned && missingBin(record, rowGroups.get(cell.row)!.branch, columnGroups.get(cell.column)!.branch)) continue;
@@ -1007,7 +1053,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
             const raw = record[resultKey(span.field)];
             if (span.discrete) span.members.set(valueKey(raw), raw);
             else {
-                const value = positionValue(span.field, record);
+                const value = channelValue(span.field, record);
                 if (Number.isFinite(value)) { span.domain[0] = Math.min(span.domain[0], value); span.domain[1] = Math.max(span.domain[1], value); }
             }
         }
@@ -1026,6 +1072,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         const scale: ChannelScale = span.discrete ? { field: span.field, members: options?.members ? orderedMembers(options.members, span.members) : [...span.members.values()].sort(categoryOrder) }
             : { field: span.field, ...continuousRange(span.field, span.domain, options, span.channel === 'size' && span.field.scale !== 'time') };
         if (options?.range) scale.range = options.range;
+        if (span.field.scale === 'bin' && scale.fixed && span.channel === 'opacity') scale.extrapolate = 'both';
         if (scale.members?.length || scale.domain) channels[span.channel] = scale;
     }
     if (source) Object.assign(channels, source.channels);
@@ -1035,11 +1082,22 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
     } : undefined);
     let boxSlotCount = source?.boxSlotCount ?? 0;
     const centers = new Map<string, Center>();
+    const hiddenArcs = new Set<PaneMark>();
     for (const [id, cell] of cells) {
         const row = rowGroups.get(cell.row)!;
         const column = columnGroups.get(cell.column)!;
         const view = viewSpec(spec, row.branch, column.branch);
-        const marks = paneMarks(cell.items, row.branch, column.branch, view, rowIndex, columnIndex, centers, slots);
+        const skipped = stackOnly.get(id);
+        const items = skipped ? cell.items.concat(skipped) : cell.items;
+        let marks = paneMarks(items, row.branch, column.branch, view, rowIndex, columnIndex, centers, slots);
+        if (skipped) {
+            const hidden = new Set(skipped.map(item => item.record));
+            marks = marks.filter(mark => {
+                if (!hidden.has(mark.record)) return true;
+                if (view.mark === 'arc' && mark.row !== undefined && mark.column !== undefined) hiddenArcs.add(mark);
+                return false;
+            });
+        }
         if (spec.mark === 'boxplot') for (const mark of marks) boxSlotCount = Math.max(boxSlotCount, mark.slot?.[1] ?? 1);
         const pane: Pane = { id, row, column, records: marks.map(mark => mark.record), marks, xDomain: [0, 1], yDomain: [0, 1] };
         panes.push(pane);
@@ -1143,7 +1201,7 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
                 const own: [number, number] = [Infinity, -Infinity];
                 for (const record of pane.records) {
                     if (binned && missingBin(record, pane.row.branch, pane.column.branch)) continue;
-                    const value = channel === 'color' ? colorValue(field, record) : positionValue(field, record);
+                    const value = channel === 'color' ? colorValue(field, record) : channelValue(field, record);
                     if (Number.isFinite(value)) { own[0] = Math.min(own[0], value); own[1] = Math.max(own[1], value); }
                 }
                 const range = (channel === 'color' ? colorRange(field, own) : continuousRange(field, own, spec.scales[channel], channel === 'size' && field.scale !== 'time')).domain;
@@ -1260,12 +1318,12 @@ export function buildModel(plan: Plan, results: Map<string, Row[]>, target?: {
         if (!settled) place();
     }
     // The default end of a custom radial range depends on the final cell size.
-    if (spec.mark === 'arc') placeArcs(spec, panes, warnings, rows, columns);
+    if (spec.mark === 'arc') placeArcs(spec, panes, warnings, rows, columns, hiddenArcs);
     for (const pane of panes) {
         // All these marks have the same centre. Compute their order once, after fitting,
         // so the smallest remains pickable on scroll. Leave records and query results alone.
         if (symbols) {
-            const scale = paneChannel('size', channels.size, pane);
+            const scale = paneChannel('size', channels.size, pane, symbols);
             const range = symbols.scales?.size?.range;
             const step = Math.max(3, pane.row.size * metrics.barFill);
             for (const mark of pane.marks) {

@@ -33,9 +33,15 @@ export function chartChannelScales(chart: IChart, sources: Sources | undefined, 
             for (const field of fields) {
                 const temporal = field.scale === 'time';
                 const numeric = field.display === 'continuous' || field.scale === 'bin';
-                const semanticType = temporal ? 'temporal' : numeric ? 'quantitative'
+                // Size and opacity callbacks already receive interval pairs and the
+                // original field type. Project only the returned numeric domain.
+                const bins = (name === 'size' || name === 'opacity') && field.scale === 'bin';
+                const semanticType = temporal ? 'temporal' : numeric && !bins ? 'quantitative'
                     : chart.encodings[name].find(f => f.fid === field.field)?.semanticType ?? 'nominal';
-                const scale = typeof source === 'function' ? source({ semanticType, theme, values: values(field) }) : source;
+                const scale = typeof source === 'function' ? source({
+                    semanticType, theme,
+                    values: bins ? values(field).map(v => Array.isArray(v) ? [...v] : v) : values(field),
+                }) : source;
                 if (!scale) continue;
                 // Saved endpoints replace just their own side. The host still
                 // controls the opposite endpoint when the dialog left it automatic.
@@ -65,8 +71,12 @@ export function chartChannelScales(chart: IChart, sources: Sources | undefined, 
                     scales[name] = options;
                 } else {
                     const options = { ...scales[name], ...input };
-                    if (output) {
-                        const zero = continuous && options.type !== 'log' && !temporal;
+                    // For binned sizes an explicit domain array chooses the default
+                    // minimum output. Individual domainMin/domainMax do not.
+                    const binDomain = bins && name === 'size' && domain?.length ? domain : undefined;
+                    if (output || binDomain) {
+                        const zero = continuous && options.type !== 'log' && !temporal
+                            && (!binDomain || (Number(binDomain[0]) <= 0 && Number(binDomain[binDomain.length - 1]) >= 0));
                         const forMark = (mark: WorksheetSpec['mark']): [number, number] => {
                             const [a, b] = name === 'size' ? sizeRange(mark, zero) : [.3, .8];
                             return [low ?? a, high ?? b];

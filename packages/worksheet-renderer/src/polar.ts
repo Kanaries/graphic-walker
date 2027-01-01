@@ -59,7 +59,7 @@ export function sectorGeometry(spec: WorksheetSpec) {
 
 // Stacks share a zero across positions. In signed data the lowest negative
 // endpoint of any stack and the highest positive endpoint set the scale.
-function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, place: Place) {
+function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, place: Place, hidden: ReadonlySet<PaneMark>) {
     const { field, other, axis, options, stack, zero, magnitude } = channel;
     const value = (m: PaneMark) => field ? positionValue(field, m.record) : 1;
     let low = zero ? 0 : Infinity, high = zero ? 0 : -Infinity;
@@ -101,6 +101,9 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
                 if (negative) down = to;
                 else up = to;
                 const divisor = spec.stack === 'normalize' && total ? total : 1;
+                // A missing binned opacity is filtered after stacking. It
+                // changes the cumulative endpoints but has no visible extent.
+                if (hidden.has(mark)) continue;
                 intervals.push({ mark, from: from / divisor, to: to / divisor });
                 if (axis === 'theta') {
                     mark.angleShare = total ? Math.abs(v) / total : 0;
@@ -115,6 +118,7 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
         low = Math.min(low, zero ? from : to, to);
         high = Math.max(high, zero ? from : to, to);
     }
+    if (stack && spec.stack === 'normalize' && high > 0) high = 1;
     const domain: [number, number] = [polarBound(options?.min, low, options), polarBound(options?.max, high, options)];
     const at = (v: number) => domain[0] === domain[1] ? .5 : position(domain, v, options?.type);
     for (const { mark, from, to } of intervals) place(mark, zero ? at(from) : 0, at(to));
@@ -122,24 +126,24 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
 
 /** Resolve the two polar coordinates together. A record lacking either value
  * must not affect the other channel's domain, stack or categorical bands. */
-export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: WorksheetWarning[], rows: AxisLayout, columns: AxisLayout) {
+export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: WorksheetWarning[], rows: AxisLayout, columns: AxisLayout, hidden: ReadonlySet<PaneMark>) {
     const angle = spec.angle ? spec.instances[spec.angle] : undefined;
     const radius = spec.radius ? spec.instances[spec.radius] : undefined;
     const all: PaneMark[] = [];
     const cells = new Map<string, PaneMark[]>();
-    for (const pane of panes) {
-        for (const mark of pane.marks) {
-            if ((angle && !valid(angle, mark)) || (radius && !valid(radius, mark))) {
-                mark.start = mark.end = NaN;
-                continue;
-            }
-            all.push(mark);
-            const key = cell(mark);
-            const group = cells.get(key) ?? [];
-            group.push(mark);
-            cells.set(key, group);
+    const collect = (mark: PaneMark) => {
+        if ((angle && !valid(angle, mark)) || (radius && !valid(radius, mark))) {
+            mark.start = mark.end = NaN;
+            return;
         }
-    }
+        all.push(mark);
+        const key = cell(mark);
+        const group = cells.get(key) ?? [];
+        group.push(mark);
+        cells.set(key, group);
+    };
+    for (const pane of panes) for (const mark of pane.marks) collect(mark);
+    for (const mark of hidden) collect(mark);
     const channels = (['theta', 'radius'] as const).flatMap(axis => {
         const channel = coordinate(spec, axis);
         const { field, other, options } = channel;
@@ -147,7 +151,8 @@ export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: Workshee
         // A lone measure fills its own pie. With two encodings, shared domains
         // keep radii and angles comparable across cells unless opted out.
         const independent = options?.independent ?? (!other && !positionedAngle(field));
-        return [{ ...channel, sets: independent ? [...cells.values()] : [all] }];
+        const sets = independent ? [...cells.values()] : [all];
+        return [{ ...channel, sets: !hidden.size || (channel.stack && field) ? sets : sets.map(set => set.filter(m => !hidden.has(m))) }];
     });
     for (const { axis, field, sets, options } of channels) {
         if (!field || options?.type !== 'log' || (positionedAngle(field) && field.scale !== 'bin')) continue;
@@ -188,7 +193,7 @@ export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: Workshee
                     const { start, end } = at(m.record);
                     place(m, start, end);
                 }
-            } else quantities(marks, channel, spec, place);
+            } else quantities(marks, channel, spec, place, hidden);
         }
     }
 
@@ -202,7 +207,7 @@ export function placeArcs(spec: WorksheetSpec, panes: Pane[], warnings: Workshee
     for (const marks of radial?.sets ?? [all]) {
         let fit = 1;
         for (const mark of marks) {
-            if (!Number.isFinite(mark.start)) continue;
+            if (!Number.isFinite(mark.start) || hidden.has(mark)) continue;
             const half = Math.min(columns.leaves[mark.column].size, rows.leaves[mark.row].size) / 2;
             const sector = geometry(mark, Math.max(4, half - 10));
             if (!Number.isFinite(sector.outer) || !Number.isFinite(sector.inner)) continue;

@@ -99,11 +99,12 @@ test('a continuous color dimension does not supply a measure to auto mark or mem
     expect(notes).toContain('There is no measure to sort by; members are in value order.');
 });
 
-test('a continuous value still has discrete members on headers, shape, details and bins', () => {
+test('headers, shape and details stay discrete while a binned size dimension uses a numeric scale', () => {
     const bin = { ...quantity, computed: true, expression: { op: 'bin' as const, as: 'X', params: [] } };
     const { spec } = chartToWorksheet(chart({ columns: [date, cat], rows: [sales], shape: [date], details: [date], color: [date], size: [bin] }, { geoms: ['point'] }));
     expect(spec!.instances.color.display).toBe('continuous');
-    for (const id of ['column0', 'shape', 'detail0', 'size']) expect(spec!.instances[id].display).toBe('discrete');
+    for (const id of ['column0', 'shape', 'detail0']) expect(spec!.instances[id].display).toBe('discrete');
+    expect(spec!.instances.size).toMatchObject({ display: 'continuous', dimension: true, scale: 'bin', field: 'X' });
 });
 
 test('drilled dates use the distance between calendar periods and still group the data only once', async () => {
