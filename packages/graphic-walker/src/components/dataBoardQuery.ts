@@ -81,8 +81,20 @@ export function detailPlan(chart: IChart, mark: IRow, computation: IComputationF
     // can omit observations or contain a display-adjusted series coordinate.
     const selected = new Map(Object.entries(path ? {} : mark).filter(([fid, value]) =>
         !virtual.has(fid) && (value !== undefined || grouped.has(fid))));
-    if (!path && isNotEmpty(mark[MEA_KEY_ID]) && isNotEmpty(mark[MEA_VAL_ID])) {
-        selected.set(mark[MEA_KEY_ID], mark[MEA_VAL_ID]);
+    const foldName = mark[MEA_KEY_ID];
+    const foldValue = mark[MEA_VAL_ID];
+    const rawVega = chart.layout.renderer === 'vega-lite' && config.defaultAggregated === false;
+    if (!path && rawVega && Object.prototype.hasOwnProperty.call(mark, MEA_VAL_ID)) {
+        // fold2 writes the display name, even when it is another column's ID.
+        // Match only active raw sources, using the same projected IDs as the chart.
+        const active = new Set(config.folds);
+        const matches = getAllFields(encodings).filter(f => active.has(f.fid) && f.aggName !== 'expr' && f.name === foldName);
+        if (!isNotEmpty(foldName) || foldValue === undefined || matches.length !== 1 || virtual.has(matches[0].fid)) return { kind: 'missing' };
+        const fid = matches[0].fid;
+        if (selected.has(fid) && !Object.is(selected.get(fid), foldValue)) return { kind: 'missing' };
+        selected.set(fid, foldValue);
+    } else if (!path && isNotEmpty(foldName) && isNotEmpty(foldValue)) {
+        selected.set(foldName, foldValue);
     }
 
     // Keep the chart's order: WHERE, row calculations, then calculated filters.
