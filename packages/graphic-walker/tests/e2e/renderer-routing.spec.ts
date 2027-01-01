@@ -23,6 +23,20 @@ const status = (page: Page) => page.evaluate(() => window.gw.host.status());
 const saved = (page: Page) => page.evaluate(() => window.gw.saved());
 const shelves = (chart: Awaited<ReturnType<typeof saved>>[number]) => ({ rows: chart.encodings.rows.map((f) => f.fid), columns: chart.encodings.columns.map((f) => f.fid) });
 
+test('changing a log axis reports omissions only for the new result', async ({ page }) => {
+    const reports: string[] = [];
+    page.on('console', message => {
+        if (message.text().includes('[worksheet renderer] The logarithmic')) reports.push(message.text());
+    });
+    const first: ChartRequest = { ...bars, geom: 'point', scale: { column: { type: 'log', domainMax: 0 } } };
+    await open(page, [first]);
+    await expect.poll(() => reports.length).toBe(1);
+    const second = { ...first, columns: ['Cost'] };
+    await page.evaluate(chart => window.gw.load([chart]), second);
+    await expect.poll(() => reports.at(-1)).toContain('sum(Cost)');
+    expect(reports).toEqual([expect.stringContaining('sum(Sales)'), expect.stringContaining('sum(Cost)')]);
+});
+
 test('base64 export reports the outcome of the clipboard write', async ({ page }) => {
     await page.addInitScript(() => {
         Object.defineProperty(navigator, 'clipboard', {
