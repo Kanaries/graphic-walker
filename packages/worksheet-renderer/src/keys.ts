@@ -3,6 +3,9 @@ import type { PathPart, Value } from './types';
 export function typed(value: Value): [string, string | number | boolean | null] {
     if (value === null) return ['null', null];
     if (value === undefined) return ['undefined', null];
+    // A custom computation may return integer aggregates as BigInt. Keep
+    // distinct polar groups distinct even beyond the safe integer range.
+    if (typeof value === 'bigint') return ['bigint', String(value)];
     if (typeof value === 'number' && !Number.isFinite(value)) return ['number', String(value)];
     if (value instanceof Date) return ['time', value.getTime()];
     if (isRange(value)) return ['range', value.join('|')];
@@ -24,6 +27,7 @@ export function isBin(value: unknown): value is readonly [number, number] {
 export const displayValue = (value: Value) => value == null ? '(null)' : isRange(value) ? value.map(v => rangeNumber.format(v)).join(' – ') : value instanceof Date ? (Number.isNaN(value.getTime()) ? '(invalid date)' : value.toISOString().replace(/T00:00:00\.000Z$/, '')) : String(value);
 export function compareValue(a: Value, b: Value): number {
     if (typeof a === 'number' && typeof b === 'number') return a - b;
+    if (typeof a === 'bigint' && typeof b === 'bigint') return a < b ? -1 : a > b ? 1 : 0;
     if (a instanceof Date && b instanceof Date) return a.getTime() - b.getTime();
     if (isRange(a) && isRange(b)) return a[0] - b[0] || (a[1] ?? 0) - (b[1] ?? 0);
     return displayValue(a).localeCompare(displayValue(b), undefined, { numeric: true }) || valueKey(a).localeCompare(valueKey(b));
