@@ -27,7 +27,7 @@ test('a legacy pie keeps one chart until the editor explicitly splits it by rows
     expect(labels).toEqual(expect.arrayContaining(['East', 'West']));
     await page.evaluate(() => window.gw.setRenderer('vega-lite'));
     await expect(split).toHaveCount(0);
-    await expect(page.locator('.vega-embed').first()).toBeVisible();
+    await expect(page.locator('.vega-embed svg .mark-arc.role-mark path')).toHaveCount(2);
     await page.evaluate(() => window.gw.setRenderer('native'));
     await expect(split).toBeChecked();
     await expect(sectors).toHaveCount(4);

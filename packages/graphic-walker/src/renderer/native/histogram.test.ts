@@ -160,3 +160,30 @@ describe.each([false, true])('bar intervals without a quantity, transposed = %s'
         }
     });
 });
+
+describe.each([false, true])('bin thickness on Size, transposed = %s', horizontal => {
+    test.each(['lone', 'category', 'automatic'])('sizes the band and leaves the other axis unchanged for %s bars', async mode => {
+        const other = mode === 'lone' ? [] : [dim('Cat')];
+        const weight = mea('Weight');
+        const data = [0, 22, 60].map((Sales, i) => ({ Sales, Cat: 'A', Weight: i + 1 }));
+        for (const range of [undefined, [2, 8], [900, 1000]]) {
+            const spec = chart({
+                rows: horizontal ? [bin] : other, columns: horizontal ? other : [bin],
+                dimensions: [bin, ...other], measures: [mea('Sales'), weight], size: [weight],
+            }, { geoms: [mode === 'automatic' ? 'auto' : 'bar'] },
+            range ? { scale: { size: { rangeMin: range[0], rangeMax: range[1] } } } : {});
+            const { model } = await drawn(spec, data);
+            const { items } = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+            const bars = items.filter(p => p.kind === 'rect' && p.selection);
+            expect(bars).toHaveLength(3);
+            const axis = horizontal ? model.rows : model.columns;
+            const { start, end } = scaleInsets(axis.leaves[0]);
+            const width = (axis.size - start - end) / 6 - 1;
+            const actual = bars.map(p => horizontal ? p.height! : p.width!).sort((a, b) => a - b);
+            for (const [i, level] of [1 / 3, 2 / 3, 1].entries()) {
+                expect(actual[i]).toBeCloseTo(range ? Math.min(width, range[0] + level * (range[1] - range[0])) : width * (.25 + .75 * level));
+            }
+            expect(new Set(bars.map(p => horizontal ? p.width : p.height)).size).toBe(1);
+        }
+    });
+});
