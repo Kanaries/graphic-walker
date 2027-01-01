@@ -217,6 +217,9 @@ export function isMarkRow(row: IRow, ctx: IExplainContext): boolean {
 
 /** stable stringify with sorted object keys — the engine's dedup key */
 export function stableStringify(value: unknown): string {
+    // Unquoted type tags cannot collide with a number or a JSON string.
+    if (typeof value === 'bigint') return `bigint:${value}`;
+    if (value instanceof Date) return `date:${value.getTime()}`;
     if (Array.isArray(value)) {
         return `[${value.map(stableStringify).join(',')}]`;
     }

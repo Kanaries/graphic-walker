@@ -43,6 +43,20 @@ describe('explain engine', () => {
         expect(results.every((r) => r.status === 'ok')).toBe(true);
     });
 
+    it('deduplicates BigInt mark filters without losing a bit or sharing a cache entry with text', async () => {
+        const make = (value: unknown): IDataQueryPayload => ({
+            workflow: [{ type: 'filter', filters: [{ fid: 'id', rule: { type: 'one of', value: [value] } }] }, ...PAYLOAD_A.workflow],
+        });
+        const values = [BigInt('9007199254740992'), BigInt('9007199254740993'), '9007199254740993', 'bigint:9007199254740993', new Date(0), new Date(1)];
+        const calls: IDataQueryPayload[] = [];
+        const results = await explainMarkAll(CTX, async payload => {
+            calls.push(payload);
+            return [{ x: 1 }];
+        }, [makeExplainer('unique-mark', [...values, ...values].map(make))]);
+        expect(results[0].status).toBe('ok');
+        expect(calls).toEqual(values.map(make));
+    });
+
     it('respects the concurrency cap', async () => {
         let active = 0;
         let maxActive = 0;
