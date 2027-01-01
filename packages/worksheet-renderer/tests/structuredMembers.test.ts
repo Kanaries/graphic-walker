@@ -159,3 +159,24 @@ test('independent facet legends use the local member when shortening structured 
         assert.equal(new Set(entries.map(p => p.text)).size, 2, channel);
     }
 });
+
+test('quoting a structured lookalike cannot hide a literal which already contains those quotes', async () => {
+    for (const id of [[], { id: 1 }, [1n, '1n'], { nested: { code: 'east"west' } }]) {
+        const label = memberLabel(base.instances.id, id);
+        let value = label;
+        const literals = [value];
+        for (let i = 0; i < 5; i++) {
+            value = JSON.stringify(value);
+            literals.push(value);
+        }
+        const rows = [id, ...literals, '"ordinary"', '"[]', '"unescaped"quotes"'].map((id, i) => ({ id, value: i + 1 }));
+        const sheet = await model({ ...base, color: 'id' }, rows);
+        const expected = [label, ...literals.map(s => JSON.stringify(s)), '"ordinary"', '"[]', '"unescaped"quotes"'];
+        assert.deepEqual(rows.map(row => memberLabel(base.instances.id, row.id, sheet.format)), expected);
+        assert.deepEqual(new Set(sheet.legends[0].entries.map(e => e.label)), new Set(expected));
+        const columns = [{ key: 'id', label: 'id' }];
+        const line = (text: string) => /[",]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+        assert.deepEqual(tableToCSV({ columns, rows }).split('\n'), ['id', ...expected.map(line)]);
+        assert.deepEqual(tableToCSV({ columns, rows: rows.slice(1) }).split('\n'), ['id', ...literals.map(line), ...expected.slice(-3).map(line)]);
+    }
+});

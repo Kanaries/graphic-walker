@@ -9,7 +9,15 @@ export function isStructured(value: unknown): boolean {
 }
 
 export function looksStructured(value: unknown): value is string {
-    return typeof value === 'string' && ((value.startsWith('[') && value.endsWith(']')) || (value.startsWith('{') && value.endsWith('}')));
+    if (typeof value !== 'string') return false;
+    // A literal [] next to an empty array is shown as "[]". Escape that
+    // spelling too, including any further layers of JSON string quotes.
+    let text = value;
+    while (text.startsWith('"') && text.endsWith('"')) {
+        try { text = JSON.parse(text); }
+        catch { return false; }
+    }
+    return (text.startsWith('[') && text.endsWith(']')) || (text.startsWith('{') && text.endsWith('}'));
 }
 
 /** Match the host's object property order. Quote strings, including keys, so that

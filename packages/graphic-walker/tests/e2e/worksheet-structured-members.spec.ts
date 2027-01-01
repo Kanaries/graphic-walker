@@ -52,3 +52,21 @@ test('object members with an integer and its spelling stay separate in the works
         await expect(page.getByRole('dialog')).toBeHidden();
     }
 });
+
+test('an empty array and both literal spellings remain distinct on the axis and in downloaded data', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?quoted-members');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Quoted labels', geom: 'bar', renderer: 'native', rows: ['Region'], columns: ['Sales'], useSvg: true,
+    }]));
+    const svg = page.getByTestId('worksheet-scroll').locator('svg');
+    await expect(svg.locator('.mark-rect').nth(1).locator('path')).toHaveCount(3);
+    const labels = ['[]', JSON.stringify('[]'), JSON.stringify('"[]"')];
+    const text = await svg.locator('text').allTextContents();
+    expect(text).toEqual(expect.arrayContaining(labels));
+    const downloaded = page.waitForEvent('download');
+    await page.locator('button').filter({ has: page.locator('svg path[d="M4 9.5h16M4 14.5h8M10 4.5v15"]') }).click();
+    const csv = await readFile(await (await downloaded).path(), 'utf8');
+    const values = csv.trim().split(/\r?\n/).slice(1).map(row => row.slice(0, row.lastIndexOf(',')));
+    expect(values.sort()).toEqual(labels.map(value => value === '[]' ? value : '"' + value.replace(/"/g, '""') + '"').sort());
+});

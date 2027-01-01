@@ -124,6 +124,10 @@ if (params.has('nested-members')) {
         row.Region = { id: row.Region === 'East' ? BigInt(1) : '1n' };
     });
 }
+if (params.has('quoted-members')) {
+    const members = [[], '[]', '"[]"'];
+    data.forEach((row, index) => { row.Region = members[index % members.length]; });
+}
 if (params.has('typed-members')) {
     const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
     data.forEach((row, index) => { row.Region = members[index]; });
