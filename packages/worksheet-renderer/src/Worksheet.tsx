@@ -271,8 +271,10 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const settings = (shelf: 'rows' | 'columns') => {
         const plan = colored?.plan;
         const saved = spec.scales?.[shelf];
+        // Only continuous positions zoom. A category list can be large, or
+        // contain BigInt values returned by a custom computation.
         return JSON.stringify(plan?.[shelf].map(({ position }) =>
-            (position && plan.axisScales?.[position.id]) ?? saved
+            position?.display === 'continuous' ? plan.axisScales?.[position.id] ?? saved : undefined
         ));
     };
     const xSettings = settings('columns'), ySettings = settings('rows');

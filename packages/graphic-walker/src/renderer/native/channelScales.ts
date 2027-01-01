@@ -6,9 +6,24 @@ import { bound } from './colorScale';
 const keys = ['row', 'column', 'size', 'opacity', 'theta', 'radius'] as const;
 type Sources = Omit<IChannelScales, 'color'>;
 
+// Discrete date headers keep the original group keys. Order text dates by
+// their instant, including strings with a timezone or a non-ISO month name.
+function dateBound(value: Value) {
+    const epochText = typeof value === 'string' && /^[+-]?\d{9,}$/.test(value.trim());
+    return bound(epochText ? Number(value) : value, true);
+}
+
+function dateOrder(values: Value[], direction: number): Value[] {
+    const entries = [...new Set(values)].map(value => ({ value, at: dateBound(value) }));
+    entries.sort((a, b) => a.at === undefined ? Number(b.at !== undefined)
+        : b.at === undefined ? -1 : direction * (a.at - b.at));
+    return entries.map(entry => entry.value);
+}
+
 // A callback is identified by reference. Plain options are often recreated by
 // the host on each render even if the scale has not changed.
-export const scaleKey = (source: unknown) => typeof source === 'function' ? source : JSON.stringify(source);
+export const scaleKey = (source: unknown) => typeof source === 'function' ? source : JSON.stringify(source,
+    (_, value) => typeof value === 'bigint' ? { bigint: String(value) } : value);
 
 /** Keep host functions out of the saved chart and the query cache. An axis
  * callback can return different bounds for each measure on the same shelf. */
@@ -16,9 +31,8 @@ export function chartChannelScales(chart: IChart, sources: Sources | undefined, 
     if (!sources || !keys.some(key => sources[key])) return;
     return (spec, axes, values) => {
         const scales = { ...spec.scales };
-        const order = { ...spec.order };
         const axisScales: Record<string, AxisScaleOptions> = {};
-        let views = spec.views;
+        let views = spec.views, order = spec.order;
         for (const key of keys) {
             const source = sources[key];
             if (!source) continue;
@@ -54,7 +68,25 @@ export function chartChannelScales(chart: IChart, sources: Sources | undefined, 
                 const limits = { ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
                 if (name === 'rows' || name === 'columns') {
                     if (field.display === 'discrete') {
-                        if (domain?.length) order[field.id] = [...new Set<Value>(domain)];
+                        // A computed date can be a discrete header. Treat its interval
+                        // bounds like those of numeric pie facets, never as new members.
+                        if (semanticType === 'temporal' || (spec.mark === 'arc' && semanticType === 'quantitative')) {
+                            if (domain?.length === 2) {
+                                // An interval specifies direction, not the first two
+                                // members. Rank every value between its endpoints.
+                                const date = semanticType === 'temporal';
+                                const a = date ? dateBound(domain[0]) : bound(domain[0], false);
+                                const b = date ? dateBound(domain[1]) : bound(domain[1], false);
+                                if (a !== undefined && b !== undefined && a !== b) {
+                                    order = { ...order, [field.id]: date ? dateOrder(values(field), a < b ? 1 : -1)
+                                        : a < b ? 'ascending' : 'descending' };
+                                }
+                            } else if (domain?.length) order = { ...order, [field.id]: [...new Set<Value>(domain)] };
+                            continue;
+                        }
+                        // A host domain also reserves unobserved members. Leave the saved
+                        // sort intact for the query limit and for any unlisted categories.
+                        if (domain?.length) axisScales[field.id] = { members: [...domain] };
                     } else {
                         const options: AxisScaleOptions = { ...scales[name], ...limits };
                         if (output) options.range = [low, high];
@@ -90,6 +122,6 @@ export function chartChannelScales(chart: IChart, sources: Sources | undefined, 
                 }
             }
         }
-        return { scales, order, views, axisScales };
+        return { scales, views, order, axisScales };
     };
 }

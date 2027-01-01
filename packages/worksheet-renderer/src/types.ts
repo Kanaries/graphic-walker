@@ -269,7 +269,7 @@ export type ScaleResolver = (
 ) => Pick<WorksheetSpec, 'scales' | 'views' | 'order'> & { axisScales?: Record<string, AxisScaleOptions> };
 
 export interface Plan {
-    /** Position settings specific to one measure on a repeated shelf. */
+    /** Position settings for each terminal field, including categorical domains. */
     axisScales?: Record<string, AxisScaleOptions>;
     /** Bound to the query result, so resizing, scrolling and image exports share the same mapping. */
     colorMapping?: ColorMapping;
@@ -473,14 +473,16 @@ export type WorksheetWarning = {
     /** Source field id and the label of this axis, including its aggregation. */
     field: string;
     label: string;
-    /** How many mark values were omitted for this reason. */
+    /** How many mark values or empty slots are affected. */
     count: number;
 } & (
+    | { code: 'axis-slots-export'; reason: 'png' | 'svg' | 'png-svg' }
+    | { code: 'axis-slots-omitted'; reason: 'domain-size' }
     | { code: 'log-axis-omitted'; reason: 'zero' | 'negative' | 'positive' }
     | { code: 'axis-value-omitted'; reason: 'missing' | 'invalid-number' | 'invalid-date' }
 );
 export interface WorksheetModel {
-    /** Data-dependent omissions, counted over the whole result before clipping and zoom. */
+    /** Omissions and layout warnings for the complete sheet. */
     warnings?: WorksheetWarning[];
     /** How numbers, dates and the sheet's own words are written. */
     format: import('./formats').Format;
