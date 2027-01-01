@@ -104,8 +104,19 @@ export function memberIndex(scale: ChannelScale, value: Value): number {
 export const shapes = ['circle', 'square', 'triangle-up', 'cross', 'diamond', 'triangle-right', 'triangle-down', 'triangle-left'] as const;
 /** Area of a point mark at a size level, in square px. */
 export const pointArea = (t: number) => 12 + t * 244;
+/** A lone line is drawn as a dot. Its explicit size is a diameter, not an area. */
+export function symbolArea(t: number, range?: [number, number], line = false) {
+    if (!Number.isFinite(t)) return 44;
+    if (!range) return pointArea(t);
+    const size = Math.max(1, inRange(range, t));
+    return line ? Math.min(size, Math.sqrt(Number.MAX_VALUE)) ** 2 : size;
+}
 /** Share of the default thickness a bar or the default length a tick takes at a size level. */
 export const thicknessShare = (t: number) => 0.25 + 0.75 * t;
+/** A tick has a length in pixels or takes a share of the available step. */
+export function tickLength(step: number, t: number, range?: [number, number]) {
+    return !Number.isFinite(t) ? step : range ? Math.max(1, inRange(range, t)) : step * thicknessShare(t);
+}
 /** Opacity at an opacity level. The faintest mark stays readable. */
 export const opacityAt = (t: number) => 0.25 + 0.75 * t;
 /** The value at a level of a range set by hand. */
