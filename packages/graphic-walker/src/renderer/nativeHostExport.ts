@@ -1,11 +1,11 @@
 import type { RefObject } from 'react';
-import type { IChartExportResult, IGWHandlerInsider } from '../interfaces';
+import type { IChartExportOptions, IChartExportResult, IGWHandlerInsider } from '../interfaces';
 import type { NativeRendererHandle } from './nativeTypes';
 
 const empty = (mode: IChartExportResult['mode']): IChartExportResult => ({ mode, title: '', nCols: 0, nRows: 0, charts: [], chartType: 'worksheet', container: () => null });
 
-async function exportImages(handle: NativeRendererHandle, mode: IChartExportResult['mode']) {
-    if (handle.exportGrid) return handle.exportGrid(mode);
+async function exportImages(handle: NativeRendererHandle, mode: IChartExportResult['mode'], options?: IChartExportOptions) {
+    if (options?.worksheet !== 'combined' && handle.exportGrid) return handle.exportGrid(mode);
     // A custom renderer may only implement the original whole-image methods.
     const { width, height } = handle.size();
     const data = mode === 'svg' ? await handle.exportSVG() : await handle.exportPNG();
@@ -38,12 +38,12 @@ export function installNativeExport(
                 else resolve();
             }
         });
-    const exportChart = async (mode: IChartExportResult['mode'] = 'svg'): Promise<IChartExportResult> => {
+    const exportChart = async (mode: IChartExportResult['mode'] = 'svg', options?: IChartExportOptions): Promise<IChartExportResult> => {
         try {
             await settled();
             const handle = source.handle.current;
             if (!handle) throw new Error('The chart is not drawn yet.');
-            const { combinedData, nRows, nCols, charts } = await exportImages(handle, mode);
+            const { combinedData, nRows, nCols, charts } = await exportImages(handle, mode, options);
             const single = charts.length === 1;
             const canvas = () => {
                 // Repeated cells render offscreen. The mounted surface belongs to the whole sheet.

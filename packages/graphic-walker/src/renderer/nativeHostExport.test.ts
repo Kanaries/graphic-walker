@@ -72,6 +72,15 @@ describe('installNativeExport', () => {
         ]);
         expect(output.charts.map(chart => chart.canvas())).toEqual([null, null]);
     });
+    test.each(['svg', 'data-url'] as const)('a whole-sheet %s request skips all individual cell renders', async mode => {
+        const { ctx } = host();
+        const exportGrid = jest.fn(async () => { throw new Error('Unexpected grid render'); });
+        installNativeExport(ctx, source({ ...handle, exportGrid }));
+        const result = await ctx.exportChart(mode, { worksheet: 'combined' });
+        expect(exportGrid).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ nRows: 1, nCols: 1, combinedData: mode === 'svg' ? '<svg/>' : 'data:image/png;base64,AAAA' });
+        expect(result.charts[0].data).toEqual(result.combinedData);
+    });
     test('a failed grid export cannot be mistaken for a complete single-cell image', async () => {
         const { ctx } = host();
         installNativeExport(ctx, source({ ...handle, exportGrid: async () => { throw new Error('Cannot export cell'); } }));

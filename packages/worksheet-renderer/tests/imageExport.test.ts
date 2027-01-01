@@ -90,3 +90,22 @@ test('empty results keep the grid and use the localized no-data message in place
     assert.ok(grid.charts.every(c => c.width > 0 && c.height > 0 && c.data === grid.combinedData));
     assert.deepEqual(labels(grid.combinedData), [formats.words.empty]);
 });
+
+test('a fitted cell keeps the capped headers and the plot width of its source column', async () => {
+    const dimensions = ['region', 'category', 'subcategory'];
+    const plan = compileWorksheet({
+        ...matrix, fit: 'both', stretch: undefined, mark: 'bar', color: undefined,
+        rows: nest(...dimensions.map(name => field(name))),
+        instances: { ...matrix.instances, ...fields(dimensions, {}) },
+    });
+    const result = await executePlan(plan, reference(rows.map(row => ({ ...row, subcategory: 'Very long product and subcategory name' }))));
+    const model = buildModel(plan, result, { width: 300, height: 200, headerWidth: 120 });
+    const grid = await worksheetImageGrid(model, result, lightTheme, 'svg');
+    assert.equal(grid.charts.length, 2);
+    for (const { data } of grid.charts) {
+        const paths = Array.from(data.matchAll(/<path [^>]+fill="#4263eb"[^>]*>/g), m => m[0]);
+        assert.equal(paths.length, 2);
+        const widths = paths.map(p => Number(/h([\d.]+)/.exec(p)?.[1]));
+        assert.ok(Math.max(...widths) > 60, paths.join('\n'));
+    }
+});

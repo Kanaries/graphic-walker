@@ -529,9 +529,14 @@ export interface IChartExportResult<T extends 'svg' | 'data-url' = 'svg' | 'data
     chartType?: string;
 }
 
+export interface IChartExportOptions {
+    /** Export only the whole Worksheet without rendering its repeated cells separately. Other renderers ignore this option. */
+    worksheet?: 'combined';
+}
+
 interface IExportChart {
-    <T extends Extract<IChartExportResult['mode'], 'svg'>>(mode?: T): Promise<IChartExportResult<T>>;
-    <T extends IChartExportResult['mode']>(mode: T): Promise<IChartExportResult<T>>;
+    <T extends Extract<IChartExportResult['mode'], 'svg'>>(mode?: T, options?: IChartExportOptions): Promise<IChartExportResult<T>>;
+    <T extends IChartExportResult['mode']>(mode: T, options?: IChartExportOptions): Promise<IChartExportResult<T>>;
 }
 
 export interface IChartListExportResult<T extends 'svg' | 'data-url' = 'svg' | 'data-url'> {

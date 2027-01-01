@@ -56,6 +56,9 @@ export async function worksheetImageGrid(
     const target = {
         width: Math.ceil(frame.left + model.columns.size / nCols + frame.right),
         height: Math.ceil(frame.top + model.rows.size / nRows + frame.bottom),
+        // This target reserves the same space for headers as the on-screen sheet.
+        // Uncapped labels would otherwise take that space out of the fitted plot.
+        headerWidth: frame.left - frame.yAxisWidth,
         font: theme.font,
     };
     // Render in shelf order and release each temporary view before creating the next one.

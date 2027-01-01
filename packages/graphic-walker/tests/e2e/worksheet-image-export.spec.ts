@@ -136,3 +136,33 @@ test('a completed query with no rows keeps its empty message and exports decodab
     await expect(empty).toBeVisible();
     expect(await page.evaluate(() => window.gw.host.status())).toBe('idle');
 });
+
+for (const mode of ['fixed', 'full'] as const) {
+    test(`${mode} exports preserve horizontal plot space with three levels of nested headers`, async ({ page }) => {
+        await open(page, {
+            name: 'Nested repeated bars', renderer: 'native', geom: 'bar',
+            rows: ['Region', 'Category', 'Subcategory'], columns: measures, size: { mode, width: 320, height: 200 },
+        });
+        const widths = await page.evaluate(async () => {
+            const result = await window.gw.host.exportResult('svg');
+            return result.charts.map(({ data }) => {
+                const root = new DOMParser().parseFromString(data, 'image/svg+xml').documentElement;
+                const svg = document.importNode(root, true);
+                svg.style.position = 'fixed';
+                svg.style.visibility = 'hidden';
+                document.body.appendChild(svg);
+                try {
+                    const marks = svg.querySelectorAll('.mark-rect')[1].querySelectorAll('path');
+                    return Math.max(...Array.from(marks, p => p.getBBox().width));
+                } finally {
+                    svg.remove();
+                }
+            });
+        });
+        expect(widths).toHaveLength(2);
+        for (const width of widths) expect(width).toBeGreaterThan(45);
+        const png = await inspect(page, 'data-url');
+        expect(png.images).toHaveLength(2);
+        expect(png.images.every(c => c.image.width > 0 && c.image.height > 0)).toBe(true);
+    });
+}
