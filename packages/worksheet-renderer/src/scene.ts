@@ -130,6 +130,14 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const { size: sizeScale, opacity: opacityScale, shape: shapeScale } = model.channels;
     // Ranges set by hand: sizes in px, opacities from 0 to 1.
     const sizeRange = sizeScale?.range, opacityRange = opacityScale?.range;
+    // Fit an explicit pixel range into a slot without mapping all large sizes to one width.
+    const fitSize = (step: number, t: number) => {
+        const low = Math.min(...sizeRange!), high = Math.max(...sizeRange!);
+        const px = inRange(sizeRange!, t);
+        if (high <= step) return Math.max(1, px);
+        const min = low < step ? low : low * step / high;
+        return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
+    };
     const encodingFields = [...new Set([spec.color, ...(spec.detail ?? []), spec.text, angleField?.id, spec.size, spec.opacity, spec.shape].filter((id): id is string => Boolean(id)))].map(id => spec.instances[id]);
     // Dimensions on color, detail and the other channels divide a pane into series; a measure does not.
     const isTrail = spec.mark === 'trail';
@@ -373,7 +381,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const room = step * metrics.barFill / slots;
                 const available = slots > 1 ? room - Math.min(1, room / 4) : room;
                 // Fit and the automatic sheet limit can leave less than one pixel per group.
-                const thickness = Math.max(1, sized && sizeRange ? Math.min(available, inRange(sizeRange, sizeLevel))
+                const thickness = Math.max(1, sized && sizeRange ? fitSize(available, sizeLevel)
                     : Math.min(28, available) * (sized ? thicknessShare(sizeLevel) : 1));
                 const center = (flat ? y : x) + (index - (count - 1) / 2) * room;
                 const reach = mark.outlier ? 4 : thickness / 2;
@@ -425,13 +433,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (!member) return step;
                     if (!resize || !sized) return step * .9;
                     if (!sizeRange) return step * .9 * thicknessShare(sizeLevel);
-                    // Fit the range into the band without collapsing distinct large
-                    // values onto the same maximum width.
-                    const low = Math.min(...sizeRange), high = Math.max(...sizeRange);
-                    const px = inRange(sizeRange, sizeLevel);
-                    if (high <= step) return Math.max(1, px);
-                    const min = low < step ? low : low * step / high;
-                    return Math.max(1, high === low ? step : min + (step - min) * (px - low) / (high - low));
+                    return fitSize(step, sizeLevel);
                 };
                 const width = extent(columnLeaf.size, !!xField, xContinuous, true);
                 const height = extent(rowLeaf.size, !!yField, yContinuous, !xField || xContinuous);
