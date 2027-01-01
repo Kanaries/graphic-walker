@@ -54,7 +54,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     const other = axis === 'x' ? y : x;
     const along = other?.display === 'continuous' ? other : undefined;
     // Only dimensions split a pane into series. A measure on color tints the marks without dividing them.
-    const series = [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
+    const series = [plan.spec.color, ...(plan.spec.detail ?? []), plan.spec.mark === 'trail' ? undefined : plan.spec.size, plan.spec.opacity, plan.spec.shape, plan.spec.text]
         .filter((id): id is string => Boolean(id)).map(id => plan.spec.instances[id]).filter(f => f.display === 'discrete');
     // The first series is drawn at the top of a vertical stack or at the left
     // of a horizontal one. Preserve input order within equal series. Quantitative

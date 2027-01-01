@@ -37,7 +37,7 @@ export function markFields(predicates: Selection['predicates'], fold?: Worksheet
 const aggregates = new Set<string>(['sum', 'mean', 'median', 'min', 'max', 'count', 'distinctCount', 'variance', 'stdev']);
 const shelves = ['rows', 'columns', 'color', 'details', 'text', 'theta', 'radius', 'size', 'opacity', 'shape'] as const;
 const marks: Record<string, WorksheetSpec['mark'] | undefined> = {
-    bar: 'bar', line: 'line', area: 'area', trail: 'line', point: 'point', circle: 'circle', tick: 'tick', rect: 'rect', text: 'text',
+    bar: 'bar', line: 'line', area: 'area', trail: 'trail', point: 'point', circle: 'circle', tick: 'tick', rect: 'rect', text: 'text',
     arc: 'arc', boxplot: 'boxplot',
 };
 const isMeasure = (f: IViewField) => f.analyticType === 'measure';
@@ -195,7 +195,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         else mark = encodings.text[0] ? 'text' : color && instances[color].display === 'continuous' ? 'rect' : 'point';
     }
     if (!mark) return result({ error: `The mark type "${geom}" is not drawn by the worksheet renderer yet.` });
-    if (geom === 'trail') notes.push('Trail is drawn as a line of one width.');
 
     let text: string | undefined;
     // On a text mark the text field is what is written; on other marks it labels them.
