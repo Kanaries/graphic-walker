@@ -267,19 +267,31 @@ for (const component of ['viewer', 'editor']) {
         expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Bars', chartType: 'worksheet', images: 1 });
         expect((await saved(page))[0].layout.renderer).toBe('native');
     });
-}
-
-for (const prop of ['spec', 'vlSpec']) {
-    test(`the viewer maps ${prop} using the host's renderer and keeps the chart identity`, async ({ page }) => {
-        await page.goto(`/tests/e2e/native-renderer.html?viewer&vega&${prop}`);
+    test(`${component} imports a controlled chart using a new keepAlive host default`, async ({ page }) => {
+        await page.goto(`/tests/e2e/native-renderer.html?${component}&keepAlive&import`);
         await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await expect(sheet(page)).toBeVisible();
+        await expect.poll(() => status(page)).toBe('idle');
+        expect((await saved(page))[0].layout.renderer).toBe('native');
+        await page.evaluate(() => window.gw.remount('vega-lite'));
         await expect(vega(page)).toBeVisible();
         await expect.poll(() => status(page)).toBe('idle');
-        const [chart] = await saved(page);
-        expect(chart.layout.renderer).toBe('vega-lite');
-        expect(shelves(chart)).toEqual({ rows: ['Sales'], columns: ['Category'] });
-        expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Chart 1', chartType: 'vega', images: 1 });
+        expect((await saved(page))[0].layout.renderer).toBe('vega-lite');
+        expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Imported', chartType: 'vega', images: 1 });
     });
+
+    for (const prop of ['spec', 'vlSpec']) {
+        test(`the ${component} maps ${prop} using the host's renderer and keeps the chart identity`, async ({ page }) => {
+            await page.goto(`/tests/e2e/native-renderer.html?${component}&vega&${prop}`);
+            await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+            await expect(vega(page)).toBeVisible();
+            await expect.poll(() => status(page)).toBe('idle');
+            const [chart] = await saved(page);
+            expect(chart.layout.renderer).toBe('vega-lite');
+            expect(shelves(chart)).toEqual({ rows: ['Sales'], columns: ['Category'] });
+            expect(await page.evaluate(() => window.gw.host.exportChart())).toMatchObject({ title: 'Chart 1', chartType: 'vega', images: 1 });
+        });
+    }
 }
 
 test('a failed imported chart reports an error and a successful replacement recovers', async ({ page }) => {

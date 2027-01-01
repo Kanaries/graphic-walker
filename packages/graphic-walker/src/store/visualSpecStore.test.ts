@@ -264,10 +264,10 @@ describe('VizSpecStore', () => {
         });
 
         test('keeps the renderer unspecified until a dataset placeholder or migrated notebook reaches the host', () => {
-            const data = new DataStore();
+            const data = new DataStore({ deferRenderer: true });
             const store = new VizSpecStore(META, { defaultConfig: { layout: { renderer: 'vega-lite' } } });
             data.addDataSource({ data: [], fields: META, name: 'New' });
-            store.importRaw(data.specsForEditor(data.dataSources[0].metaId));
+            store.importRaw(data.visDict[data.dataSources[0].metaId]);
             expect(store.layout.renderer).toBe('vega-lite');
 
             data.importData({
@@ -276,14 +276,14 @@ describe('VizSpecStore', () => {
                 dataSources: [{ id: 'rows', data: [] }],
                 specList: [{ visId: 'legacy', encodings: withoutRenderer().encodings, config: initVisualConfig() }],
             });
-            store.importRaw(data.specsForEditor('meta'));
+            store.importRaw(data.visDict.meta);
             expect(store.currentVis.visId).toBe('legacy');
             expect(store.layout.renderer).toBe('vega-lite');
 
             store.setVisualLayout('renderer', 'native');
             data.visDict.meta = store.exportAllCharts();
             data.importData(data.exportData());
-            store.importRaw(data.specsForEditor('meta'));
+            store.importRaw(data.visDict.meta);
             expect(store.layout.renderer).toBe('native');
         });
 

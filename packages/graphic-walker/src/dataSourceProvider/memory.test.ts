@@ -5,6 +5,8 @@ import { fakeDataset, testMeta, testRows } from '../../tests/fakeDataset';
 import { InProcessWorker } from '../../tests/inProcessWorker';
 import { LARGE_FILE_SIZE } from '../dataSource/largeFile';
 import { CommonStore } from '../store/commonStore';
+import { exportFullRaw, fromFields, importFull, newChart } from '../models/visSpecHistory';
+import { initVisualConfig } from '../utils/save';
 import { createListenerRegistry } from './listeners';
 import { createLocalStorageProvider } from './localStorage';
 import { createMemoryProvider } from './memory';
@@ -30,6 +32,38 @@ describe('memory data source provider listeners', () => {
         listeners.emit(2);
 
         expect(callback).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('memory provider renderer choices', () => {
+    test('an unopened chart still inherits from its host after a notebook or file export', async () => {
+        const provider = createMemoryProvider();
+        const fresh = await provider.addDataSource([], testMeta, 'Fresh');
+        const edited = await provider.addDataSource([], otherMeta, 'Edited');
+        const saved = JSON.stringify([exportFullRaw(fromFields(otherMeta, 'Explicit native'))]);
+        await provider.saveSpecs(edited, saved);
+        for (const exported of [provider.exportData(), await (await provider.onExportFile!()).text()]) {
+            const restored = createMemoryProvider(exported);
+            const [raw] = JSON.parse(await restored.getSpecs(fresh));
+            expect(importFull(raw, { renderer: 'vega-lite' }).now.layout.renderer).toBe('vega-lite');
+            expect(importFull(raw).now.layout.renderer).toBe('native');
+            expect(await restored.getSpecs(edited)).toEqual(saved);
+        }
+    });
+
+    test('legacy notebooks preserve the chart and implicit choice for every dataset', async () => {
+        const metas = [testMeta, otherMeta];
+        const provider = createMemoryProvider(JSON.stringify({
+            datasets: metas.map((rawFields, i) => ({ id: 'meta' + i, name: 'Table ' + i, rawFields, dsId: 'rows' + i })),
+            dataSources: metas.map((_, i) => ({ id: 'rows' + i, data: [] })),
+            specList: metas.map((fields, i) => ({ visId: 'old' + i, encodings: newChart(fields, 'Old').encodings, config: initVisualConfig() })),
+        }));
+        const restored = createMemoryProvider(provider.exportData());
+        for (const i of [0, 1]) {
+            const specs = JSON.parse(await restored.getSpecs('rows' + i));
+            expect(specs).toHaveLength(1);
+            expect(importFull(specs[0], { renderer: 'vega-lite' }).now).toMatchObject({ visId: 'old' + i, layout: { renderer: 'vega-lite' } });
+        }
     });
 });
 

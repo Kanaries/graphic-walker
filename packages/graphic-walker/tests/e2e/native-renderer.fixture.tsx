@@ -17,6 +17,7 @@ export interface ChartRequest {
 }
 export interface RendererFixture {
     load(charts: ChartRequest[]): void;
+    remount(defaultRenderer: NonNullable<IChart['layout']['renderer']>): void;
     /** The charts as the editor would save them. */
     saved(): IChart[];
     setRenderer(renderer: NonNullable<IChart['layout']['renderer']>): void;
@@ -111,6 +112,7 @@ const told = (result: IChartExportResult) => ({ title: result.title, chartType: 
 
 window.gw = {
     load: (charts) => store().importCode(charts.map(chartOf)),
+    remount: (defaultRenderer) => mount(defaultRenderer),
     saved: () => JSON.parse(JSON.stringify(store().exportCode())),
     setRenderer: (renderer) => store().setVisualLayout('renderer', renderer),
     setMap: (on) => store().setCoordSystem(on ? 'geographic' : 'generic'),
@@ -144,27 +146,33 @@ window.pureExport = () => pureRef.current!.getSVGData();
 
 const Component = params.has('viewer') ? GraphicRenderer : GraphicWalker;
 const imported = params.has('import') ? [chartOf({ name: 'Imported', rows: ['Region'], columns: ['Sales'] }, 0)] : undefined;
-createRoot(document.getElementById('root')!).render(
-    pure ? (
-        <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} />
-    ) : (
-        <Component
-            ref={hostRef}
-            storeRef={storeRef}
-            fields={params.has('empty') ? [] : [...dimensions, ...measures]}
-            computation={computation}
-            defaultRenderer={params.has('vega') ? 'vega-lite' : undefined}
-            chart={imported}
-            spec={params.has('spec') ? { position: ['Category', 'Sales'], geomType: ['bar'], aggregate: true } : undefined}
-            vlSpec={params.has('vlSpec') ? {
-                mark: 'bar',
-                encoding: { x: { field: 'Category', type: 'nominal' }, y: { field: 'Sales', type: 'quantitative', aggregate: 'sum' } },
-            } : undefined}
-            appearance="light"
-            style={{ width: '100%', height: '100%' }}
-        />
-    )
-);
+const root = createRoot(document.getElementById('root')!);
+function mount(defaultRenderer?: IChart['layout']['renderer']) {
+    root.render(
+        pure ? (
+            <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} />
+        ) : (
+            <Component
+                key={defaultRenderer}
+                keepAlive={params.has('keepAlive') ? 'renderer-host' : undefined}
+                ref={hostRef}
+                storeRef={storeRef}
+                fields={params.has('empty') ? [] : [...dimensions, ...measures]}
+                computation={computation}
+                defaultRenderer={defaultRenderer}
+                chart={imported}
+                spec={params.has('spec') ? { position: ['Category', 'Sales'], geomType: ['bar'], aggregate: true } : undefined}
+                vlSpec={params.has('vlSpec') ? {
+                    mark: 'bar',
+                    encoding: { x: { field: 'Category', type: 'nominal' }, y: { field: 'Sales', type: 'quantitative', aggregate: 'sum' } },
+                } : undefined}
+                appearance="light"
+                style={{ width: '100%', height: '100%' }}
+            />
+        )
+    );
+}
+mount(params.has('vega') ? 'vega-lite' : undefined);
 
 function ready() {
     if (pure ? !pureRef.current : !storeRef.current || !hostRef.current) return void requestAnimationFrame(ready);
