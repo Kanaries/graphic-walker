@@ -105,9 +105,10 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
-    // Width of a bar placed at a continuous position: a share of the smallest gap between positions, so
-    // neighbours never touch and every pane on the same scale gets the same width.
+    // A second aggregate positions a narrow bar. Other continuous fields reserve a share of
+    // the smallest gap between positions so every pane on the same scale gets the same width.
     const barAt = (leaf: AxisLeaf) => {
+        if (leaf.branch.position?.aggregate) return metrics.aggregateBarWidth;
         const { step, domain } = leaf.scale!;
         if (!step) return 12;
         return Math.min(28, Math.max(1, step / (domain[1] - domain[0]) * (leaf.size - metrics.scalePadStart - metrics.scalePadEnd) * metrics.barFill));
@@ -356,7 +357,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const round = ink.barRadius ?? 0;
                 // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a
                 // neighbour's. A bar on its own is labelled past its end, or just inside the end when there is no room.
-                const piled = mark.stackTotal !== undefined || (Boolean(stackMode(model.plan)) && seriesFields.length > 0);
+                const piled = mark.stackTotal !== undefined || (Boolean(stackMode(model.plan, xField, yField)) && seriesFields.length > 0);
                 const forward = mark.end >= mark.start;
                 // Zero on a log axis is drawn at the edge nearest zero. Test the true end
                 // before giving an in-range bar a minimum half pixel of length inward.
