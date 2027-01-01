@@ -28,7 +28,7 @@ function coordinate(spec: WorksheetSpec, axis: Coordinate) {
     // Two numeric encodings are independent unless explicitly stacked.
     const stack = !positionedAngle(field) && (!options?.type || options.type === 'linear')
         && (!other || positionedAngle(other) || (magnitude && axis === 'theta'))
-        && (!spec.radius || spec.stack !== false);
+        && spec.stack !== false;
     // Log and unstacked nonzero scales start at the physical origin, even
     // when the scale's output range starts somewhere else.
     const zero = positionedAngle(field) ? !(field?.scale === 'time' && !field.timeUnit)
@@ -64,7 +64,8 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
     let low = zero ? 0 : Infinity, high = zero ? 0 : -Infinity;
     const intervals: { mark: PaneMark; from: number; to: number }[] = [];
     if (stack) {
-        const groups = new Map<string, PaneMark[]>();
+        const groups = new Map<string, { records: PaneMark[]; total: number; signed: boolean }>();
+        let maximum = 0;
         // A repeated measure has two result aliases but only one stack.
         // Different aggregates of the same column still define separate values.
         const repeated = (f?: FieldInstance) => f && f.field === other?.field && f.aggregate === other.aggregate;
@@ -73,11 +74,15 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
             .map(id => spec.instances[id]).filter(f => !repeated(f)).map(f => ({ field: f, key: resultKey(f) }));
         for (const mark of marks) {
             const key = cell(mark) + (by ? ':' + valueKey(mark.record[by]) : '');
-            const group = groups.get(key) ?? [];
-            group.push(mark);
+            const group = groups.get(key) ?? { records: [], total: 0, signed: false };
+            const v = value(mark);
+            group.records.push(mark);
+            group.total += Math.abs(v);
+            group.signed ||= v < 0;
+            maximum = Math.max(maximum, group.total);
             groups.set(key, group);
         }
-        for (const group of groups.values()) {
+        for (const { records: group, total, signed } of groups.values()) {
             // Sort a separate list for stacking, leaving the draw order unchanged.
             if (order.length) group.sort((a, b) => {
                 for (const { field, key } of order) {
@@ -86,9 +91,7 @@ function quantities(marks: PaneMark[], channel: Channel, spec: WorksheetSpec, pl
                 }
                 return 0;
             });
-            const total = group.reduce((sum, m) => sum + Math.abs(value(m)), 0);
-            const signed = group.some(m => value(m) < 0);
-            let up = 0, down = 0;
+            let up = spec.stack === 'center' ? (maximum - total) / 2 : 0, down = 0;
             for (const mark of group) {
                 const v = value(mark);
                 const negative = !magnitude && v < 0;

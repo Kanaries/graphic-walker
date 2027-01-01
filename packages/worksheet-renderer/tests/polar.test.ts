@@ -193,3 +193,65 @@ test('the color legend uses the stack order for nominal values that include numb
         assert.deepEqual(m.legends[0].entries.map(entry => entry.label), order);
     }
 });
+
+test('unstacked angles and radii use independent zero baselines and do not advertise a share', async () => {
+    const data = [{ value: 47, category: 'A' }, { value: 28, category: 'B' }];
+    for (const angle of [true, false]) {
+        const spec: WorksheetSpec = { ...arc, angle: angle ? 'value' : undefined, radius: angle ? undefined : 'value', stack: false };
+        const m = await model(spec, data);
+        assert.deepEqual(angles(m), [[0, 1], [0, 28 / 47]]);
+        assert.equal(slices(m).length, 2);
+        assert.ok(slices(m).every(s => !s.tooltip!.includes('Share')));
+        const mixed = await model(spec, [{ value: -4, category: 'A' }, { value: 2, category: 'B' }, { value: 8, category: 'C' }]);
+        const byName = Object.fromEntries(mixed.panes[0].marks.map(m => [m.record.category, [m.start, m.end]]));
+        assert.deepEqual(byName, { A: [0, 1 / 3], B: [1 / 3, .5], C: [1 / 3, 1] });
+    }
+});
+
+test('center aligns the midpoint of each ring or slice with half the largest magnitude total', async () => {
+    const data = [
+        { category: 'A', region: 'East', value: 20 }, { category: 'B', region: 'East', value: -27 },
+        { category: 'A', region: 'West', value: 15 }, { category: 'B', region: 'West', value: 13 },
+        { category: 'A', region: 'North', value: 0 },
+    ];
+    for (const theta of [true, false]) {
+        const spec: WorksheetSpec = { ...arc, angle: theta ? 'value' : 'region', radius: theta ? 'region' : 'value' };
+        const at = theta ? angles : radii;
+        const centered = await model({ ...spec, stack: 'center' }, data);
+        assert.deepEqual(at(centered), [[0, 20 / 47], [20 / 47, 1], [9.5 / 47, 24.5 / 47], [24.5 / 47, 37.5 / 47], [.5, .5]]);
+        assert.equal(slices(centered).filter(m => m.path !== 'M0,0Z').length, 4);
+        if (theta) assert.match(slices(centered)[4].tooltip!, /\(0\): —/);
+        assert.ok(slices(centered).some(m => m.tooltip!.includes('Value: -27')));
+        const normalized = await model({ ...spec, stack: 'normalize' }, data);
+        assert.deepEqual(at(normalized), [[0, 20 / 47], [20 / 47, 1], [0, 15 / 28], [15 / 28, 1], [0, 0]]);
+        const none = await model({ ...spec, stack: false }, data);
+        assert.deepEqual(at(none), [[27 / 47, 1], [0, 27 / 47], [27 / 47, 42 / 47], [27 / 47, 40 / 47], [27 / 47, 27 / 47]]);
+        assert.ok(slices(none).every(s => !s.tooltip!.includes('Share')));
+    }
+});
+
+test('when both polar channels are measures center only stacks theta and groups by the radius', async () => {
+    const data = [
+        { category: 'A', value: 47, cost: 4 }, { category: 'A', value: 12, cost: 8 }, { category: 'B', value: 16, cost: 8 },
+    ];
+    const m = await model({ ...arc, stack: 'center' }, data);
+    assert.deepEqual(angles(m), [[0, 1], [9.5 / 47, 21.5 / 47], [21.5 / 47, 37.5 / 47]]);
+    assert.deepEqual(radii(m), [[0, .5], [0, 1], [0, 1]]);
+    assert.equal(slices(m).length, 3);
+});
+
+test('centered half rings keep concentric rims when the totals give fractional radii', async () => {
+    const m = await model({ ...arc, angle: 'region', radius: 'value', stack: 'center' }, [
+        { category: 'A', value: 47, region: 'East' }, { category: 'A', value: 28, region: 'West' },
+    ]);
+    const half = slices(m)[1].path!;
+    const rims = [...half.matchAll(/[ML]([^,]+),([^A]+)A([^,]+),[^ ]+ 0 [01] [01] ([^,]+),([^LZ]+)/g)];
+    assert.equal(rims.length, 2);
+    for (const rim of rims) {
+        const [x, y, r, u, v] = rim.slice(1).map(Number);
+        const halfChord = Math.hypot(x - u, y - v) / 2;
+        // SVG resolves the centre at this distance from the diameter midpoint.
+        const offset = Math.sqrt(Math.max(0, r * r - halfChord * halfChord));
+        assert.ok(offset < .01, half);
+    }
+});

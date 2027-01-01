@@ -136,8 +136,12 @@ export interface WorksheetSpec {
      * How bars and areas that share a position pile up. They stack end to end unless this is
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
      * the pile, so every pile runs from 0 to 100%. 'center' stacks them end to end with the
-     * pile centered on zero. Both of those pile magnitudes, whatever the sign.
-     * Lines, points, circles, ticks and text use the cumulative endpoint for 'normalize'.
+     * pile centered halfway up the largest pile. Both pile magnitudes, whatever the sign.
+     * Lines, points, circles, ticks and text use cumulative endpoints for both modes.
+     * Arcs stack a single measure within each band of the other channel. With two
+     * measures only explicit 'normalize' and 'center' stack the angle at each radius.
+     * With false each sector or disc spans from its own baseline to the value.
+     * Non-linear value scales and other marks keep individual values without stacking.
      */
     stack?: boolean | 'normalize' | 'center';
     /**

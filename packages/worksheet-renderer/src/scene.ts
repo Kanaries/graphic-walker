@@ -5,7 +5,7 @@ import { sectorGeometry } from './polar';
 import { valueKey } from './keys';
 import { clipLine, clipPolygon, clipRect, inside, type Box } from './clip';
 import { branchFields, isAggregateNumericBar, isRawNumericBar, valueAxis } from './compiler';
-import { normalizedAxis, stackMode } from './model';
+import { cartesianStack } from './model';
 import { fitText, leafRange, metrics, scaleInsets, setFont, spansIn, textWidth } from './layout';
 import { fieldTime, memberLabel as labelMember, positionValue } from './time';
 import { resultKey, type AxisGroup, type AxisLeaf, type FieldInstance, type Pane, type Selection, type Value, type WorksheetModel } from './types';
@@ -55,7 +55,10 @@ const dimmed = 0.25;
  * the central hole is transparent and hit tests reach the marks below it. */
 function sector(inner: number, outer: number, start: number, end: number): string {
     if (end === start || outer === inner) return 'M0,0Z';
-    const point = (r: number, t: number) => `${(Math.sin(t * 2 * Math.PI) * r).toFixed(2)},${(-Math.cos(t * 2 * Math.PI) * r).toFixed(2)}`;
+    // A rounded diameter shorter than 2r shifts an SVG semicircle's center.
+    // Fractional radii are common when centering stacks within a band.
+    const coordinate = (v: number) => v.toFixed(6).replace(/(\.\d{2}\d*?)0+$/, '$1');
+    const point = (r: number, t: number) => `${coordinate(Math.sin(t * 2 * Math.PI) * r)},${coordinate(-Math.cos(t * 2 * Math.PI) * r)}`;
     const arc = (r: number, to: number, large: boolean, sweep: number) => `A${r},${r} 0 ${large ? 1 : 0} ${sweep} ${point(r, to)}`;
     if (end - start >= 1 - 1e-9) {
         // A whole circle needs two arcs because its start and end coincide.
@@ -166,7 +169,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     // Labels of members squeezed below one line of text are thinned out, the members themselves stay.
     const stride = (size: number, room: number) => Math.max(1, Math.ceil(room / size));
 
-    const stackPositions = spec.mark === 'bar' && stackMode(model.plan) ? model.plan.columns.map(column => column.position) : undefined;
+    const stackPositions = spec.mark === 'bar' && spec.stack !== false ? model.plan.columns.map(column => column.position) : undefined;
     const paneAt = (row: AxisGroup, column: AxisGroup) => model.paneIndex.get(JSON.stringify([row.id, column.id]));
     // Keep the axes of partially scrolled facets readable in the fixed strips.
     const firstColumn = c0 < c1 ? columns.groups[columns.leaves[c0].group] : undefined;
@@ -230,16 +233,17 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             return f.display === 'continuous' && typeof value === 'number' ? format.number(value) : memberLabel(f, value as Value);
         };
         const describe = (f: FieldInstance, value: unknown) => `${f.label}: ${read(f, value)}`;
-        const endpoint = normalizedAxis(spec, xField, yField);
-        const lengthAxis = endpoint ?? valueAxis(spec.mark, xField, yField);
+        const stack = cartesianStack(spec, xField, yField);
+        const endpoint = stack?.endpoint ? stack.axis : undefined;
+        const lengthAxis = stack?.axis ?? valueAxis(spec.mark, xField, yField);
         const noAxes = !xField && !yField;
         const isLine = spec.mark === 'line' && !noAxes, isArea = spec.mark === 'area' && !noAxes, joined = isLine || isArea;
         // A line runs along x unless x is the only value axis. An area runs across its value axis.
         const alongY = isArea || endpoint ? lengthAxis === 'x' : xContinuous && !yContinuous;
         // x and y are where the mark is; for an area that is its upper edge, and bx and by its lower edge.
-        // For sparse stacked lines, each missing series contributes zero to the
-        // previous series' endpoint. Extra vertices belong to the line only.
-        const levels = isLine && endpoint && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
+        // A missing series contributes zero at the previous series' endpoint.
+        // Extra vertices belong only to the path, never to the source data.
+        const levels = joined && stack && stack.mode !== 'stack' && seriesFields.length ? new Map<number, { x: number; y: number }>() : undefined;
         const lines = new Map<string, { selected: boolean; points: { order: number; x: number; y: number; bx: number; by: number; missing: boolean; color: string; size: number; alpha: number }[] }>();
         const box = { x0: sx(pane.column.offset), x1: sx(pane.column.offset + pane.column.size), y0: sy(pane.row.offset), y1: sy(pane.row.offset + pane.row.size) };
         // On a zoomed or panned axis some marks lie outside the pane. They are cut off at its edge.
@@ -336,7 +340,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 const order = alongY ? (yContinuous ? y : mark.row) : (xContinuous ? x : mark.column);
                 if (Number.isFinite(order)) {
                     if (levels && !missing && !levels.has(order)) {
-                        levels.set(order, endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
+                        levels.set(order, lengthAxis === 'x' ? { x: px(columnLeaf, mark.start), y } : { x, y: py(rowLeaf, mark.start) });
                     }
                     const key = JSON.stringify(seriesFields.map(f => valueKey(record[f.field])));
                     const line = lines.get(key) ?? { selected: false, points: [] };
@@ -449,26 +453,29 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A bar that is one of several in a pile is labelled inside, where the label cannot be taken for a
                 // neighbour's. A bar on its own is labelled past its end, or just inside the end when there is no room.
                 const piled = aggregateBar ? (counts.get(xValue) ?? 0) > 1
-                    : mark.stackTotal !== undefined || (Boolean(stackMode(model.plan, xField, yField)) && seriesFields.length > 0);
+                    : mark.stackTotal !== undefined || (Boolean(stack) && seriesFields.length > 0);
                 const forward = mark.end >= mark.start;
                 // Zero on a log axis is drawn at the edge nearest zero. Test the true end
                 // before giving an in-range bar a minimum half pixel of length inward.
                 const { type, domain } = (lengthAxis === 'x' ? columnLeaf : rowLeaf).scale!;
                 const logBase = type === 'log' && mark.start === 0;
                 if (logBase && (domain[0] < 0 ? mark.end > domain[1] : mark.end < domain[0])) continue;
+                // A zero-length mark on the edge keeps a half-pixel target inside
+                // the plot. Do not widen a clipped mark back into view.
+                const empty = mark.start === mark.end;
+                if (empty && (mark.start < domain[0] || mark.start > domain[1])) continue;
                 if (lengthAxis === 'x') {
                     const a = px(columnLeaf, mark.start), b = px(columnLeaf, mark.end), thickness = thick(yContinuous ? barAt(rowLeaf) : Math.max(1, rowLeaf.size * metrics.barFill), rowLeaf.size);
                     const width = Math.max(.5, Math.abs(b - a));
-                    bar(logBase && !forward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
+                    const inward = empty && mark.start === domain[1];
+                    bar((logBase && !forward) || inward ? a - width : Math.min(a, b), y - thickness / 2, width, thickness, color, round ? { ...extra, radius: forward ? [0, round, round, 0] : [round, 0, 0, round] } : extra);
                     const end = forward ? Math.max(a, b) : Math.min(a, b), out = forward ? 1 : -1, fits = Math.abs(b - a) >= labelWidth + 8 && thickness >= 11;
                     if (label) write(label, labelWidth, piled ? [fits && { x: (a + b) / 2, y: y + 4, align: 'center', fill: inkOn(color) }]
                         : [{ x: end + out * 4, y: y + 4, align: forward ? 'left' : 'right' }, fits && { x: end - out * 4, y: y + 4, align: forward ? 'right' : 'left', fill: inkOn(color) }]);
                 } else {
                     const a = py(rowLeaf, mark.start), b = py(rowLeaf, mark.end), thickness = thick(xContinuous ? barAt(columnLeaf) : Math.max(1, columnLeaf.size * metrics.barFill), columnLeaf.size);
                     const height = Math.max(.5, Math.abs(b - a));
-                    // At an automatic zero baseline the half-pixel hit target
-                    // must extend into the plotting range to survive clipping.
-                    const inward = aggregateBar && a === b && mark.start === domain[0];
+                    const inward = empty && mark.start === domain[0];
                     bar(x - thickness / 2, (logBase && forward) || inward ? a - height : Math.min(a, b), thickness, height, color, round ? { ...extra, radius: forward ? [round, round, 0, 0] : [0, 0, round, round] } : extra);
                     const end = forward ? Math.min(a, b) : Math.max(a, b), fits = Math.abs(b - a) >= 14 && thickness >= labelWidth + 2;
                     if (label) write(label, labelWidth, piled ? [fits && { x, y: (a + b) / 2 + 4, align: 'center', fill: inkOn(color) }]
@@ -549,7 +556,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             }
         }
         // Areas that pile up do not cover each other and can be solid; areas that overlap must let the others show through.
-        const areaOpacity = stackMode(model.plan) ? 0.85 : 0.5;
+        const areaOpacity = stack ? 0.85 : 0.5;
         for (const { points, selected } of lines.values()) {
             type Point = typeof points[number];
             let vertices = points;
@@ -562,7 +569,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 if (present.size < levels.size || points.some(p => p.missing)) {
                     vertices = [...points];
                     for (const [order, pos] of levels) if (!present.has(order)) {
-                        vertices.push({ ...points[0], ...pos, order, missing: false, size: NaN, alpha: NaN });
+                        vertices.push({ ...points[0], ...pos, bx: pos.x, by: pos.y, order, missing: false, size: NaN, alpha: NaN });
                     }
                 }
             }
@@ -636,7 +643,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         });
         const y0 = Math.max(sy(leaf.offset), top), y1 = Math.min(sy(leaf.offset + leaf.size), axisY);
         const yField = leaf.branch.position!;
-        const title = stackPositions?.every(x => isRawNumericBar(spec.mark, x, yField))
+        const title = stackPositions?.every(x => isRawNumericBar(spec.mark, x, yField) && cartesianStack(spec, x, yField))
             ? words.stackedBy(yField.label, [...new Set(stackPositions.map(x => x!.label))].join(', ')) : yField.label;
         if (y1 - y0 > 40) text(layer, edge - frame.yAxisWidth + 11, (y0 + y1) / 2, fitText(title, y1 - y0 - 8, 10, 600), { angle: 270, align: 'center', fontSize: 10, fontWeight: 600, tooltip: title });
     }
