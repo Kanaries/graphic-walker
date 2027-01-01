@@ -109,3 +109,32 @@ test('a fitted cell keeps the capped headers and the plot width of its source co
         assert.ok(Math.max(...widths) > 60, paths.join('\n'));
     }
 });
+
+test('a repeated box with one missing distribution keeps its color and the other category slots', async () => {
+    const spec: WorksheetSpec = {
+        ...matrix, mark: 'boxplot', color: 'region', rows: concat(field('sales'), field('cost')), columns: field('category'),
+        instances: {
+            ...fields(['region', 'category'], {}),
+            sales: { id: 'sales', field: 'sales', label: 'Sales', display: 'continuous' },
+            cost: { id: 'cost', field: 'cost', label: 'Cost', display: 'continuous' },
+        },
+    };
+    const plan = compileWorksheet(spec);
+    const result = await executePlan(plan, reference([
+        { category: 'a', region: 'East', sales: 3, cost: 1 },
+        { category: 'a', region: 'North', sales: 2, cost: null },
+        { category: 'a', region: 'West', sales: 1, cost: 8 },
+    ]));
+    const m = buildModel(plan, result);
+    const grid = await worksheetImageGrid(m, result, lightTheme, 'svg');
+    const west = lightTheme.category[2];
+    assert.equal(grid.charts.length, 2);
+    for (const chart of grid.charts) {
+        // One legend swatch and three rectangles for a singleton box (two caps and the body).
+        const count = (color: string) => Array.from(chart.data.matchAll(/<path [^>]+fill="([^"]+)"[^>]*>/g))
+            .filter(match => match[1] === color).length;
+        assert.equal(count(west), 4);
+        assert.equal(count(lightTheme.category[1]), chart.rowIndex === 0 ? 4 : 1);
+        assert.ok(labels(chart.data).includes('North'));
+    }
+});
