@@ -255,3 +255,24 @@ test('the theme sets font, grid dashes, line and point strokes, filled points an
     const plain = await build({ ...base, rows: field('product'), columns: field('sum'), mark: 'bar' }, decades);
     assert.ok(plain.items.every(p => !p.font && !p.radius && !p.dash));
 });
+
+test('one negative log facet can share the sheet with a positive log facet and still zoom independently', async () => {
+    const spec: WorksheetSpec = { ...base, mark: 'point', columns: nest(field('region'), field('product')), rows: field('sum'),
+        scales: { rows: { type: 'log' } }, scaleScope: { rows: 'pane' } };
+    const data = ['E', 'W'].flatMap(region => decades.map(d => ({ ...d, region, value: region === 'E' ? -d.value : d.value })));
+    const plan = compileWorksheet(spec), results = await executePlan(plan, reference(data));
+    const m = buildModel(plan, results);
+    assert.deepEqual(m.panes.map(p => p.yDomain), [[-1000, -1], [1, 1000]]);
+    assert.equal(m.warnings, undefined);
+    const scene = fullScene(m);
+    const hits = marks(scene.items);
+    assert.equal(hits.length, 8);
+    for (const p of hits) {
+        const axis = axesAt(m, scene.body, { x: 0, y: 0, width: m.width, height: m.height }, p.x, p.y).y!;
+        assert.equal(axis.leaf.scale!.domain[0] < 0, p.selection!.values.region === 'E');
+    }
+    const zoom = { [m.panes[0].yAxis!.scale!.key!]: [-100, -10] as const };
+    const zoomed = buildModel(plan, results, undefined, undefined, zoom);
+    assert.equal(marks(fullScene(zoomed).items).length, 6);
+    assert.deepEqual(zoomed.panes[1].yDomain, [1, 1000]);
+});
