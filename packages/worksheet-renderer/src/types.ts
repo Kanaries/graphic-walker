@@ -50,7 +50,7 @@ export interface ScaleOptions {
      * the length of a tick, the width of a line, the font size of text.
      */
     range?: [number, number];
-    /** Channels with a continuous field only: every pane ranges over its own values, and the legend names no numbers. */
+    /** Each populated pane gets its own members or numeric range and a labelled legend. */
     independent?: boolean;
 }
 /** Polar ranges are in radians for theta and pixels for radius. Either end can follow the cell size. */
@@ -107,6 +107,8 @@ export interface WorksheetSpec {
      * grain while color, size and opacity separate boxes.
      */
     detail?: string[];
+    /** Fields retained in the query, tooltip, selection and export that do not split paths or encode mark appearance. */
+    tooltip?: string[];
     /**
      * A number sizes a slice. A category gives one sector per distinct member,
      * a date sets the angle from the origin, and a bin sets both bounds.
@@ -131,10 +133,12 @@ export interface WorksheetSpec {
     size?: string;
     /** Makes marks more or less opaque by value on a continuous scale or by rank for discrete members. */
     opacity?: string;
-    /** Gives each member of a dimension its own symbol. Only point and circle marks have one. */
+    /** One symbol per distinct result value, including numeric measures. Applies to points, circles, line and trail vertices. */
     shape?: string;
+    /** String order for inferred discrete channel domains. Axes and explicit palettes retain their own order. */
+    categoryOrder?: 'natural' | 'lexical';
     /** `rows` and `columns` set bounds for each continuous axis on the shelf. Time bounds are display timestamps in ms. A time axis ignores the scale type. */
-    scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
+    scales?: { rows?: ScaleOptions; columns?: ScaleOptions; color?: ScaleOptions; size?: ScaleOptions; opacity?: ScaleOptions; shape?: Pick<ScaleOptions, 'independent'>; theta?: PolarScaleOptions; radius?: PolarScaleOptions };
     /**
      * How bars and areas that share a position pile up. They stack end to end unless this is
      * false, in which case they overlap from the zero line. 'normalize' stacks their shares of
@@ -276,6 +280,8 @@ export interface AxisLeaf {
 }
 /** The extent of a pane along one axis: a contiguous run of leaves below one facet path. */
 export interface AxisGroup {
+    /** Size allocated to one member by the layout, before any pixel range is applied. */
+    layoutStep?: number;
     id: string;
     index: number;
     branch: AxisBranch;
@@ -372,6 +378,10 @@ export interface Pane {
     yAxis?: AxisLeaf;
     xDomain: [number, number];
     yDomain: [number, number];
+    /** Independent categorical channels restart their ordering in each populated pane. */
+    members?: Partial<Record<import('./channels').LegendBlock['channel'], Value[]>>;
+    /** Colors sampled using this pane's category count. */
+    palette?: string[];
     /** The pane's own range on a channel that is set to range independently. */
     domains?: { color?: [number, number]; size?: [number, number]; opacity?: [number, number] };
 }
@@ -379,6 +389,8 @@ export interface Pane {
 export interface ColorMapping {
     domain?: Value[];
     range?: string[];
+    /** A continuous scheme sampled at one position per category. */
+    sample?: (count: number) => string[];
     min?: number;
     max?: number;
     /** Interior values of a numeric domain, such as the center of a diverging scale. */
@@ -401,7 +413,7 @@ export interface Frame {
     left: number;
     top: number;
     bottom: number;
-    /** Width of the legend strip, 0 without a color field. */
+    /** Width of the complete legend strip. Zero when no channel needs a legend. */
     right: number;
     /** Height of the innermost column header level when it is drawn under the body, else 0. */
     bottomHeaderHeight: number;
@@ -432,6 +444,9 @@ export interface WorksheetModel {
     channels: { size?: import('./channels').ChannelScale; opacity?: import('./channels').ChannelScale; shape?: import('./channels').ChannelScale };
     /** What the legend strip shows, top to bottom. */
     legends: import('./channels').LegendBlock[];
+    legendHeight: number;
+    /** Untruncated legend width for complete image exports. */
+    legendWidth?: number;
     plan: Plan;
     rows: AxisLayout;
     columns: AxisLayout;

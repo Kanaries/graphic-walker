@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import type {} from './native-renderer.fixture';
 
 for (const surface of ['svg', 'canvas']) {
@@ -92,3 +92,94 @@ for (const series of ['Region', 'Year facet', 'Year', 'Band']) test('clicking a 
     await expect(orders).toHaveCount(count);
     await expect(orders.filter({ hasText: east ? 'East' : 'West' })).toHaveCount(count);
 });
+
+test('date-only strings on Text still select the right bar group', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?dateOnly');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Recorded orders', renderer: 'vega-lite', geom: 'bar', useSvg: true, aggregate: true,
+        columns: ['Sales'], rows: ['Region'], text: ['Recorded'],
+    }]));
+    const bar = page.locator('.vega-embed svg .mark-rect.role-mark path[aria-label*="sum(Sales): 30"]');
+    await expect(bar).toHaveCount(1);
+    const box = (await bar.boundingBox())!;
+    await page.mouse.click(box.x + box.width * .85, box.y + box.height / 2);
+    await page.getByText('View Data', { exact: true }).click();
+    const rows = page.getByRole('dialog').locator('tbody tr');
+    await expect(rows).toHaveCount(2);
+    await expect.poll(() => page.evaluate(() => window.gw.selected())).toMatchObject({ Region: 'East', Recorded: '2024-01-05' });
+});
+
+function paintedPosition(path: Locator) {
+    return path.evaluate(mark => {
+        const root = mark.getRootNode() as ShadowRoot;
+        const box = mark.getBoundingClientRect();
+        const origin = mark.closest('svg')!.getBoundingClientRect();
+        for (const fraction of [.5, .3, .1, .7, .9]) {
+            const x = Math.round(box.x + box.width * fraction);
+            for (let y = Math.ceil(box.y); y <= box.bottom; y++) {
+                if (root.elementFromPoint(x, y) === mark && root.elementFromPoint(x, y + 2) === mark) {
+                    return { x: x - origin.x, y: y + 1 - origin.y };
+                }
+            }
+        }
+        throw new Error('No visible point inside the series');
+    });
+}
+
+test('Shift-deselecting one of two imputed areas retains the other area’s aliased series', async ({ page }) => {
+    await page.goto('/tests/e2e/native-renderer.html?series&punctuation');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await page.evaluate(() => window.gw.load([{
+        name: 'Dated sales', renderer: 'vega-lite', geom: 'area', useSvg: true, aggregate: true,
+        rows: ['Sales'], columns: ['Recorded'], color: ['No.'], opacity: ['Category'],
+    }]));
+    const svg = page.locator('.vega-embed svg');
+    // Both paths start with an imputed zero. Neither first tuple contains the alias for No.
+    const areas = svg.locator('.mark-area.role-mark path[aria-label*="sum(Sales): 0"]');
+    await expect(areas).toHaveCount(3);
+    await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+    const a = await paintedPosition(areas.and(page.locator('[aria-label*="No.: West; Category: A"]')));
+    const b = await paintedPosition(areas.and(page.locator('[aria-label*="No.: East; Category: B"]')));
+    const menu = page.getByText('View Data', { exact: true });
+    await svg.click({ position: a });
+    for (let i = 0; i < 2; i++) {
+        await expect(menu).toBeVisible();
+        await page.mouse.click(11, 11);
+        await expect(menu).toBeHidden();
+        await svg.click({ position: b, modifiers: ['Shift'] });
+    }
+    await menu.click();
+    expect(await page.evaluate(() => window.gw.selected())).toEqual({ 'No.': 'West', Category: 'A' });
+    const rows = page.getByRole('dialog').locator('tbody tr');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: 'West' })).toHaveCount(2);
+});
+
+for (const geom of ['area', 'trail'] as const) {
+    test(`Vega ${geom} keeps the facet and opacity group across dates on Canvas`, async ({ page }) => {
+        await page.goto('/tests/e2e/native-renderer.html?series');
+        await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+        await page.evaluate(geom => window.gw.load([{
+            name: 'Dated sales', renderer: 'vega-lite', geom, useSvg: true, aggregate: true,
+            rows: ['Region', 'Sales'], columns: ['Recorded'], opacity: ['Category'],
+            ...(geom === 'area' ? { text: ['Subcategory'] } : { sizeFields: ['Subcategory'] }),
+        }]), geom);
+        const path = page.locator(`.vega-embed svg .mark-${geom}.role-mark path[aria-label*="East"][aria-label*="Category: A"]`);
+        await expect(path).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        // Use a painted position inside the path, then click the same location on Canvas.
+        const position = await paintedPosition(path);
+        await page.evaluate(() => window.gw.setDisplay('useSvg', false));
+        const canvas = page.locator('.vega-embed canvas');
+        await expect(canvas).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.gw.host.status())).toBe('idle');
+        await canvas.click({ position });
+        await page.getByText('View Data', { exact: true }).click();
+        expect(await page.evaluate(() => window.gw.selected())).toEqual({ Region: 'East', Category: 'A' });
+        const rows = page.getByRole('dialog').locator('tbody tr');
+        await expect(rows).toHaveCount(3);
+        await expect(rows.filter({ hasText: 'a1' })).toHaveCount(2);
+        await expect(rows.filter({ hasText: 'a2' })).toHaveCount(1);
+    });
+}

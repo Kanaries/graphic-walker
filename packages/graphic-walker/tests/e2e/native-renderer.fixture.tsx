@@ -19,6 +19,8 @@ export interface ChartRequest {
     theta?: string[];
     radius?: string[];
     text?: string[];
+    shape?: string[];
+    resolve?: Partial<IChart['layout']['resolve']>;
     aggregate?: boolean;
     size?: IChart['layout']['size'];
     geom?: string;
@@ -45,6 +47,7 @@ export interface RendererFixture {
     setMember(value: unknown): void;
     releaseQueries(): Promise<void>;
     queries(): IDataQueryPayload[];
+    setScales(scales?: IChannelScales, appearance?: 'light' | 'dark'): void;
     setColorScale(color?: IChannelScales['color'], appearance?: 'light' | 'dark'): void;
     selection(): unknown;
     host: {
@@ -130,6 +133,12 @@ if (params.has('typed-members')) {
     const members = [[1, 2], '[1,2]', [1, 2], null, 'null', 'East', null];
     data.forEach((row, index) => { row.Region = members[index]; });
 }
+if (params.has('dateOnly')) {
+    const date = dimension(params.has('dottedDate') ? 'orders.date' : 'Recorded', { semanticType: 'temporal' });
+    dimensions.push(date);
+    byId.set(date.fid, date);
+    data.forEach((row, index) => { row[date.fid] = index < 2 ? '2024-01-05' : '2024-01-06'; });
+}
 if (params.has('dates')) {
     const date = dimension('Date', { semanticType: 'temporal' });
     dimensions.push(date);
@@ -148,16 +157,19 @@ function chartOf(request: ChartRequest, index: number): IChart {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
             ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns),
             filters: params.has('nested-members') || params.has('cache-members') ? [{ ...dimensions[0], rule: null }] : [],
-            color: pick(request.color), size: pick(request.sizeFields), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
+            color: pick(request.color), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
         config: { ...emptyVisualConfig, defaultAggregated: request.aggregate ?? emptyVisualConfig.defaultAggregated, geoms: [request.geom ?? (request.map ? 'poi' : 'auto')], coordSystem: request.map ? 'geographic' : 'generic' },
         // Map tiles are asked of this server, which has none. What is checked is the map itself, not a tile service.
-        layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
+        layout: { ...layout, useSvg: request.useSvg, interactiveScale: request.interactiveScale ?? layout.interactiveScale, showActions: request.showActions ?? false, ...(request.size && { size: request.size }), ...(request.scale && { scale: request.scale }),
+            ...(request.resolve && { resolve: { ...layout.resolve, ...request.resolve } }), geoMapTileUrl: '/tests/e2e/no-tiles/{z}/{x}/{y}.png', ...(request.renderer ? { renderer: request.renderer } : {}) },
     };
 }
 
 const pure = params.has('pure');
-const local = getComputation(params.has('no-data') ? [] : params.has('long')
+const local = getComputation(params.has('legend') ? Array.from({ length: 18 }, (_, i) => ({
+    ...data[i % data.length], Region: i < 9 ? 'East' : 'West', Category: 'group-' + i, Sales: i + 1, Cost: 18 - i,
+})) : params.has('no-data') ? [] : params.has('long')
     ? Array.from({ length: 80 }, (_, i) => ({ ...data[i % data.length], Region: 'Member ' + (100 + i), Sales: i + 1 }))
     : data);
 const queries: IDataQueryPayload[] = [];
@@ -223,6 +235,7 @@ window.gw = {
         await Promise.all(pending);
     },
     queries: () => queries,
+    setScales: (scales, appearance) => mount(undefined, undefined, appearance, scales),
     setColorScale: (color, appearance) => mount(undefined, color, appearance),
     selection: () => store().selectedMarkObject,
     host: {
@@ -256,7 +269,7 @@ window.pureExport = () => pureRef.current!.getSVGData();
 const Component = params.has('viewer') ? GraphicRenderer : GraphicWalker;
 const imported = params.has('import') ? [chartOf({ name: 'Imported', rows: ['Region'], columns: ['Sales'] }, 0)] : undefined;
 const root = createRoot(document.getElementById('root')!);
-function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelScales['color'], appearance: 'light' | 'dark' = 'light') {
+function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelScales['color'], appearance: 'light' | 'dark' = 'light', scales?: IChannelScales) {
     root.render(
         pure ? (
             <PureRenderer ref={pureRef} rawData={data} visualState={pureChart.encodings} visualConfig={pureChart.config} />
@@ -277,7 +290,7 @@ function mount(defaultRenderer?: IChart['layout']['renderer'], color?: IChannelS
                     encoding: { x: { field: 'Category', type: 'nominal' }, y: { field: 'Sales', type: 'quantitative', aggregate: 'sum' } },
                 } : undefined}
                 appearance={appearance}
-                scales={color && { color }}
+                scales={scales ?? (color && { color })}
                 style={{ width: '100%', height: '100%' }}
             />
         )

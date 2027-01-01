@@ -117,7 +117,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
 
     function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {
-        used.push(f);
+        const made = makeInstance(id, f, position);
+        if (!('error' in made)) used.push(f);
+        return made;
+    }
+    function makeInstance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {
         if (isMeasure(f)) {
             if (!aggregated) return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', zero });
             const aggregate = f.aggName ?? 'sum';
@@ -209,11 +213,12 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if ('error' in made) return result(made);
         color = made.id;
     }
+    // An expression such as max(Region) can be stored as a dimension. On
+    // Details, Shape or a tooltip it gives one value per group, not a key.
+    const groupValue = (f: IViewField): IViewField => f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f;
     const detail: string[] = [];
     for (const [index, f] of encodings.details.entries()) {
-        // The editor stores max(Region) or max("Order Date") as a dimension. On Details an
-        // aggregate always describes the group, even when its result is a name or date.
-        const made = instance(`detail${index}`, f.aggName === 'expr' ? { ...f, analyticType: 'measure' } : f, 'encoding');
+        const made = instance(`detail${index}`, groupValue(f), 'encoding');
         if ('error' in made) return result(made);
         const dateValue = !made.aggregate || ['expr', 'min', 'max', 'mean', 'median'].includes(made.aggregate);
         if (made.display === 'continuous' && f.semanticType === 'temporal' && dateValue) {
@@ -245,16 +250,34 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         text = made.id;
     }
     const channels: { size?: string; opacity?: string; shape?: string } = {};
+    // Vega drops unsupported visual channels after the view query has already
+    // grouped and ranked by them. Keep those values without starting new series.
+    const tooltip: string[] = [];
     const unsized = (mark === 'area' && !noAxes) || mark === 'arc';
+    // Worksheet circles have always supported filled Shape symbols, including
+    // saved charts whose legacy Vega-Lite counterpart only draws circles.
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
-        if (channel === 'size' && unsized) notes.push(`Size is not drawn on ${mark} marks.`);
-        else if (channel === 'shape' && mark !== 'point' && mark !== 'circle') notes.push(`Shape is not drawn on ${mark} marks.`);
-        else if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape is ignored: only a dimension picks symbols.`);
-        else {
-            const made = instance(channel, f, channel === 'shape' ? 'encoding' : 'channel');
-            if ('error' in made) return result(made);
+        const retained = channel === 'size' ? unsized
+            : channel === 'shape' && mark !== 'point' && mark !== 'circle' && mark !== 'trail' && mark !== 'line';
+        if (retained) {
+            notes.push(`${channel === 'size' ? 'Size' : 'Shape'} is not drawn on ${mark} marks.`);
+            // The query drops an unpaired virtual field. A stale pill here must
+            // not start a fold or invalidate the mark's actual coordinates.
+            const partner = f.fid === MEA_VAL_ID ? MEA_KEY_ID : f.fid === MEA_KEY_ID ? MEA_VAL_ID : undefined;
+            if (partner && !all.some(other => other.fid === partner)) continue;
+        }
+        const made = instance(channel, retained || channel === 'shape' ? groupValue(f) : f, channel === 'shape' ? 'encoding' : 'channel');
+        if ('error' in made) {
+            if (!retained) return result(made);
+            notes.push(made.error);
+            continue;
+        }
+        if (retained) {
+            tooltip.push(made.id);
+        } else {
+            if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape uses a symbol per distinct value. Use Size to show magnitude.`);
             channels[channel] = made.id;
         }
     }
@@ -369,14 +392,10 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             if (options.type || options.min !== undefined || options.max !== undefined) notes.push(`The ${to} scale type and domain apply to a measure, not to a dimension.`);
             delete options.type; delete options.min; delete options.max;
         }
-        // Independent: each pane ranges over its own continuous values.
-        if (channel && layout.resolve?.[to]) {
-            if (continuous(id)) options.independent = true;
-            else if (id) notes.push(`An independent ${to} scale applies to a measure; each member of a dimension keeps its ${to} in every pane.`);
-        }
+        if (channel && id && layout.resolve?.[to]) options.independent = true;
         if (Object.keys(options).length) scales[to] = options;
     }
-    if (layout.resolve?.shape && channels.shape) notes.push('An independent shape scale is not applied; each member keeps its symbol in every pane.');
+    if (layout.resolve?.shape && channels.shape) scales.shape = { independent: true };
     for (const [channel, id] of [['theta', angle], ['radius', radius]] as const) {
         const set = layout.scale?.[channel] ?? {};
         if (!id) {
@@ -408,6 +427,8 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
         mark, color, detail, text, angle, radius, ...channels,
+        ...(tooltip.length ? { tooltip } : {}),
+        categoryOrder: 'lexical',
         ...(fold ? { fold } : {}),
         // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.
         stack: geom === 'trail' || layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,
