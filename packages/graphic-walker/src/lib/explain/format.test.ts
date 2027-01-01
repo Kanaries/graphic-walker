@@ -1,4 +1,4 @@
-import { categoryLabel, formatBinRange, formatMeasureValue } from './format';
+import { categoryLabel, formatBinRange, formatCell, formatMeasureValue } from './format';
 
 describe('formatMeasureValue', () => {
     it('never leaks float noise', () => {
@@ -31,7 +31,28 @@ describe('formatBinRange', () => {
     });
 });
 
+it('keeps the bin display and distinguishes nested integers from plain numbers and text in the selected mark', () => {
+    const ids = [BigInt(1), BigInt(2)];
+    expect(formatCell([1, 2])).toBe('1 - 2');
+    expect(formatCell(ids)).not.toBe(formatCell([1, 2]));
+    expect(formatCell(ids)).not.toBe(formatCell(['1', '2']));
+    expect(formatCell({ ids })).toContain('BigInt(2)');
+    expect(formatCell(new Date(1))).toBe('1970-01-01T00:00:00.001Z');
+    expect(formatCell(null)).toBe('');
+});
+
 describe('categoryLabel', () => {
+    it('renders nested integer IDs without losing digits or confusing them with strings', () => {
+        const id = BigInt('9007199254740993');
+        const label = categoryLabel({ id });
+        expect(label).toContain('9007199254740993');
+        for (const value of [String(id), `${id}n`, `BigInt(${id})`]) {
+            expect(categoryLabel({ id: value })).not.toBe(label);
+        }
+        expect(categoryLabel([id, id])).not.toBe(categoryLabel([String(id), String(id)]));
+        expect(categoryLabel({ name: 'Alice', x: [1, 2], created: new Date(1) })).toBe('{"name":"Alice","x":[1,2],"created":"1970-01-01T00:00:00.001Z"}');
+    });
+
     it('formats bin tuples and passes strings through', () => {
         expect(categoryLabel([11.399379999999999, 17.099069999999998])).toBe('11.4–17.1');
         expect(categoryLabel('online')).toBe('online');

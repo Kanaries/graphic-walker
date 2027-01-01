@@ -5,25 +5,16 @@ import { LightBulbIcon } from '@heroicons/react/24/outline';
 import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { GLOBAL_CONFIG } from '../config';
-import { Transition } from '@headlessui/react';
 
 export const VizEmbedMenu = observer(function VizEmbedMenu() {
     const vizStore = useVizStore();
     const { t } = useTranslation();
     const { vizEmbededMenu } = vizStore;
+    // A quick choice during the enter animation must release the chart immediately.
+    // A cancelled transition can leave an invisible full-size overlay intercepting clicks.
+    if (!vizEmbededMenu.show) return null;
     return (
-        <Transition
-            as="div"
-            appear
-            show={vizEmbededMenu.show}
-            className="absolute inset-0"
-            enter="transition ease-out duration-100"
-            enterFrom="transform opacity-0 scale-95"
-            enterTo="transform opacity-100 scale-100"
-            leave="transition ease-in duration-75"
-            leaveFrom="transform opacity-100 scale-100"
-            leaveTo="transform opacity-0 scale-95"
-        >
+        <div className="absolute inset-0 animate-in fade-in duration-100">
             <ClickMenu x={vizEmbededMenu.position[0]} y={vizEmbededMenu.position[1]}>
                 {GLOBAL_CONFIG.EMBEDED_MENU_LIST.map((key) => {
                     switch (key) {
@@ -61,6 +52,6 @@ export const VizEmbedMenu = observer(function VizEmbedMenu() {
                     }
                 })}
             </ClickMenu>
-        </Transition>
+        </div>
     );
 });

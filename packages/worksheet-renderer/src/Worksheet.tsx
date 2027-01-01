@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { parse, View } from 'vega';
 import { darkTheme, lightTheme, withColorScale, type Theme } from './color';
 import { compileWorksheet, executePlan } from './compiler';
+import { planQueryKey } from './keys';
 import { defaultFont, legendPinned, setTextMeasure } from './layout';
 import { englishLegend, type Formats } from './formats';
 import { buildModel, markQuery, type Zoom } from './model';
@@ -179,14 +180,27 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
     </div>;
 }
 
+function selectionText(selection: ReadonlyMap<string, Selection>): string {
+    const data = [...selection.values()].map(s => ({ predicates: s.predicates, values: s.values }));
+    return JSON.stringify(data, function (key, value) {
+        const raw = this[key];
+        if (typeof raw === 'bigint') return `BigInt(${raw})`;
+        return typeof value === 'string' && /^(BigInt|String)\(/.test(value) ? `String(${value})` : value;
+    }, 2);
+}
+
 export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Worksheet({ spec, renderer = 'canvas', computation, colorScale, renderColorError, height = 570, onSelectionChange, onMarkClick, onStatusChange, onWarningsChange, onError, formats, zoomable = false, theme: themeProp = 'light', compact = false }, ref) {
     const theme = useMemo<Theme>(() => themeProp === 'light' ? lightTheme : themeProp === 'dark' ? darkTheme : themeProp,
         [typeof themeProp === 'string' ? themeProp : JSON.stringify(themeProp)]);
     const compiled = useMemo(() => {
-        try { return { plan: compileWorksheet(spec), error: '' }; }
-        catch (error) { return { plan: undefined, error: message(error) }; }
+        try {
+            const plan = compileWorksheet(spec);
+            return { plan, queryKey: planQueryKey(plan), error: '' };
+        } catch (error) {
+            return { plan: undefined, queryKey: '', error: message(error) };
+        }
     }, [spec]);
-    const queryKey = compiled.plan ? JSON.stringify(compiled.plan.tasks.map(t => [t.payload, t.fold])) : '';
+    const { queryKey } = compiled;
     const latestPlan = useRef(compiled.plan);
     latestPlan.current = compiled.plan;
     const [result, setResult] = useState<{ key: string; data?: Map<string, Row[]>; error?: string }>();
@@ -484,6 +498,6 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
                 </div>
             </div>
         </div>
-        {selection.size && !compact ? <details style={{ marginTop: 12 }}><summary data-testid="worksheet-selection-count">{selection.size} selected · Esc clears</summary><pre data-testid="worksheet-selection" style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{JSON.stringify([...selection.values()].map(s => ({ predicates: s.predicates, values: s.values })), null, 2)}</pre></details> : null}
+        {selection.size && !compact ? <details style={{ marginTop: 12 }}><summary data-testid="worksheet-selection-count">{selection.size} selected · Esc clears</summary><pre data-testid="worksheet-selection" style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{selectionText(selection)}</pre></details> : null}
     </div>;
 });

@@ -47,6 +47,7 @@ export function toVegaSimplified(chart: IChart) {
     const guardedCols = columns.filter((x) => defaultAggregated || x.aggName !== 'expr');
 
     const specs = toVegaSpec({
+        includeSelection: false,
         rows: guardedRows,
         columns: guardedCols,
         defaultAggregated,
