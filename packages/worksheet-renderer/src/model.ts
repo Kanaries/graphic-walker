@@ -98,7 +98,7 @@ function paneMarks(items: CellItem[], rowBranch: AxisBranch, columnBranch: AxisB
     // Use those series fields to break ties consistently at each position.
     if (endpoint) for (const f of series) if (!order.includes(f.field)) order.push(f.field);
     const sorted = [...items].sort((a, b) => {
-        if (!endpoint) return compareSeries(series, a.record, b.record);
+        if (!endpoint && !stackedBar) return compareSeries(series, a.record, b.record);
         for (const key of order) {
             const cmp = compareValue(a.record[key], b.record[key]);
             if (cmp) return endpoint === 'y' || stackedBar ? -cmp : cmp;
