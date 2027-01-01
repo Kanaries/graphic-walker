@@ -117,7 +117,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         return { epoch: display, date: display + recorded, dateTime: display + recorded - local };
     }
 
-    function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'encoding'): FieldInstance | Unsupported {
+    function instance(id: string, f: IViewField, position: 'header' | 'terminal' | 'channel' | 'encoding'): FieldInstance | Unsupported {
         used.push(f);
         if (isMeasure(f)) {
             if (!aggregated) return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', zero });
@@ -139,10 +139,17 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         // its members are named after the period.
         const drilled = f.semanticType === 'temporal' && f.computed && f.timeUnit;
         const polar = id === 'angle' || id === 'radius';
-        const stored = f.semanticType === 'temporal' && (!f.computed || polar ||
+        const stored = f.semanticType === 'temporal' && (!f.computed || position === 'channel' || polar ||
             (geom === 'arc' && [encodings.theta[0], encodings.radius[0]].some(field => field?.fid === f.fid)));
         const time = drilled ? { scale: 'time' as const, timeUnit: f.timeUnit, timeOffset: display }
             : stored ? { scale: 'time' as const, timeOffset: storedTimeOffset(f) } : undefined;
+        // Color, size and opacity place each dimension value on its own scale, while
+        // the original value still groups the marks. Color uses the lower
+        // bound of a bin. Other channels treat the pair as a member.
+        const binned = (f.expression ?? defined.get(f.fid)?.expression)?.op === 'bin';
+        if (position === 'channel' && (binned ? id === 'color' : f.semanticType === 'quantitative' || time)) {
+            return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true, ...(time ?? { scale: 'linear' as const }) });
+        }
         // Quantitative dimensions keep their own grain while sizing a polar interval.
         if (polar) {
             if ((defined.get(f.fid) ?? f).expression?.op === 'bin') return (instances[id] = { id, field: f.fid, label: f.name, display: 'discrete', scale: 'bin' });
@@ -205,7 +212,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const noAxes = rows.expr.kind === 'empty' && columns.expr.kind === 'empty';
     let color: string | undefined;
     if (encodings.color[0]) {
-        const made = instance('color', encodings.color[0], 'encoding');
+        const made = instance('color', encodings.color[0], 'channel');
         if ('error' in made) return result(made);
         color = made.id;
     }
@@ -247,21 +254,41 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         text = made.id;
     }
     const channels: { size?: string; opacity?: string; shape?: string } = {};
+    // Vega drops unsupported visual channels after the view query has already
+    // grouped and ranked by them. Keep those values without starting new series.
+    // Graphic Walker sends Details to the tooltip. Observation IDs set query grain,
+    // while only visual channels divide an area, line or trail into separate paths.
+    const path = !views && (mark === 'area' || mark === 'line' || mark === 'trail');
+    const symbols = (kind: WorksheetSpec['mark']) => kind === 'point' || kind === 'circle' || kind === 'trail' || kind === 'line';
+    const hasSymbols = symbols(mark) || views?.some(row => row.some(view => symbols(view.mark)));
+    const tooltip = path ? [...detail] : [];
     const unsized = (mark === 'area' && !noAxes) || mark === 'arc';
-    const hasSymbols = mark === 'point' || mark === 'circle' || views?.some(row => row.some(view => view.mark === 'point'));
+    // Worksheet circles have always supported filled Shape symbols, including
+    // saved charts whose legacy Vega-Lite counterpart only draws circles.
     for (const channel of ['size', 'opacity', 'shape'] as const) {
         const f = encodings[channel][0];
         if (!f || !shown.has(channel)) continue;
-        if (channel === 'size' && unsized) notes.push(`Size is not drawn on ${mark} marks.`);
-        else if (channel === 'shape' && !hasSymbols) notes.push(`Shape is not drawn on ${mark} marks.`);
-        else if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape is ignored: only a dimension picks symbols.`);
-        else {
-            const made = instance(channel, f, 'encoding');
-            if ('error' in made) return result(made);
+        const made = instance(channel, f, channel === 'shape' ? 'encoding' : 'channel');
+        if ('error' in made) return result(made);
+        if (channel === 'size' && unsized) {
+            notes.push(`Size is not drawn on ${mark} marks.`);
+            tooltip.push(made.id);
+        } else if (channel === 'shape' && !hasSymbols) {
+            notes.push(`Shape is not drawn on ${mark} marks.`);
+            tooltip.push(made.id);
+        } else {
+            if (channel === 'shape' && isMeasure(f)) notes.push(`${f.name} on Shape uses a symbol per distinct value. Use Size to show magnitude.`);
             channels[channel] = made.id;
         }
     }
 
+    // The query retains the whole grain. A mixed view may use a visible field
+    // only for its tooltip and selection, without grouping or drawing a symbol.
+    if (views) for (const row of views) for (const view of row) {
+        const tooltipOnly = view.mark === 'line' ? [...detail] : [];
+        if (channels.shape && !symbols(view.mark)) tooltipOnly.push(channels.shape);
+        if (tooltipOnly.length) view.tooltipOnly = tooltipOnly;
+    }
     let angle: string | undefined;
     if (mark === 'arc' && encodings.theta[0]) {
         const made = instance('angle', encodings.theta[0], 'encoding');
@@ -376,18 +403,14 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             }
         }
         if (channel && Object.keys(options).length && id && !continuous(id)) {
-            // A dimension has members, not a range; only what the levels turn into applies to it.
+            // Only the output range applies to discrete members.
             if (options.type || options.min !== undefined || options.max !== undefined) notes.push(`The ${to} scale type and domain apply to a measure, not to a dimension.`);
             delete options.type; delete options.min; delete options.max;
         }
-        // Independent: every pane ranges over its own values. A dimension keeps one look per member everywhere.
-        if (channel && layout.resolve?.[to]) {
-            if (continuous(id)) options.independent = true;
-            else if (id) notes.push(`An independent ${to} scale applies to a measure; each member of a dimension keeps its ${to} in every pane.`);
-        }
+        if (channel && id && layout.resolve?.[to]) options.independent = true;
         if (Object.keys(options).length) scales[to] = options;
     }
-    if (layout.resolve?.shape && channels.shape) notes.push('An independent shape scale is not applied; each member keeps its symbol in every pane.');
+    if (layout.resolve?.shape && channels.shape) scales.shape = { independent: true };
     for (const [channel, id] of [['theta', angle], ['radius', radius]] as const) {
         const set = layout.scale?.[channel] ?? {};
         if (!id) {
@@ -418,7 +441,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         rows: rows.expr, columns: columns.expr,
         // Trails need every vertex in input order. Repeated axes share the same raw projection.
         ...(sourceRows ? { shareRawRows: [...projected.filter(f => !isMeasure(f)), ...projected.filter(isMeasure)].map(f => f.fid) } : {}),
-        mark, ...(views && { views }), color, detail, text, angle, radius, ...channels,
+        mark, ...(views && { views }), color, detail: path ? undefined : detail, text, angle, radius, ...channels,
+        ...(tooltip.length ? { tooltip } : {}),
+        categoryOrder: 'lexical',
         ...(fold ? { fold } : {}),
         // 'zero' is the editor's older name for a plain stack. Trails have no stacking transform.
         stack: geom === 'trail' || layout.stack === 'none' ? false : layout.stack === 'normalize' || layout.stack === 'center' ? layout.stack : true,

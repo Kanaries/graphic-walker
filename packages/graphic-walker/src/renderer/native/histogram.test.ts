@@ -116,11 +116,12 @@ describe.each([false, true])('histogram, transposed = %s', horizontal => {
     });
 });
 
-test('a bin on a header or color still identifies members by their complete ranges', async () => {
+test('a header groups whole bins while color interpolates between their lower bounds', async () => {
     const shelves = { rows: [bin, dim('Product')], columns: [count], dimensions: [bin, dim('Product')], measures: [mea('Sales'), count], color: [bin] };
     const { model, plan } = await drawn(chart(shelves, { geoms: ['bar'] }), sparse.map(Sales => ({ Sales, Product: 'A' })));
     expect(plan.rows[0].facets[0].display).toBe('discrete');
-    expect(plan.spec.instances[plan.spec.color!].display).toBe('discrete');
+    expect(plan.spec.instances[plan.spec.color!].display).toBe('continuous');
+    expect(model.colorScale?.domain).toEqual([0, 50]);
     expect(model.rows.leaves.map(leaf => leaf.path[0].value)).toEqual([[0, 10], [20, 30], [50, 60]]);
 });
 

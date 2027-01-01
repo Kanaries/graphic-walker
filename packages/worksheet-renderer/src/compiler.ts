@@ -46,7 +46,11 @@ export function viewSpec(spec: WorksheetSpec, row: AxisBranch, column: AxisBranc
     const view = spec.views?.[row.order]?.[column.order];
     if (!view) return spec;
     const scales = view.sizeRange ? { ...spec.scales, size: { ...spec.scales?.size, range: view.sizeRange } } : spec.scales;
-    return { ...spec, views: undefined, mark: view.mark, shape: view.mark === 'point' ? spec.shape : undefined, scales };
+    const { tooltipOnly } = view;
+    const shape = spec.shape && tooltipOnly?.includes(spec.shape) ? undefined : spec.shape;
+    const detail = tooltipOnly ? spec.detail?.filter(id => !tooltipOnly.includes(id)) : spec.detail;
+    const tooltip = tooltipOnly ? [...(spec.tooltip ?? []), ...tooltipOnly] : spec.tooltip;
+    return { ...spec, views: undefined, mark: view.mark, detail, tooltip, shape, scales };
 }
 
 export function branchFields(branch: AxisBranch): FieldInstance[] {
@@ -100,12 +104,12 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (!f) throw new Error(`Unknown field instance on ${role}: ${id}`);
         return f;
     };
-    const details = (spec.detail ?? []).map(id => {
-        const f = instance(id, 'Detail');
-        if (f.aggregate && f.display !== 'continuous') throw new Error('Detail takes a dimension or a continuous field, not a discrete aggregate.');
+    const encodingFields = (ids: string[] | undefined, role: string) => (ids ?? []).map(id => {
+        const f = instance(id, role);
+        if (f.aggregate && f.display !== 'continuous') throw new Error(`${role} takes a dimension or a continuous field, not a discrete aggregate.`);
         return f;
     });
-    const encodings = [...details];
+    const encodings = encodingFields(spec.detail, 'Detail');
     if (spec.color) {
         const f = instance(spec.color, 'Color');
         if (f.aggregate && f.display !== 'continuous') throw new Error('Color takes a dimension or a continuous field, not a discrete aggregate.');
@@ -113,14 +117,11 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     if (spec.text) encodings.push(instance(spec.text, 'Text'));
     for (const [id, role] of [[spec.size, 'Size'], [spec.opacity, 'Opacity']] as const) {
-        if (!id) continue;
-        const f = instance(id, role);
-        if (f.scale === 'time' && f.display === 'continuous') throw new WorksheetValidationError(role === 'Size' ? 'size_date' : 'opacity_date', `${role} takes a dimension or a measure, not a date axis.`);
-        encodings.push(f);
+        if (id) encodings.push(instance(id, role));
     }
     if (spec.shape) {
         const f = instance(spec.shape, 'Shape');
-        if (f.aggregate || f.display !== 'discrete') throw new WorksheetValidationError('shape_dimension', 'Shape takes a dimension.');
+        if (f.aggregate && f.display !== 'continuous') throw new WorksheetValidationError('shape_dimension', 'Use a continuous aggregate or a dimension on Shape.');
         encodings.push(f);
     }
     if (spec.angle && spec.mark === 'arc') {
@@ -133,6 +134,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new Error('Only a numeric radius can be aggregated.');
         encodings.push(f);
     }
+    // Keep projected values after the drawn measures in the query and CSV.
+    encodings.push(...encodingFields(spec.tooltip, 'Tooltip'));
     const tasks = new Map<string, QueryTask>();
     const bindings: Binding[] = [];
     // Separate projections can arrive in different orders and source rows need not have
