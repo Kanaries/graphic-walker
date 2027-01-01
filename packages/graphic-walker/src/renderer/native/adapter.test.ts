@@ -72,8 +72,9 @@ describe('chartToWorksheet', () => {
         expect(ids(spec!.rows).map((id) => spec!.instances[id])).toMatchObject([{ field: 'Region', display: 'discrete' }, { field: 'Order Date', display: 'discrete' }]);
         expect(ids(spec!.columns).map((id) => spec!.instances[id].field)).toEqual(['Category']);
         expect(spec!.instances[spec!.angle!]).toMatchObject({ field: 'Profit', aggregate: 'mean' });
-        expect(viewMeasures.map((f) => f.fid)).toEqual(['Profit']);
-        expect(notes).toEqual(['Measures on the row shelf are not part of a pie. The angle shelf sizes the slices.', 'Not drawn yet: radius.']);
+        expect(spec!.instances[spec!.radius!]).toMatchObject({ field: 'Quantity', aggregate: 'sum' });
+        expect(viewMeasures.map((f) => f.fid)).toEqual(['Profit', 'Quantity']);
+        expect(notes).toEqual(['Measures on the row shelf are not part of a pie. The angle shelf sizes the slices.']);
         expect(chartToWorksheet(chart({ color: [dim('Segment')] }, { geoms: ['arc'] })).spec!.angle).toBeUndefined();
         const category = chartToWorksheet(chart({ theta: [dim('Segment')] }, { geoms: ['arc'] }));
         expect(category.spec!.instances[category.spec!.angle!]).toMatchObject({ field: 'Segment', display: 'discrete' });
@@ -160,7 +161,7 @@ describe('chartToWorksheet', () => {
         expect([box.spec!.size, box.spec!.opacity, box.spec!.text].map((id) => box.spec!.instances[id!].field)).toEqual(['Segment', 'Segment', 'Segment']);
         expect(box.notes).toEqual([]);
         expect(chartToWorksheet(chart({ ...shelves, shape: [mea('Profit')] }, { geoms: ['circle'] })).notes).toEqual(['Profit on Shape is ignored: only a dimension picks symbols.']);
-        expect(chartToWorksheet(chart({ color: [dim('Segment')], theta: [mea('Sales')], radius: [mea('Profit')] }, { geoms: ['arc'] })).notes).toEqual(['Not drawn yet: radius.']);
+        expect(chartToWorksheet(chart({ color: [dim('Segment')], theta: [mea('Sales')], radius: [mea('Profit')] }, { geoms: ['arc'] })).notes).toEqual([]);
     });
     test('a stored date is shifted to the display time zone by the kind of value it holds', () => {
         const local = new Date().getTimezoneOffset() * 60000;
@@ -230,7 +231,7 @@ describe('chartToWorksheet', () => {
         expect(chartToWorksheet(chart({}, { coordSystem: 'geographic' })).error).toMatch(/Maps/);
         expect(chartToWorksheet(chart({}))).toMatchObject({ error: expect.stringMatching(/nothing on rows or columns/), empty: true });
         expect(chartToWorksheet(chart({ rows: [dim(MEA_KEY_ID)], columns: [mea('Sales')] })).empty).toBeUndefined();
-        expect(chartToWorksheet(chart({ color: [dim('Segment')] })).error).toMatch(/nothing on rows or columns/);
+        expect(chartToWorksheet(chart({ color: [dim('Segment')] })).spec?.color).toBe('color');
         const { spec, notes } = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')], size: [mea('Profit')], details: [mea('Quantity')] }, { geoms: ['area'] }));
         expect(spec).toBeDefined();
         expect(spec!.instances[spec!.detail![0]]).toMatchObject({ field: 'Quantity', display: 'continuous', aggregate: 'sum' });

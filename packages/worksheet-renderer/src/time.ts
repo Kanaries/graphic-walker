@@ -1,18 +1,36 @@
 import { resolveFormats, type Format } from './formats';
-import { displayValue, isRange } from './keys';
+import { displayValue, isBin, isRange } from './keys';
 import { resultKey, type AxisScale, type FieldInstance, type Row, type TimeUnit, type Value } from './types';
 
 /** Milliseconds since the epoch for a Date, an ISO string or a number. NaN for null or anything unreadable. */
 export function timeValue(raw: unknown): number {
     if (raw == null) return NaN;
     if (raw instanceof Date) return raw.getTime();
-    if (typeof raw === 'number') return raw;
-    return typeof raw === 'string' ? Date.parse(raw) : NaN;
+    // Date accepts epoch milliseconds within 100 million days of its origin.
+    if (typeof raw === 'number') return Math.abs(raw) <= 8.64e15 ? raw : NaN;
+    if (typeof raw !== 'string') return NaN;
+    const text = raw.trim();
+    // Date.parse can normalize a day past the end of a month. Validate the ISO
+    // day before the timezone is applied, since the offset may change the day.
+    const endOfMonth = /^(\d{4}-\d{2}-(29|30|31))(?:[Tt ]|$)/.exec(text);
+    if (endOfMonth && new Date(endOfMonth[1]).getUTCDate() !== Number(endOfMonth[2])) return NaN;
+    return text ? Date.parse(text) : NaN;
 }
+
+/** Only a complete decimal number can place a mark. In particular, a blank, a boolean and an array are not zero. */
+const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+export function numberValue(raw: unknown): number {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+    if (typeof raw !== 'string' || !decimal.test(raw.trim())) return NaN;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : NaN;
+}
+
 /** The number a continuous field places a record at. NaN when the record has no value. */
 export function positionValue(field: FieldInstance, record: Row): number {
     const raw = record[resultKey(field)];
-    return field.scale === 'time' ? fieldTime(field, raw) : raw == null ? NaN : Number(raw);
+    if (field.scale === 'bin') return isBin(raw) ? raw[0] / 2 + raw[1] / 2 : NaN;
+    return field.scale === 'time' ? fieldTime(field, raw) : numberValue(raw);
 }
 /** The time a time field stands for, with the field's own offset applied. */
 export function fieldTime(field: FieldInstance, raw: unknown): number {
@@ -42,15 +60,17 @@ const spacings: { unit: Unit; count: number; size: number }[] = [
 ];
 // All calendar arithmetic and labels are in UTC, so a sheet looks the same on every machine.
 const two = (n: number) => String(n).padStart(2, '0');
+// Date.UTC treats years 0 through 99 as offsets from 1900.
+const calendarDay = (year: number, month: number, date: number) => new Date(0).setUTCFullYear(year, month, date);
 // ISO 8601 week: weeks start on Monday and week 1 holds the year's first Thursday.
 function isoWeek(ms: number): [number, number] {
     const date = new Date(ms);
-    const thursday = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 3 - (date.getUTCDay() + 6) % 7);
+    const thursday = calendarDay(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 3 - (date.getUTCDay() + 6) % 7);
     const year = new Date(thursday).getUTCFullYear();
-    return [year, 1 + Math.round((thursday - Date.UTC(year, 0, 4)) / (7 * day))];
+    return [year, 1 + Math.round((thursday - calendarDay(year, 0, 4)) / (7 * day))];
 }
 function isoYearStart(year: number) {
-    const jan4 = Date.UTC(year, 0, 4);
+    const jan4 = calendarDay(year, 0, 4);
     return jan4 - (new Date(jan4).getUTCDay() + 6) % 7 * day;
 }
 
@@ -71,7 +91,7 @@ function periodIndex(ms: number, unit: TimeUnit): number {
 function periodStart(index: number, unit: TimeUnit): number {
     switch (unit) {
         case 'iso_year': return isoYearStart(index);
-        case 'year': return Date.UTC(index, 0, 1);
+        case 'year': return calendarDay(index, 0, 1);
         case 'quarter': return Date.UTC(1970, index * 3 - 1970 * 12, 1);
         case 'month': return Date.UTC(1970, index - 1970 * 12, 1);
         default: return index * duration[unit] + origin(unit);
@@ -91,7 +111,7 @@ export function formatPeriod(ms: number, unit: TimeUnit): string {
         case 'month': return `${year}-${two(date.getUTCMonth() + 1)}`;
         case 'week': {
             // Sunday starts week 01. Days preceding the first Sunday belong to week 00.
-            const days = (Date.UTC(year, date.getUTCMonth(), date.getUTCDate()) - Date.UTC(year, 0, 1)) / day;
+            const days = (calendarDay(year, date.getUTCMonth(), date.getUTCDate()) - calendarDay(year, 0, 1)) / day;
             return `${year} W${two(Math.floor((days + 7 - date.getUTCDay()) / 7))}`;
         }
         case 'day': return ymd;
@@ -107,7 +127,7 @@ export function timeLabel(ms: number, unit: TimeUnit | undefined, format: Format
         // Keep the first Monday for positions. January 4 is always in the named
         // year under both the Gregorian (%Y) and ISO (%G) calendar conventions.
         const year = isoWeek(ms)[0];
-        return format.time(Date.UTC(year, 0, 4), String(year));
+        return format.time(calendarDay(year, 0, 4), String(year));
     }
     return format.time(ms, unit ? formatPeriod(ms, unit) : undefined);
 }
@@ -158,7 +178,7 @@ export function timeScale(min: number, max: number, pixels: number, gap: number,
         // also need a non-negative month within the floor-divided year.
         const monthStart = (month: number) => {
             const year = Math.floor(month / 12);
-            return new Date(0).setUTCFullYear(year, month - year * 12, 1);
+            return calendarDay(year, month - year * 12, 1);
         };
         if (monthStart(index) < min) index += months;
         for (let t = monthStart(index); t <= max; index += months, t = monthStart(index)) ticks.push(t);

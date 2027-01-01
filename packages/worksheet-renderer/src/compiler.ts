@@ -53,7 +53,9 @@ export function branchFields(branch: AxisBranch): FieldInstance[] {
     return branch.position ? [...branch.facets, branch.position] : branch.facets;
 }
 
-const isRawNumber = (field?: FieldInstance) => field?.display === 'continuous' && field.scale !== 'time' && !field.aggregate;
+// A bin is a grouping field. Its numeric edges locate a bar, never supply its length.
+const isScalarAxis = (field?: FieldInstance) => field?.display === 'continuous' && field.scale !== 'bin';
+const isRawNumber = (field?: FieldInstance) => isScalarAxis(field) && field?.scale !== 'time' && !field?.aggregate;
 
 export function isRawNumericBar(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): boolean {
     return mark === 'bar' && isRawNumber(x) && isRawNumber(y);
@@ -66,7 +68,7 @@ export function isAggregateNumericBar(mark: WorksheetSpec['mark'], x?: FieldInst
 /** Intervals run along a quantitative axis, preferring Y when both axes are numbers.
  * A date locates an observation and is never a quantity to add to a stack. */
 export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
-    const xContinuous = x?.display === 'continuous', yContinuous = y?.display === 'continuous';
+    const xContinuous = isScalarAxis(x), yContinuous = isScalarAxis(y);
     // A box plot summarises the quantitative axis when paired with a date.
     // For two numbers or two dates, group by x and summarise y.
     if (mark === 'boxplot' && xContinuous && yContinuous) return y!.scale === 'time' && x!.scale !== 'time' ? 'x' : 'y';
@@ -80,6 +82,12 @@ export function valueAxis(mark: WorksheetSpec['mark'], x?: FieldInstance, y?: Fi
     }
     if (xContinuous && yContinuous) return y!.aggregate && !x!.aggregate ? 'y' : 'x';
     return xContinuous ? 'x' : yContinuous ? 'y' : undefined;
+}
+
+/** A line follows the date axis in either orientation. Otherwise order by x
+ * unless x is the only continuous axis. Domain calculation must use this too. */
+export function lineOrderAxis(x?: FieldInstance, y?: FieldInstance): 'x' | 'y' {
+    return x?.display === 'continuous' && (y?.display !== 'continuous' || (y.scale === 'time' && x.scale !== 'time')) ? 'y' : 'x';
 }
 
 /** Query tasks are deduplicated by grain, never by pane. No dependency on Vega. */
@@ -120,6 +128,11 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new WorksheetValidationError('angle_numeric', 'Only a numeric angle can be aggregated.');
         encodings.push(f);
     }
+    if (spec.radius && spec.mark === 'arc') {
+        const f = instance(spec.radius, 'Radius');
+        if (f.aggregate && (f.display !== 'continuous' || f.scale === 'time' || f.scale === 'bin')) throw new Error('Only a numeric radius can be aggregated.');
+        encodings.push(f);
+    }
     const tasks = new Map<string, QueryTask>();
     const bindings: Binding[] = [];
     // Separate projections can arrive in different orders and source rows need not have
@@ -137,9 +150,15 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
     }
     for (const row of rows) for (const column of columns) {
         const { mark } = viewSpec(spec, row, column);
-        const continuous = [row.position, column.position].filter(f => f?.display === 'continuous');
+        const axes = [row.position, column.position];
+        const continuous = axes.filter(isScalarAxis);
         const rawBar = isRawNumericBar(mark, column.position, row.position);
-        if (mark === 'area' && !continuous.length) {
+        const unpositioned = !row.position && !column.position;
+        const cell = unpositioned && encodings.length > 0;
+        if (mark === 'bar' && unpositioned && !cell) {
+            throw new WorksheetValidationError('bar_axis', 'Bar marks need one measure axis or an encoding.');
+        }
+        if (!cell && mark === 'area' && !continuous.length) {
             throw new WorksheetValidationError('area_axis', 'Area marks need one measure axis or a continuous date axis.');
         }
         if (mark === 'arc' && continuous.length) throw new WorksheetValidationError('arc_axis', 'Arc marks take dimensions on rows and columns. The measure goes on angle.');
@@ -156,7 +175,8 @@ export function compileWorksheet(spec: WorksheetSpec): Plan {
         // With dimensions alone the usual group-by query returns distinct tuples.
         // A host in raw mode requests those fields per row, as it does for points.
         const rawBox = mark === 'boxplot' && continuous.some(f => !f!.dimension) && !continuous.some(f => f!.aggregate);
-        const raw = (rawBar && !used.some(f => f.aggregate)) || rawBox;
+        const rawCell = cell && used.some(f => isRawNumber(f) && !f.dimension);
+        const raw = ((rawBar || rawCell) && !used.some(f => f.aggregate)) || rawBox;
         // Only fields used to split boxes have to exist on each raw observation.
         if (mark === 'boxplot' && raw && [spec.color, spec.size, spec.opacity].some(id => id && spec.instances[id].aggregate)) {
             throw new WorksheetValidationError('box_raw_channels', 'A box plot of individual records takes unaggregated fields on its channels.');

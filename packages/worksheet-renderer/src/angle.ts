@@ -1,6 +1,7 @@
 import { compareValue, isBin, valueKey } from './keys';
 import { fieldTime, periodEnd } from './time';
-import type { FieldInstance, PaneMark, Row, Value } from './types';
+import { position as scaled } from './warp';
+import type { FieldInstance, PaneMark, PolarScaleOptions, Row, Value } from './types';
 
 export type AnglePosition = (record: Row) => Pick<PaneMark, 'start' | 'end'>;
 export const positionedAngle = (field?: FieldInstance) => field?.display === 'discrete' || field?.scale === 'time' || field?.scale === 'bin';
@@ -12,13 +13,35 @@ export function compareAngle(a: Value, b: Value) {
     return compareValue(a, b);
 }
 
-/** Build the angle scale alongside the other channels. Records with the same
- * category or date overlap, so they must retain the query's drawing order. */
-export function angleDomain(field: FieldInstance) {
+// Stacks and their color legend use the same order, including dates
+// stored as strings and nominal values containing digits.
+export function polarOrder(field: FieldInstance, a: Value, b: Value) {
+    return field.scale === 'time' ? fieldTime(field, a) - fieldTime(field, b) || compareValue(a, b) : compareAngle(a, b);
+}
+
+// A log scale cannot reach zero. Keep one decade of the bin touching
+// zero on the chosen side, including when a bin straddles the origin.
+export function logBin(bin: readonly [number, number], options?: PolarScaleOptions): readonly [number, number] {
+    const [a, b] = bin;
+    if (a > 0 || b < 0) return bin;
+    if (b === 0 || (a < 0 && options?.max !== undefined && options.max <= 0)) return [a, a / 10];
+    return [b / 10, b];
+}
+
+/** A manual log bound must stay on the selected side of zero. */
+export function polarBound(fixed: number | undefined, extent: number, options?: PolarScaleOptions) {
+    if (fixed === undefined || (options?.type === 'log' && (fixed === 0 || (fixed < 0) !== (extent < 0)))) return extent;
+    return fixed;
+}
+
+/** Angles and radii share the same categorical bands and calendar or bin intervals. */
+export function angleDomain(field: FieldInstance, options?: PolarScaleOptions) {
     const bins = field.scale === 'bin';
+    const log = bins && options?.type === 'log';
     const members = !bins && field.scale !== 'time' ? new Map<string, Value>() : undefined;
     let low = Infinity, high = -Infinity;
-    const position = (v: number) => high === low ? .5 : (v - low) / (high - low);
+    let touchesZero = false, lastEnd = -Infinity;
+    const position = (v: number) => high === low ? .5 : scaled([low, high], v, options?.type);
     return {
         add(record: Row) {
             const value = record[field.field];
@@ -26,7 +49,16 @@ export function angleDomain(field: FieldInstance) {
                 members.set(valueKey(value), value);
                 return;
             }
-            // The domain of a binned angle is the extent of its lower bounds.
+            // Bins follow Vega's lower-bound extent. A log scale reaching
+            // zero needs a finite replacement and room for the edge bin.
+            if (log && isBin(value)) {
+                const [a, b] = logBin(value, options);
+                low = Math.min(low, a);
+                high = Math.max(high, a);
+                lastEnd = Math.max(lastEnd, b);
+                touchesZero ||= value[0] <= 0 && value[1] >= 0;
+                return;
+            }
             const at = bins ? (isBin(value) ? value[0] : NaN) : fieldTime(field, value);
             if (Number.isFinite(at)) {
                 low = Math.min(low, at);
@@ -42,11 +74,14 @@ export function angleDomain(field: FieldInstance) {
                     return { start: i / slots.size, end: (i + 1) / slots.size };
                 };
             }
+            low = polarBound(options?.min, low, options);
+            high = polarBound(options?.max, touchesZero ? lastEnd : high, options);
             return record => {
                 const value = record[field.field];
                 if (bins) {
                     if (!isBin(value)) return { start: NaN, end: NaN };
-                    return low === high ? { start: 0, end: 1 } : { start: position(value[0]), end: position(value[1]) };
+                    const [a, b] = log ? logBin(value, options) : value;
+                    return low === high ? { start: 0, end: 1 } : { start: position(a), end: position(b) };
                 }
                 const at = fieldTime(field, value);
                 if (field.timeUnit && Number.isFinite(at)) {

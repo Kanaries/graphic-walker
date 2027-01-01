@@ -387,6 +387,8 @@ export interface IVisualConfig {
         opacity?: boolean;
         shape?: boolean;
         size?: boolean;
+        theta?: boolean;
+        radius?: boolean;
     };
     size: {
         mode: 'auto' | 'fixed';
@@ -433,6 +435,8 @@ export interface IVisualLayout {
         opacity?: boolean;
         shape?: boolean;
         size?: boolean;
+        theta?: boolean;
+        radius?: boolean;
     };
     size: {
         mode: 'auto' | 'fixed' | 'full';
@@ -1090,7 +1094,9 @@ export interface IVizStoreProps {
     /** Initial UI defaults. Changes do not override user actions or a reused keepAlive store. */
     defaultUIConfig?: IDefaultUIConfig;
     /** Default for new charts and imports without layout.renderer. A saved renderer takes precedence,
-     * followed by defaultConfig.layout.renderer, this prop and finally 'native'. */
+     * followed by defaultConfig.layout.renderer, this prop and finally 'native'.
+     * Once opened, a chart keeps the resolved renderer when saved, including when
+     * the data provider saves it automatically on switching datasets. */
     defaultRenderer?: IVisualLayout['renderer'];
 }
 

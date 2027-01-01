@@ -1,14 +1,17 @@
-import { DraggableFieldState, IAssistantChatMessage, IChannelScales, IChatMessage, IUserChatMessage, IViewField } from '@/interfaces';
+import { DraggableFieldState, IGWHandlerInsider, IAssistantChatMessage, IChannelScales, IChatMessage, IUserChatMessage, IViewField } from '@/interfaces';
 import { useCompututaion, useVizStore } from '@/store';
 import { observer } from 'mobx-react-lite';
-import React, { useMemo, useState, useContext } from 'react';
+import React, { useMemo, useState, useContext, useRef } from 'react';
 import { Card, CardContent, CardTitle } from '../ui/card';
 import { CpuChipIcon, TrashIcon, UserIcon, ArrowPathIcon } from '@heroicons/react/24/outline';
 import { Button } from '../ui/button';
 import { useTranslation } from 'react-i18next';
-import SpecRenderer from '@/renderer/specRenderer';
+import SpecRenderer, { type SpecRendererProps } from '@/renderer/specRenderer';
+import { isWorksheetPreview } from '@/renderer/route';
+import AppRoot from '../appRoot';
 import { vegaThemeContext } from '@/store/theme';
 import { useRenderer } from '@/renderer/hooks';
+import { fillChart, parseChart } from '@/models/visSpecHistory';
 import { getSort, parseErrorMessage } from '@/utils';
 import { isRowPointMap, withPositionFields } from '@/lib/geo/positionFields';
 import { useReporter } from '@/utils/reportError';
@@ -89,11 +92,10 @@ function UserMessage(props: { message: IUserChatMessage; onRemove?: () => void }
     );
 }
 
-const AssistantMessage = observer(function AssistantMessage(props: { message: IAssistantChatMessage; onRemove?: () => void; scales?: IChannelScales }) {
+/** Maps, tables and classic renderers consume a prepared view. */
+function QueryPreview(props: Omit<SpecRendererProps, 'data'>) {
     const computation = useCompututaion();
-    const { config, encodings, layout, name } = props.message.chart;
-    const { vizThemeConfig } = useContext(vegaThemeContext);
-
+    const { visualConfig: config, draggableFieldState: encodings } = props;
     const sort = getSort(encodings);
     const needsPositions = isRowPointMap(config);
 
@@ -135,7 +137,30 @@ const AssistantMessage = observer(function AssistantMessage(props: { message: IA
         computationFunction: computation,
         timezoneDisplayOffset: config['timezoneDisplayOffset'],
     });
+    return (
+        <>
+            {waiting && <LoadingLayer />}
+            <SpecRenderer {...props} data={data} />
+        </>
+    );
+}
+
+const AssistantMessage = observer(function AssistantMessage(props: { message: IAssistantChatMessage; onRemove?: () => void; scales?: IChannelScales }) {
+    // A direct API response can be a pre-layout spec. Fill any missing shelves
+    // for the preview, while preserving an absent renderer on the raw response.
+    const original = props.message.chart;
+    const { config, encodings, layout, name } = useMemo(() => fillChart(parseChart(original)), [original]);
+    const { vizThemeConfig } = useContext(vegaThemeContext);
+
     const { i18n } = useTranslation();
+    const preview = useRef<IGWHandlerInsider>(null);
+    const previewLayout = useMemo(() => ({
+        ...layout, renderer: original.layout?.renderer, size: { mode: 'auto' as const, width: 300, height: 200 },
+    }), [layout, original]);
+    const chart = {
+        name, draggableFieldState: encodings, visualConfig: config, layout: previewLayout,
+        vizThemeConfig, locale: i18n.language, scales: props.scales,
+    };
 
     return (
         <Card>
@@ -150,25 +175,11 @@ const AssistantMessage = observer(function AssistantMessage(props: { message: IA
                     </Button>
                 )}
             </div>
-            <CardContent className="pl-16">
-                {waiting && <LoadingLayer />}
-                <SpecRenderer
-                    vizThemeConfig={vizThemeConfig}
-                    name={name}
-                    data={data}
-                    draggableFieldState={encodings}
-                    visualConfig={config}
-                    layout={{
-                        ...layout,
-                        size: {
-                            mode: 'auto',
-                            width: 300,
-                            height: 200,
-                        },
-                    }}
-                    locale={i18n.language}
-                    scales={props.scales}
-                />
+            <CardContent className="relative min-w-0 pl-16">
+                {/* Each card owns its status and exports. The editor keeps its own host and selection. */}
+                <AppRoot ref={preview}>
+                    {isWorksheetPreview(config, previewLayout) ? <SpecRenderer {...chart} data={[]} renderNativePreview /> : <QueryPreview {...chart} />}
+                </AppRoot>
             </CardContent>
         </Card>
     );

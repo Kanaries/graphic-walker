@@ -294,6 +294,98 @@ test('a bin is a member: ordered by its lower bound and labelled with its range'
     assert.equal(first.selection!.values.__ws_sum, 5);
 });
 
+const histogram: WorksheetSpec = {
+    ...base, rows: field('sum'), columns: field('interval'), mark: 'bar',
+    instances: { ...instances, interval: { id: 'interval', field: 'bin', label: 'Bin', display: 'continuous', scale: 'bin' } },
+};
+test('a histogram projects both bounds of each interval through the scale', async () => {
+    const data = [{ bin: [1, 4], value: 2 }, { bin: [4, 9], value: 3 }, { bin: [16, 25], value: 1 }];
+    for (const type of ['linear', 'sqrt'] as const) {
+        const m = await model({ ...histogram, scales: { columns: { type } } }, data);
+        assert.deepEqual(m.panes[0].xDomain, [1, 25]);
+        const bars = fullScene(m).items.filter(p => p.selection);
+        const span = m.columns.leaves[0].size - metrics.scalePadStart - metrics.scalePadEnd;
+        const fractions = type === 'linear' ? [3 / 24, 5 / 24, 9 / 24] : [.25, .25, .25];
+        assert.equal(bars.length, 3);
+        bars.forEach((bar, i) => assert.ok(near(bar.width! + 1, span * fractions[i], 1e-8)));
+        assert.ok(near(bars[1].x - bars[0].x, bars[0].width! + 1, 1e-8));
+        assert.ok(near(bars[2].x + bars[2].width! - bars[0].x, span - 1, 1e-8));
+    }
+});
+
+test('log intervals touching zero keep a finite projected span unless explicitly clipped', async () => {
+    for (const sign of [1, -1]) {
+        const data = [[0, 10], [10, 20], [20, 30]].map(([low, high]) =>
+            ({ bin: sign === 1 ? [low, high] : [-high, -low], value: 1 }));
+        const m = await model({ ...histogram, scales: { columns: { type: 'log' } } }, data);
+        const bars = fullScene(m).items.filter(p => p.selection);
+        assert.equal(bars.length, 3);
+        const first = bars.find(bar => (bar.selection!.values.bin as number[]).includes(0))!;
+        assert.ok(Number.isFinite(first.x) && first.width! > 12);
+        const fixed = await model({ ...histogram, scales: { columns: { type: 'log', ...(sign === 1 ? { min: 10 } : { max: -10 }) } } }, data);
+        assert.equal(fullScene(fixed).items.filter(p => p.selection).length, 2);
+    }
+});
+
+test('a missing bin is exported without changing the color or size ranges', async () => {
+    const data = [{ bin: null, value: 500 }, { bin: [10, 20], value: 2 }, { bin: [20, 30], value: 3 }];
+    const m = await model({ ...histogram, color: 'sum', size: 'sum', scales: { size: { independent: true } } }, data);
+    assert.equal(m.panes[0].records.length, 3);
+    assert.deepEqual(m.colorScale!.domain, [2, 3]);
+    assert.deepEqual(m.panes[0].domains!.size, [2, 3]);
+});
+
+test('a histogram keeps the full source interval for a partially clipped bar', async () => {
+    const data = [{ bin: [-10, 0], value: 1 }, { bin: [0, 10], value: 2 }, { bin: [20, 30], value: 3 }];
+    const m = await model({ ...histogram, scales: { columns: { min: 8, max: 22 } } }, data);
+    const bars = fullScene(m).items.filter(p => p.selection);
+    assert.deepEqual(bars.map(bar => bar.selection!.values.bin), [[0, 10], [20, 30]]);
+    assert.ok(bars.every(bar => bar.width! > 0 && bar.width! < m.columns.leaves[0].size / 4));
+});
+
+test('histogram bounds are shared or independent per facet and invalid intervals stay off both axes', async () => {
+    const data = [
+        { region: 'A', bin: [6, 10], value: 2 }, { region: 'B', bin: [24, 36], value: 3 },
+        ...[null, [NaN, 10], [12, Infinity], [40, 39], [0]].map(bin => ({ region: 'A', bin, value: 100 })),
+    ];
+    const spec = { ...histogram, columns: nest(field('region'), field('interval')) };
+    const shared = await model(spec, data);
+    assert.deepEqual(shared.panes.map(p => p.xDomain), [[6, 36], [6, 36]]);
+    assert.deepEqual(shared.panes.map(p => p.yDomain), [[0, 3], [0, 3]]);
+    assert.equal(fullScene(shared).items.filter(p => p.selection).length, 2);
+    const split = await model({ ...spec, scaleScope: { columns: 'independent' } }, data);
+    assert.deepEqual(split.panes.map(p => p.xDomain), [[6, 10], [24, 36]]);
+});
+
+test('a normalized histogram stacks per interval, never combining different ranges with the same midpoint', async () => {
+    const data = [
+        { bin: [0, 10], segment: 'A', value: 3 }, { bin: [0, 10], segment: 'B', value: 1 },
+        { bin: [2, 8], segment: 'A', value: 5 }, { bin: null, segment: 'B', value: 8 },
+    ];
+    const m = await model({ ...histogram, color: 'segment', stack: 'normalize' }, data);
+    const bars = fullScene(m).items.filter(p => p.selection);
+    assert.equal(bars.length, 3);
+    assert.deepEqual(m.panes[0].marks.filter(mark => mark.record.bin != null).map(mark => mark.share), [.75, 1, .25]);
+    assert.ok(near(bars[1].height!, bars[0].height! + bars[2].height!, 1e-8));
+});
+
+test('a log bin straddling zero uses its visible half even with an opposite or zero midpoint', async () => {
+    for (const flat of [false, true]) for (const negative of [false, true]) for (const bin of [[-10, 20], [-20, 10], [-10, 10]]) {
+        const data = [{ bin, value: 2 }, { bin: negative ? [-60, -20] : [20, 60], value: 3 }];
+        const m = await model({
+            ...histogram, ...(flat ? { rows: histogram.columns, columns: histogram.rows } : {}),
+            scales: { [flat ? 'rows' : 'columns']: { type: 'log', ...(negative ? { max: 0 } : {}) } },
+        }, data);
+        const items = fullScene(m).items.filter(p => p.selection);
+        assert.equal(items.length, 2);
+        assert.equal(m.warnings, undefined);
+        const first = items.find(p => p.selection!.values.bin === bin)!;
+        assert.ok((flat ? first.height : first.width)! > 10);
+        assert.ok(Number.isFinite(first.x) && Number.isFinite(first.y));
+        assert.deepEqual(first.selection!.predicates, [{ field: 'bin', value: bin }]);
+    }
+});
+
 test('translucent boxes have two separate whiskers and a visible median on both axes', async () => {
     for (const flat of [false, true]) {
         const m = await model({ ...boxes, rows: field(flat ? 'category' : 'value'), columns: field(flat ? 'value' : 'category'),
