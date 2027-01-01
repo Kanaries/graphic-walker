@@ -80,6 +80,29 @@ describe.each([false, true])('histogram, transposed = %s', horizontal => {
         expect(new Set(bars.map(bar => horizontal ? bar.y : bar.x)).size).toBe(3);
     });
 
+    test.each([true, false])('Auto shares the bin edges between bars and points, aggregated = %s', async defaultAggregated => {
+        const rating = { ...mea('Rating', 'mean'), semanticType: 'ordinal' as const };
+        const cost = mea('Cost');
+        const other = horizontal ? [rating, cost] : [cost, rating];
+        const shelves = { rows: horizontal ? [bin] : other, columns: horizontal ? other : [bin], dimensions: [bin], measures: [mea('Sales'), cost, rating] };
+        const { model, sent, csv } = await drawn(chart(shelves, { geoms: ['auto'], defaultAggregated }),
+            sparse.map((Sales, i) => ({ Sales, Cost: i + 1, Rating: i + 1 })));
+        expect(sent).toHaveLength(1);
+        const n = defaultAggregated ? 3 : sparse.length;
+        expect(csv[0].split('\n')).toHaveLength(n + 1);
+        expect(csv[0]).toContain('50 – 60');
+        expect(model.panes.map(p => horizontal ? p.yDomain : p.xDomain)).toEqual([[0, 60], [0, 60]]);
+        const items = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }).items.filter(i => i.selection);
+        const bars = items.filter(i => i.kind === 'rect'), points = items.filter(i => i.kind === 'symbol');
+        expect(bars).toHaveLength(n);
+        expect(points).toHaveLength(n);
+        const centers = bars.map(b => horizontal ? b.y + b.height! / 2 : b.x + b.width! / 2);
+        points.forEach((p, i) => expect(horizontal ? p.y : p.x).toBeCloseTo(centers[i]));
+        const [a, b, c] = [...new Set(centers)];
+        expect((c - b) / (b - a)).toBeCloseTo(1.5);
+        expect(horizontal ? bars[0].height : bars[0].width).toBeCloseTo(Math.abs(b - a) / 2 - 1);
+    });
+
     test('automatic bars use negative bin boundaries and constant data still has a visible bar', async () => {
         const negative = await histogram(sparse.map(value => value - 80), horizontal, true, 'auto');
         expect(negative.bounds).toEqual([-80, -20]);

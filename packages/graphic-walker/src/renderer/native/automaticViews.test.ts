@@ -2,7 +2,7 @@ import { lightTheme } from '../../../../worksheet-renderer/src/color';
 import { worksheetImageGrid } from '../../../../worksheet-renderer/src/imageExport';
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
 import { chartToWorksheet } from './adapter';
-import { chart, dim, drawn, mea } from './testing';
+import { calc, chart, dim, drawn, mea } from './testing';
 
 const region = dim('Region'), sales = mea('Sales'), cost = mea('Cost');
 const rating = { ...mea('Rating', 'mean'), semanticType: 'ordinal' as const };
@@ -75,6 +75,20 @@ describe.each([false, true])('repeated Auto views, transposed = %s', transpose =
         expect(scene(scatter.model).filter(i => i.selection && i.kind === 'symbol')).toHaveLength(5);
     });
 
+    test('a raw nominal measure can omit bad numbers without hiding its neighbour or changing the CSV', async () => {
+        const stored = chart(axes([region], [sales, customer]), { ...auto, defaultAggregated: false });
+        for (const values of [['A', 'B', 'C'], ['1', 'bad', '3']]) {
+            const { model, csv, sent } = await drawn(stored, data.slice(0, 3).map((row, i) => ({ ...row, Customer: values[i] })));
+            const items = scene(model).filter(i => i.selection);
+            const bad = values.filter(value => isNaN(Number(value))).length;
+            expect(items.filter(i => i.kind === 'rect')).toHaveLength(3);
+            expect(items.filter(i => i.kind === 'symbol')).toHaveLength(3 - bad);
+            expect(model.warnings).toMatchObject([{ field: 'Customer', axis: transpose ? 'x' : 'y', reason: 'invalid-number', count: bad }]);
+            expect(sent).toHaveLength(1);
+            expect(csv[0].split('\n').slice(1).map(row => row.split(',').at(-1))).toEqual(values);
+        }
+    });
+
     test('an empty opposite shelf still allows both a tick and a bar', async () => {
         const { model } = await drawn(chart(axes([], [sales, customer]), auto), data);
         const lengths = scene(model).filter(i => i.selection).map(i => transpose ? i.width : i.height);
@@ -124,4 +138,37 @@ test('explicit and uniform marks keep the ordinary single-mark plan', () => {
     const uniform = chartToWorksheet(chart({ ...fields, rows: [sales, cost] }, auto)).spec!;
     expect(uniform.mark).toBe('bar');
     expect(uniform.views).toBeUndefined();
+});
+
+test.each([false, true])('a vertical time line follows the dates across non-monotonic X values, aggregated = %s', async defaultAggregated => {
+    for (const columns of [[x], [sales, rating]]) {
+        const stored = chart({ rows: [date], columns }, { ...auto, defaultAggregated });
+        const { model, csv } = await drawn(stored, [data[1], data[2], data[0]]);
+        const items = scene(model);
+        const vertices = items.filter(i => i.selection && i.kind === 'symbol');
+        const path = items.find(i => i.kind === 'path' && !i.under)!.path!;
+        const expected = data.slice(0, 3).map(({ Date }) => {
+            const point = vertices.find(i => i.selection!.values.Date === Date)!;
+            return point.x.toFixed(1) + ',' + point.y.toFixed(1);
+        });
+        expect(path).toBe('M' + expected.join('L'));
+        expect(csv[0].split('\n')[1]).toContain(data[1].Date);
+    }
+});
+
+test.each([false, true])('empty axes use the visible channels and ignore stale Text, aggregated = %s', async defaultAggregated => {
+    const config = { ...auto, defaultAggregated };
+    const text = [calc('Old', 'Old', 'sum(Cost)', 'aggregate')];
+    const shape = chart({ shape: [region], text }, config);
+    const { plan, model, csv } = await drawn(shape, data);
+    expect(plan.spec.mark).toBe('point');
+    expect(scene(model).filter(i => i.selection)).toHaveLength(defaultAggregated ? 2 : 5);
+    expect(csv[0].split('\n')[0]).toBe('Region');
+    expect(chartToWorksheet(shape).notes).toEqual([]);
+    expect(chartToWorksheet(chart({ text }, config)).empty).toBe(true);
+
+    const other = await drawn(chart({ columns: [region], rows: [dim('Cat')], text: [cost] }, config), data);
+    expect(other.plan.spec.mark).toBe('point');
+    expect(other.csv[0]).not.toContain('Cost');
+    expect(scene(other.model).filter(i => i.selection).every(i => i.kind === 'symbol')).toBe(true);
 });

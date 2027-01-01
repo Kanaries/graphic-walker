@@ -137,6 +137,15 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     };
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
+    // Project both edges to preserve empty bins and non-linear spacing.
+    const binAt = (leaf: AxisLeaf, value: unknown, project: typeof px) => {
+        if (!isBin(value)) return;
+        const a = project(leaf, value[0]), b = project(leaf, value[1]);
+        const span = Math.abs(b - a);
+        if (!Number.isFinite(span) || (!span && value[0] !== value[1])) return;
+        // Leave a pixel between bins when possible. A constant field has a single zero-width bin.
+        return { center: (a + b) / 2, width: span ? span - Math.min(1, span / 2) : 12 };
+    };
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
     // Exact timestamps and aggregate positions use narrow bars. Other continuous fields reserve a share of
     // the smallest gap between positions so every pane on the same scale gets the same width.
@@ -285,6 +294,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
         const cut = (leaf: AxisLeaf) => moved(leaf) || Boolean(leaf.scale?.fixed);
         const aggregateBar = isAggregateNumericBar(spec.mark, xField, yField);
         const dateX = xContinuous && xField?.scale === 'time', dateY = yContinuous && yField?.scale === 'time';
+        const binX = xContinuous && xField?.scale === 'bin', binY = yContinuous && yField?.scale === 'bin';
         const dateBar = spec.mark === 'bar' && (dateX || dateY);
         const unit = dateBar && dateX !== dateY ? (dateX ? xField : yField)?.timeUnit : undefined;
         const clip: Box | undefined = aggregateBar || dateBar || cut(pane.xAxis ?? columns.leaves[pane.column.start]) || cut(pane.yAxis ?? rows.leaves[pane.row.start]) ? box : undefined;
@@ -362,8 +372,11 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             // An unknown position has no order in a line. A missing measure at
             // a known position still breaks the line at that point.
             if (missing && (!joined || !Number.isFinite(alongY ? yValue : xValue))) continue;
-            let x = xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2);
-            let y = yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2);
+            const xBin = binX ? binAt(columnLeaf, record[xField.field], px) : undefined;
+            const yBin = binY ? binAt(rowLeaf, record[yField.field], py) : undefined;
+            if ((binX && !xBin) || (binY && !yBin)) continue;
+            let x = xBin?.center ?? (xContinuous ? px(columnLeaf, xValue) : sx(columnLeaf.offset + columnLeaf.size / 2));
+            let y = yBin?.center ?? (yContinuous ? py(rowLeaf, yValue) : sy(rowLeaf.offset + rowLeaf.size / 2));
             // A drilled date spans one calendar period, even if the next period is
             // absent or has a different length. This also covers a lone date axis.
             let band: number | undefined;
@@ -398,7 +411,7 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
             const id = missing ? '' : JSON.stringify([pane.row.branch.order, pane.column.branch.order, ...keys.map(f => valueKey(record[resultKey(f)]))]);
             const selected = selecting && state.selected!.has(id);
             if (joined) {
-                const order = alongY ? (yContinuous ? (isArea ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
+                const order = alongY ? (yContinuous ? (isArea || dateY ? -y : y) : mark.row) : (xContinuous ? x : mark.column);
                 if (Number.isFinite(order)) {
                     if (levels && !missing && !levels.has(order)) {
                         levels.set(order, isArea ? { x: bx, y: by } : endpoint === 'x' ? { x: px(columnLeaf, 0), y } : { x, y: py(rowLeaf, 0) });
@@ -496,18 +509,22 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                 // A tick is a short line across its value axis. Between two value axes it stands upright.
                 const length = (leafSize: number, continuous: boolean) => sized && sizeRange ? Math.max(1, inRange(sizeRange, sizeLevel))
                     : (continuous ? 14 : Math.max(3, leafSize * metrics.barFill)) * (sized ? thicknessShare(sizeLevel) : 1);
-                const upright = xContinuous || noAxes;
+                const upright = noAxes || (xContinuous && !(xBin && yContinuous));
                 if (upright) { const h = length(rowLeaf.size, yContinuous); bar(Math.round(x) - 1, y - h / 2, 2, h, color, extra); }
-                else { const w = length(columnLeaf.size, false); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
+                else { const w = length(columnLeaf.size, xContinuous); bar(x - w / 2, Math.round(y) - 1, w, 2, color, extra); }
                 if (label) write(label, labelWidth, upright ? [{ x: x + 5, y: y + 4, align: 'left' }, { x: x - 5, y: y + 4, align: 'right' }] : [{ x, y: y - 5, align: 'center' }, { x, y: y + 14, align: 'center' }]);
             } else if (spec.mark === 'bar' && !noAxes && !lengthAxis) {
                 if (xContinuous && yContinuous) {
-                    // Two dates describe opposite corners of a rectangle rooted
-                    // at the two domain minima. Neither is a stackable duration.
+                    // A date spans from the domain minimum. A bin spans its own edges.
                     const originX = px(columnLeaf, (columnLeaf.scale!.full ?? columnLeaf.scale!.domain)[0]);
                     const originY = py(rowLeaf, (rowLeaf.scale!.full ?? rowLeaf.scale!.domain)[0]);
-                    const width = Math.max(1, Math.abs(x - originX)), height = Math.max(1, Math.abs(y - originY));
-                    cellsToPaint.push({ x: Math.min(originX, x) + width / 2, y: Math.max(originY, y) - height / 2, width, height, color, label, labelWidth, extra });
+                    const width = xBin?.width ?? Math.max(1, Math.abs(x - originX));
+                    const height = yBin?.width ?? Math.max(1, Math.abs(y - originY));
+                    cellsToPaint.push({
+                        x: xBin?.center ?? Math.min(originX, x) + width / 2,
+                        y: yBin?.center ?? Math.max(originY, y) - height / 2,
+                        width, height, color, label, labelWidth, extra,
+                    });
                     continue;
                 }
                 // Size controls the date thickness, otherwise the first category
@@ -520,31 +537,20 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
                     if (!sizeRange) return step * .9 * thicknessShare(sizeLevel);
                     return fitSize(step, sizeLevel, sizeRange);
                 };
-                const width = extent(columnLeaf.size, !!xField, xContinuous, !yContinuous);
-                const height = extent(rowLeaf.size, !!yField, yContinuous, !xField);
+                const width = xBin?.width ?? extent(columnLeaf.size, !!xField, xContinuous, !yContinuous);
+                const height = yBin?.width ?? extent(rowLeaf.size, !!yField, yContinuous, !xField);
                 cellsToPaint.push({ x, y, width, height, color, label, labelWidth, extra });
             } else if (spec.mark === 'bar' && !noAxes) {
                 if (!Number.isFinite(mark.start) || !Number.isFinite(mark.end)) continue;
                 const slim = sized && !sizeRange ? thicknessShare(sizeLevel) : 1;
                 // A thickness set in px may not spill over the member's own step.
                 const thick = (full: number, step: number) => sized && sizeRange ? Math.min(step, Math.max(1, inRange(sizeRange, sizeLevel))) : full * slim;
-                // Project both edges so empty bins retain their space, even on a zoomed or nonlinear axis.
                 const horizontal = lengthAxis === 'x';
                 const across = horizontal ? rowLeaf : columnLeaf;
-                const field = across.branch.position;
+                const bin = horizontal ? yBin : xBin;
                 let thickness: number;
-                if (field?.scale === 'bin') {
-                    const bounds = record[field.field];
-                    if (!isBin(bounds)) continue;
-                    const project = horizontal ? py : px;
-                    const a = project(across, bounds[0]), b = project(across, bounds[1]);
-                    if (horizontal) y = (a + b) / 2;
-                    else x = (a + b) / 2;
-                    // Keep a one-pixel gap when there is room. A constant field has a single bin of width zero.
-                    const span = Math.abs(b - a);
-                    if (!Number.isFinite(span) || (!span && bounds[0] !== bounds[1])) continue;
-                    const full = span ? span - Math.min(1, span / 2) : 12;
-                    thickness = thick(full, full);
+                if (bin) {
+                    thickness = thick(bin.width, bin.width);
                 } else if (band !== undefined) {
                     thickness = thick(band, band);
                 } else {

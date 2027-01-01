@@ -22,7 +22,7 @@ function draft(axis: 'row' | 'column', branch: AxisBranch, record: Row): LeafDra
  * With two quantitative channels the legacy encoding stacks X first. */
 export function normalizedAxis(spec: WorksheetSpec, x?: FieldInstance, y?: FieldInstance): 'x' | 'y' | undefined {
     if (spec.stack !== 'normalize' || !['point', 'circle', 'tick', 'line', 'text'].includes(spec.mark)) return;
-    const quantitative = (f?: FieldInstance) => f?.display === 'continuous' && f.scale !== 'time';
+    const quantitative = (f?: FieldInstance) => f?.display === 'continuous' && f.scale !== 'time' && f.scale !== 'bin';
     const axis = quantitative(x) ? 'x' : quantitative(y) ? 'y' : undefined;
     if (!axis) return;
     // Vega-Lite suppresses the stack transform on non-linear value scales.
@@ -304,12 +304,12 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
         const keepPosition = spec.mark === 'line' && !endpoint ? lineOrderAxis(x, y) === axis
             : spec.mark === 'trail' ? axis === 'x' : (bars || spec.mark === 'area' || endpoint) && !carriesValue;
         const other = axis === 'x' ? y : x;
-        const datePair = time && other?.scale === 'time' && other.display === 'continuous';
-        // Date pairs span from both minima. A date that positions individual
-        // bars needs room for their thickness. Keep the half-step spacing of a
-        // date series with aggregated values.
-        const period = bars && time && !datePair ? f.timeUnit : undefined;
-        const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !datePair && !other?.aggregate));
+        const dateSpan = time && (other?.scale === 'time' || other?.scale === 'bin') && other.display === 'continuous';
+        // A date paired with a bin or another date spans from the domain minimum.
+        // A date positioning individual bars needs room for their thickness.
+        // Keep the half-step spacing of a date series with aggregated values.
+        const period = bars && time && !dateSpan ? f.timeUnit : undefined;
+        const narrow = bars && !carriesValue && (f.aggregate || (time && !period && !dateSpan && !other?.aggregate));
         if (narrow) {
             const range = spec.size && spec.scales?.size?.range;
             narrowWidths.set(key, range ? Math.max(1, ...range) : metrics.aggregateBarWidth);
@@ -321,7 +321,7 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             extent[0] = Math.min(extent[0], 0);
             extent[1] = Math.max(extent[1], 0);
         }
-        const distinct = (boxes || (bars && !bin && !period && !narrow && !datePair)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
+        const distinct = (boxes || (bars && !bin && !period && !narrow && !dateSpan)) && !carriesValue ? positions.get(key) ?? new Set<number>() : undefined;
         for (const mark of pane.marks) {
             const raw = mark.record[resultKey(f)];
             if (bin && !isBin(raw)) continue;

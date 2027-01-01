@@ -79,9 +79,13 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     const geom = config.geoms[0] ?? 'auto';
     const visible = viewEncodingKeys(geom);
     const shown = new Set<string>(visible);
-    // Switching marks keeps Details in history. Exclude hidden fields before validation
-    // as well as grouping, so an inactive expression or fold cannot block the new mark.
-    const active = shown.has('details') ? chart.encodings : { ...chart.encodings, details: [] };
+    // A previous mark's pills stay in history. Exclude hidden fields before
+    // checking for inactive expressions, folds or automatic mark choices.
+    const active = {
+        ...chart.encodings,
+        ...(!shown.has('details') && { details: [] }),
+        ...(geom === 'auto' && { text: [] }),
+    };
     const notes: string[] = [];
     // A measure made from other aggregates, such as sum(Sales) / sum(Cost), has no value per source row.
     // Without aggregation the editor greys its pill out and no renderer draws it; it is left out here too.
@@ -100,7 +104,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     });
     if (config.coordSystem === 'geographic') return result({ error: 'Maps are not drawn by the worksheet renderer.', message: { key: 'map' } });
     const headersOnly = geom === 'arc';
-    const bars = geom === 'bar' || (geom === 'auto' && aggregated && (encodings.rows.some(isMeasure) || encodings.columns.some(isMeasure)));
     const all = shelves.flatMap(shelf => shown.has(shelf) ? encodings[shelf] : []);
     // A box shows where the records lie, so its axis does not reach back to zero.
     const zero = geom !== 'boxplot' && layout.zeroScale !== false;
@@ -146,8 +149,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
             if (f.semanticType === 'quantitative') return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', dimension: true, zero });
         }
         // A dimension becomes an axis only where it ends a shelf that has no measure.
-        // A histogram uses the actual bin edges. The same field on a header or color still names discrete members.
-        if (position === 'terminal' && bars && (defined.get(f.fid) ?? f).expression?.op === 'bin') {
+        // Repeated Auto views share the same bin axis. Bars span both edges,
+        // points and ticks use the midpoint. Headers still identify discrete members.
+        if (position === 'terminal' && (geom === 'bar' || geom === 'auto') && (defined.get(f.fid) ?? f).expression?.op === 'bin') {
             return (instances[id] = { id, field: f.fid, label: f.name, display: 'continuous', scale: 'bin', zero: false });
         }
         if (position === 'terminal' && !headersOnly && (f.semanticType === 'quantitative' || time)) {
@@ -161,7 +165,6 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         expr: AxisExpr;
         measures: number;
         positions: (IViewField | undefined)[];
-        terminal?: FieldInstance;
         values: FieldInstance[];
         sorted: { id: string; direction: 'ascending' | 'descending' }[];
     }
@@ -170,13 +173,11 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         const measures = geom === 'arc' ? [] : fields.filter(isMeasure);
         if (geom === 'arc' && fields.some(isMeasure)) notes.push(`Measures on the ${name} shelf are not part of a pie. The angle shelf sizes the slices.`);
         const items: AxisExpr[] = [];
-        let terminal: FieldInstance | undefined;
         const sorted: Shelf['sorted'] = [];
         for (const [index, f] of dimensions.entries()) {
             const last = index === dimensions.length - 1 && measures.length === 0;
             const made = instance(`${name}${index}`, f, last ? 'terminal' : 'header');
             if ('error' in made) return made;
-            if (last) terminal = made;
             // A continuous axis keeps its scale order, but its sort still decides which records survive a limit.
             if ((f.sort === 'ascending' || f.sort === 'descending') && (made.display === 'discrete' || config.limit > 0)) {
                 sorted.push({ id: made.id, direction: f.sort });
@@ -193,7 +194,7 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
         if (axes.length) items.push(axes.length === 1 ? axes[0] : { kind: 'concat', items: axes });
         // Each measure has its own view. Without measures only the last dimension chooses the mark.
         const positions = measures.length ? measures : [dimensions[dimensions.length - 1]];
-        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, positions, terminal, values, sorted };
+        return { expr: items.length ? { kind: 'nest', items } : { kind: 'empty' }, measures: measures.length, positions, values, sorted };
     }
 
     const rows = shelf('row', encodings.rows);
