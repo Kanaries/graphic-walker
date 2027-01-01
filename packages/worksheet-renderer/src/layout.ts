@@ -89,13 +89,13 @@ const measured = new Map<string, number>();
  * as in Node, widths are estimated from character counts.
  */
 export function setTextMeasure(next?: TextMeasure) { measure = next; measured.clear(); }
-export function textWidth(text: string, fontSize = metrics.fontSize, fontWeight = 400): number {
+export function textWidth(text: string, fontSize = metrics.fontSize, fontWeight = 400, family = font): number {
     if (measure) {
-        const key = `${font}|${fontWeight}|${fontSize}|${text}`;
+        const key = `${family}|${fontWeight}|${fontSize}|${text}`;
         let width = measured.get(key);
         if (width === undefined) {
             if (measured.size > 50_000) measured.clear();
-            measured.set(key, width = measure(text, fontSize, fontWeight, font));
+            measured.set(key, width = measure(text, fontSize, fontWeight, family));
         }
         return width;
     }

@@ -1,3 +1,6 @@
+import { lightTheme } from '../../../../worksheet-renderer/src/color';
+import { worksheetImageScene } from '../../../../worksheet-renderer/src/imageExport';
+import { buildModel } from '../../../../worksheet-renderer/src/model';
 import { scaleInsets } from '../../../../worksheet-renderer/src/layout';
 import { buildScene } from '../../../../worksheet-renderer/src/scene';
 import type { IViewField } from '../../interfaces';
@@ -186,4 +189,26 @@ describe.each([false, true])('bin thickness on Size, transposed = %s', horizonta
             expect(new Set(bars.map(p => horizontal ? p.width : p.height)).size).toBe(1);
         }
     });
+});
+
+test.each([false, true])('Auto points at the edge of a fractional bin facet remain selectable and exportable, transposed = %s', async horizontal => {
+    const region = dim('Region');
+    const rating = { ...mea('Rating', 'mean'), semanticType: 'ordinal' as const };
+    const facets = [region, rating];
+    const c = chart({
+        rows: horizontal ? [bin] : facets, columns: horizontal ? facets : [bin],
+        dimensions: [bin, region], measures: [mea('Sales'), rating],
+    }, { geoms: ['auto'], defaultAggregated: true });
+    const { plan, results } = await drawn(c, ['A', 'B', 'C'].map((Region, i) => ({ Region, Sales: i * 30, Rating: i + 1 })));
+    const stretched = { ...plan, spec: { ...plan.spec, stretch: 'both' as const } };
+    // 462px leaves a 400px plot. Its third row starts at 2 * (400 / 3).
+    for (const span of [461, 462, 463, 583, 637, 723]) {
+        const model = buildModel(stretched, results, { width: horizontal ? span + 180 : 630, height: horizontal ? 480 : span });
+        const screen = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height });
+        for (const scene of [screen, worksheetImageScene(model, lightTheme), worksheetImageScene(model, lightTheme, false)]) {
+            const points = scene.items.filter(item => item.kind === 'symbol' && item.selection);
+            expect(points.map(item => item.selection!.values.Region).sort()).toEqual(['A', 'B', 'C']);
+            expect(points.every(item => item.tooltip?.includes('Rating'))).toBe(true);
+        }
+    }
 });
