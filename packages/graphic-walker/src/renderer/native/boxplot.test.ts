@@ -61,3 +61,27 @@ test('size splits box summaries but text and detail set only the grain of an obs
         }
     }
 });
+
+test.each(['color', 'size', 'opacity'] as const)('sparse numeric and time dimensions on %s stay aligned across members', async channel => {
+    for (const semanticType of ['quantitative', 'temporal'] as const) {
+        const year = { ...dim('Year'), semanticType, offset: 0 };
+        const [first, second] = [2023, 2024].map(y => semanticType === 'temporal' ? Date.UTC(y, 0, 1) : y);
+        const data = [
+            { Cat: 'A', Year: first, Sales: 4 }, { Cat: 'A', Year: second, Sales: 6 },
+            { Cat: 'B', Year: second, Sales: 5 },
+        ];
+        for (const horizontal of [false, true]) {
+            const axes = horizontal ? { rows: columns, columns: rows } : { rows, columns };
+            const { model } = await drawn(chart({ ...axes, [channel]: [year] }, raw), data);
+            const boxes = model.panes.flatMap(pane => pane.marks);
+            expect(boxes.filter(box => box.record.Year === second).map(box => box.slot)).toEqual([[1, 2], [1, 2]]);
+            expect(boxes.find(box => box.record.Year === first)!.slot).toEqual([0, 2]);
+            const items = buildScene(model, { x: 0, y: 0, width: model.width, height: model.height }).items;
+            const b = items.find(item => item.selection?.values.Cat === 'B')!;
+            const axis = horizontal ? model.rows : model.columns;
+            const cell = axis.leaves[1];
+            const center = horizontal ? b.y + b.height! / 2 - model.frame.top : b.x + b.width! / 2 - model.frame.left;
+            expect(center).toBeGreaterThan(cell.offset + cell.size / 2);
+        }
+    }
+});
