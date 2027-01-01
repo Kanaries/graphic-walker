@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { waitForAnimations } from './issue-501.helpers';
 import legacy from '../fixtures/spec-compat/stoinfo-old.input.json';
 
 const CSV = [
@@ -16,6 +17,10 @@ async function upload(page: Page, name = 'sales.csv', text = CSV): Promise<Locat
     const dialog = page.getByRole('dialog');
     await dialog.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
     await expect(dialog.getByRole('button', { name: 'Use This Dataset' })).toBeVisible();
+    // The actions render before the async table rows. The centered dialog
+    // moves again as those rows arrive, even when the button is visible.
+    await expect(dialog.locator('tbody[aria-busy="false"] tr').first()).toBeVisible();
+    await waitForAnimations(dialog);
     return dialog;
 }
 
