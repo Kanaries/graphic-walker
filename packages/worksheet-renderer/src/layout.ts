@@ -199,6 +199,7 @@ export function buildAxis(axis: 'row' | 'column', drafts: Iterable<LeafDraft>, c
 export function resizeAxis(layout: AxisLayout, sizeOf: (leaf: AxisLeaf) => number) {
     let offset = 0;
     for (const group of layout.groups) {
+        if (group.index) offset += layout.gap ?? 0;
         group.offset = offset;
         for (let i = group.start; i < group.end; i++) {
             const leaf = layout.leaves[i];
@@ -210,13 +211,21 @@ export function resizeAxis(layout: AxisLayout, sizeOf: (leaf: AxisLeaf) => numbe
     }
     layout.size = offset;
 }
-/** Stretches or squeezes every leaf by the same factor, so members keep one shared step. */
-export function scaleAxis(layout: AxisLayout, factor: number) {
-    resizeAxis(layout, leaf => leaf.size * factor);
+function gaps(layout: AxisLayout) {
+    return Math.max(0, layout.groups.length - 1) * (layout.gap ?? 0);
+}
+/** Fit the leaves proportionally, keeping the room for local tick labels fixed. */
+export function fitAxis(layout: AxisLayout, room: number) {
+    const fixed = gaps(layout);
+    const factor = Math.max(1, room - fixed) / (layout.size - fixed);
+    // A row of independent axes can need more space for labels than the whole target.
+    // Let the sheet scroll in that case, keeping the data interval positive.
+    const floor = layout.axis === 'column' ? metrics.slotMinWidth : metrics.slotMinHeight;
+    resizeAxis(layout, leaf => fixed ? Math.max(leaf.kind === 'continuous' ? floor : 12, leaf.size * factor) : leaf.size * factor);
 }
 /** What the axis measures with every continuous slot at `floor`: the least room it can be stretched into. */
 export function leastSize(layout: AxisLayout, floor: number): number {
-    return layout.leaves.reduce((sum, leaf) => sum + (leaf.kind === 'continuous' ? floor : leaf.size), 0);
+    return layout.leaves.reduce((sum, leaf) => sum + (leaf.kind === 'continuous' ? floor : leaf.size), gaps(layout));
 }
 /**
  * Shares `room` among the continuous slots, after the member steps have taken theirs. The steps
@@ -224,7 +233,7 @@ export function leastSize(layout: AxisLayout, floor: number): number {
  * fit comes out longer than the room.
  */
 export function stretchAxis(layout: AxisLayout, room: number, floor: number) {
-    let fixed = 0, slots = 0;
+    let fixed = gaps(layout), slots = 0;
     for (const leaf of layout.leaves) { if (leaf.kind === 'continuous') slots++; else fixed += leaf.size; }
     if (!slots) return;
     const size = Math.max(floor, (room - fixed) / slots);
