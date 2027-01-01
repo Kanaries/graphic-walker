@@ -115,19 +115,24 @@ export function buildScene(model: WorksheetModel, viewport: Viewport, state: Sce
     const px = (leaf: AxisLeaf, value: number) => sx(leaf.offset + along(leaf, value));
     const py = (leaf: AxisLeaf, value: number) => sy(leaf.offset + leaf.size - along(leaf, value));
     const tickLabel = (leaf: AxisLeaf, index: number) => leaf.scale!.labels?.[index] ?? format.tick(leaf.scale!.ticks[index]);
-    // Exact timestamps and aggregate positions use narrow bars. Other continuous fields reserve a share of
-    // the smallest gap between positions so every pane on the same scale gets the same width.
+    // Exact timestamps and aggregate positions use narrow bars. Other continuous fields share a step
+    // so every pane on the same scale gets the same width.
     const barAt = (leaf: AxisLeaf, slots = 1) => {
         const field = leaf.branch.position;
         const exactDate = spec.mark === 'bar' && field?.scale === 'time';
         if ((spec.mark === 'bar' && field?.aggregate) || (exactDate && !leaf.scale?.step)) return metrics.aggregateBarWidth;
         const { step, domain, type } = leaf.scale!;
         const pixels = Math.max(1, leaf.size - metrics.scalePadStart - metrics.scalePadEnd);
-        if (!step) return spec.mark === 'boxplot' ? Math.min(12, pixels * metrics.barFill / slots) : 12;
+        // Keep default widths compact, but give explicit Size ranges their full
+        // span plus a separator when the data and pane leave enough space.
+        const box = spec.mark === 'boxplot';
+        const cap = box && sizeRange ? Math.max(1, ...sizeRange) + 1 : step ? 28 : 12;
+        if (!step) return box ? Math.min(cap, pixels * metrics.barFill / slots) : 12;
         const { to } = warp(spec.mark === 'boxplot' ? type : undefined, domain[0]);
         const room = step / Math.abs(to(domain[1]) - to(domain[0])) * pixels * metrics.barFill / slots;
-        // Labels should not widen bars or change their hit targets.
-        return Math.min(exactDate ? metrics.aggregateBarWidth : 28, Math.max(1, room));
+        // The body itself stays at least one pixel wide. In a fitted pane the
+        // distance between centers may be smaller so the set stays inside it.
+        return Math.min(exactDate ? metrics.aggregateBarWidth : cap, box ? room : Math.max(1, room));
     };
 
     const colorField = spec.color ? spec.instances[spec.color] : undefined;
