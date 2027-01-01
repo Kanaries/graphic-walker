@@ -104,6 +104,10 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
         // On canvas, pointerout clears the hovered mark before a touch's
         // compatibility click arrives. Retain Vega's touch pick for that
         // click only. Scrolling, cancellation and new gestures invalidate it.
+        const touchPick = (point: MouseEvent | Touch) => {
+            const picked = tap.current;
+            return picked && Math.hypot(point.clientX - picked.x, point.clientY - picked.y) < 4 ? picked : undefined;
+        };
         if (renderer === 'canvas') {
             const clear = () => { tap.current = undefined; };
             view.addEventListener('pointerdown', clear);
@@ -113,15 +117,17 @@ function VegaViewport({ scene, renderer, zoomable, onClick, onPainted }: { scene
                     ? { x: touches[0].clientX, y: touches[0].clientY, datum: item?.datum as Primitive | undefined }
                     : undefined;
             });
-            view.addEventListener('touchmove', clear);
+            view.addEventListener('touchmove', event => {
+                const { touches } = event as TouchEvent;
+                if (touches.length !== 1 || !touchPick(touches[0])) clear();
+            });
             view.addEventListener('touchcancel', clear);
         }
         view.addEventListener('click', (event, item) => {
             const mouse = event as MouseEvent;
-            const picked = tap.current;
+            const picked = touchPick(mouse);
             tap.current = undefined;
-            const datum = picked && Math.hypot(mouse.clientX - picked.x, mouse.clientY - picked.y) < 4
-                ? picked.datum : item?.datum as Primitive | undefined;
+            const datum = picked ? picked.datum : item?.datum as Primitive | undefined;
             click.current(datum, mouse.ctrlKey || mouse.metaKey, mouse);
         });
         // The tooltip follows the pointer and is moved without a React render.

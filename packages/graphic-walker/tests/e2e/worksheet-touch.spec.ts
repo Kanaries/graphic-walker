@@ -31,21 +31,25 @@ test('alternating taps select the correct bars after switching from SVG to canva
         await canvas.tap({ position: local[i] });
         await selected(i === 0 ? 'East' : 'West');
     }
-    // A touch that turned into a scroll or was cancelled must not leave a
-    // picked mark for a later compatibility click at the same coordinates.
-    for (const type of ['touchmove', 'touchcancel']) {
-        await canvas.evaluate((el, { point, type }) => {
+    // A small finger movement can still produce a click. A cancelled,
+    // multi-touch or dragging gesture must not leave a stale pick behind.
+    for (const gesture of ['drag', 'cancel', 'multi', 'jitter']) {
+        await canvas.evaluate((el, { point, gesture }) => {
             const area = el.getBoundingClientRect();
             const contact = { clientX: area.left + point.x, clientY: area.top + point.y };
-            const touch = (name: string) => el.dispatchEvent(Object.assign(new Event(name, { bubbles: true }), {
-                touches: [contact], changedTouches: [contact],
+            const touch = (name: string, touches: typeof contact[]) => el.dispatchEvent(Object.assign(new Event(name, { bubbles: true }), {
+                touches, changedTouches: [touches[0] ?? contact],
             }));
-            touch('touchstart');
-            touch(type);
+            touch('touchstart', [contact]);
+            if (gesture === 'multi') touch('touchstart', [contact, { ...contact, clientX: contact.clientX + 20 }]);
+            if (gesture === 'drag' || gesture === 'jitter') {
+                touch('touchmove', [{ ...contact, clientX: contact.clientX + (gesture === 'drag' ? 10 : 1) }]);
+            }
+            touch(gesture === 'cancel' ? 'touchcancel' : 'touchend', []);
             el.dispatchEvent(new MouseEvent('click', { ...contact, bubbles: true }));
-        }, { point: local[0], type });
-        expect(await page.evaluate(() => window.gw.selected().Region)).toBe('West');
+        }, { point: local[0], gesture });
+        expect(await page.evaluate(() => window.gw.selected().Region)).toBe(gesture === 'jitter' ? 'East' : 'West');
     }
-    await canvas.click({ position: local[0] });
-    await selected('East');
+    await canvas.click({ position: local[1] });
+    await selected('West');
 });
