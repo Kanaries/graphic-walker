@@ -148,9 +148,9 @@ export function chartToWorksheet(chart: IChart): AdaptedChart {
     }
     const detail: string[] = [];
     for (const [index, f] of encodings.details.entries()) {
-        if (isMeasure(f)) { notes.push(`${f.name} on Details is ignored: only dimensions split marks.`); continue; }
         const made = instance(`detail${index}`, f, 'encoding');
-        if (typeof made !== 'string') detail.push(made.id);
+        if (typeof made === 'string') return result({ error: made });
+        detail.push(made.id);
     }
 
     let mark = marks[geom];

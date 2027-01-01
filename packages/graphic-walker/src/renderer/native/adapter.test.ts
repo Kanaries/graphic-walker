@@ -222,7 +222,8 @@ describe('chartToWorksheet', () => {
         expect(chartToWorksheet(chart({ color: [dim('Segment')] })).error).toMatch(/nothing on rows or columns/);
         const { spec, notes } = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')], size: [mea('Profit')], details: [mea('Quantity')] }, { geoms: ['area'] }));
         expect(spec).toBeDefined();
-        expect(notes).toEqual(['Quantity on Details is ignored: only dimensions split marks.', 'Size is not drawn on area marks.']);
+        expect(spec!.instances[spec!.detail![0]]).toMatchObject({ field: 'Quantity', display: 'continuous', aggregate: 'sum' });
+        expect(notes).toEqual(['Size is not drawn on area marks.']);
         const settings = chartToWorksheet(chart({ rows: [dim('Region')], columns: [mea('Sales')] }, { limit: 10, geoms: ['trail'] },
             { format: { numberFormat: '.2f' }, scale: { opacity: { rangeMax: 1 } }, interactiveScale: true, size: { mode: 'fixed', width: 300, height: 200 }, useSvg: true, resolve: { color: true } }));
         expect(settings.notes).toEqual([

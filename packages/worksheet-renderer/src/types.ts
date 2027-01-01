@@ -78,8 +78,9 @@ export interface WorksheetSpec {
     /** A discrete field gives one color per member. A continuous field, aggregated or not, gives a continuous scale. */
     color?: string;
     /**
-     * Dimensions that split marks without coloring them. For a box plot they only set the
-     * grain of the records a box summarises; boxes are split by color alone.
+     * Dimensions split marks without coloring them. For a box plot they only set the grain
+     * of the records a box summarises. Measures add values to tooltips and exported records
+     * without splitting the marks into more series.
      */
     detail?: string[];
     /** The measure that sizes the slices of arc marks. Without it every slice gets the same share. */
