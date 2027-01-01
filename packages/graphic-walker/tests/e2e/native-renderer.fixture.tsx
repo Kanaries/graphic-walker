@@ -12,6 +12,8 @@ export interface ChartRequest {
     name: string;
     renderer?: IChart['layout']['renderer'];
     rows?: string[];
+    temporalRows?: boolean;
+    categoryFilter?: string;
     columns?: string[];
     color?: string[];
     sizeFields?: string[];
@@ -90,6 +92,9 @@ const data: IRow[] = [
     { Region: 'West', Category: 'A', Subcategory: 'a2', Sales: 15, Cost: 5, Lat: 34.1, Lon: -118.2 },
     { Region: 'West', Category: 'B', Subcategory: 'b1', Sales: 7, Cost: 2, Lat: 47.6, Lon: -122.3 },
 ];
+if (params.has('mixed-times')) {
+    data.forEach((row, i) => { row.Region = row.Category === 'A' ? 'n/a' : Date.UTC(2024, i, 1); });
+}
 if (params.has('series')) {
     for (const f of [
         dimension('Recorded', { semanticType: 'temporal', offset: 0 }),
@@ -194,9 +199,12 @@ function chartOf(request: ChartRequest, index: number): IChart {
         name: request.name,
         encodings: {
             // Every chart knows where its rows are, so that any of them can be turned into a map and back.
-            ...emptyEncodings, dimensions, measures, rows: pick(request.rows), columns: pick(request.columns),
+            ...emptyEncodings, dimensions, measures,
+            rows: pick(request.rows).map(field => request.temporalRows ? { ...field, semanticType: 'temporal' as const } : field),
+            columns: pick(request.columns),
             filters: params.get('iso-offsets') === 'filter'
                 ? [{ ...byId.get('Recorded')!, rule: { type: 'temporal range', offset: 120, value: [isoInstant, isoInstant] } }]
+                : request.categoryFilter ? [{ ...dimension('Category'), rule: { type: 'one of', value: [request.categoryFilter] } }]
                 : params.has('nested-members') || params.has('cache-members') ? [{ ...dimensions[0], rule: null }] : [],
             color: pick(request.color), details: pick(request.details), size: pick(request.sizeFields), shape: pick(request.shape), opacity: pick(request.opacity), theta: pick(request.theta), radius: pick(request.radius), text: pick(request.text), latitude: pick(['Lat']), longitude: pick(['Lon']),
         },
@@ -216,11 +224,12 @@ const local = getComputation(params.has('legend') ? Array.from({ length: 18 }, (
 const queries: IDataQueryPayload[] = [];
 let failing = false;
 let releaseQueries = () => {};
-const gate = params.has('hold') || params.has('holdMap') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
+const gate = params.has('hold') || params.has('holdMap') || params.has('holdFiltered') ? new Promise<void>((resolve) => { releaseQueries = resolve; }) : undefined;
 const pending: Promise<IRow[]>[] = [];
 const computation = async (payload: IDataQueryPayload) => {
     queries.push(params.has('epoch-box') || params.has('bigint-members') || params.has('millisecond-members') || params.has('nested-members') || params.has('cache-members') ? payload : JSON.parse(JSON.stringify(payload)));
-    if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))) {
+    if (gate && (!params.has('holdMap') || JSON.stringify(payload.workflow).includes('"Lat"'))
+        && (!params.has('holdFiltered') || payload.workflow.some(step => step.type === 'filter'))) {
         const task = gate.then(() => local(payload));
         pending.push(task);
         return task;

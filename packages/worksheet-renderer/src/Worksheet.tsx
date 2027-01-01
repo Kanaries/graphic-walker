@@ -203,8 +203,14 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     const { queryKey } = compiled;
     const latestPlan = useRef(compiled.plan);
     latestPlan.current = compiled.plan;
-    const [result, setResult] = useState<{ key: string; data?: Map<string, Row[]>; error?: string }>();
-    const [loading, setLoading] = useState(false);
+    const [cached, setResult] = useState<{ key: string; computation: Computation; data?: Map<string, Row[]>; error?: string }>();
+    // Host filters, joins and data sources can change without changing the worksheet payload.
+    // Never build the next chart from rows returned by the previous computation.
+    const result = cached?.computation === computation ? cached : undefined;
+    const [pending, setPending] = useState(false);
+    // Keep the last sheet mounted, faded and inert from the first render of a new
+    // request. Waiting for the effect would briefly collapse the scroll surface.
+    const loading = pending || Boolean(compiled.plan && result?.key !== queryKey);
     const [selection, setSelection] = useState<ReadonlyMap<string, Selection>>(new Map());
     const notify = useRef(onSelectionChange);
     notify.current = onSelectionChange;
@@ -227,15 +233,15 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     useEffect(() => { if (!zoomable) setZoom({}); }, [zoomable]);
     useEffect(() => {
         const plan = latestPlan.current;
-        if (!plan) { setLoading(false); setResult(undefined); return; }
+        if (!plan) { setPending(false); setResult(undefined); return; }
         const controller = new AbortController();
-        setLoading(true);
+        setPending(true);
         // Marks of the previous result may not exist in the next one.
         if (current.current.size) select(new Map());
         void executePlan(plan, computation, controller.signal).then(data => {
-            if (!controller.signal.aborted) { setResult({ key: queryKey, data }); setLoading(false); }
+            if (!controller.signal.aborted) { setResult({ key: queryKey, computation, data }); setPending(false); }
         }, error => {
-            if (!controller.signal.aborted) { setResult({ key: queryKey, error: message(error) }); setLoading(false); }
+            if (!controller.signal.aborted) { setResult({ key: queryKey, computation, error: message(error) }); setPending(false); }
         });
         return () => controller.abort();
     }, [queryKey, computation]);
@@ -343,10 +349,7 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     }, [model, loading, theme, compiled.plan, result, queryKey, formats, zoom]);
     const error = compiled.error || colored?.error || built?.error || (result?.key === queryKey ? result.error : '');
     const [painted, setPainted] = useState<typeof layout>();
-    // A sheet whose queries have changed is waiting from that very render on, before the new ones are sent.
-    // A host that looks right after it changed the sheet is not told that the sheet is ready.
-    const waiting = loading || Boolean(compiled.plan && result?.key !== queryKey);
-    const status: WorksheetStatus = error ? 'error' : waiting ? 'querying' : fresh && painted !== layout ? 'drawing' : 'idle';
+    const status: WorksheetStatus = error ? 'error' : loading ? 'querying' : fresh && painted !== layout ? 'drawing' : 'idle';
     const reportStatus = useRef(onStatusChange);
     reportStatus.current = onStatusChange;
     useEffect(() => { reportStatus.current?.(status); }, [status]);
@@ -354,13 +357,13 @@ export const Worksheet = forwardRef<WorksheetHandle, WorksheetProps>(function Wo
     // sheet can still be visible, but only the new result can change the report.
     const reportedWarnings = useRef<string>('');
     useEffect(() => {
-        if (waiting || !onWarningsChange) return;
+        if (loading || !onWarningsChange) return;
         const warnings = fresh?.warnings ?? [];
         const key = JSON.stringify(warnings);
         if (reportedWarnings.current === key) return;
         reportedWarnings.current = key;
         onWarningsChange(warnings);
-    }, [waiting, fresh, onWarningsChange]);
+    }, [loading, fresh, onWarningsChange]);
     const markClick = useRef(onMarkClick);
     markClick.current = onMarkClick;
 
