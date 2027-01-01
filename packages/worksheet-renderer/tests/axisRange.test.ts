@@ -326,3 +326,31 @@ test('zero bars and labels at an inset endpoint face into a reversed pixel range
         assert.ok(towardLargerPixels ? label[axis] > origin : label[axis] < origin);
     }
 });
+
+test('points at pixel zero stay visible in fractional-height row facets when resizing', async () => {
+    const values = ['North', 'East', 'West'].flatMap(region => data.map(d => ({ ...d, region })));
+    for (const range of [[120, 0], [120], [0, 120]] as AxisScaleOptions['range'][]) {
+        const plan = compileWorksheet({
+            ...options('y', { range }), stretch: 'both', rows: nest(field('region'), field('sum')),
+        });
+        const results = await executePlan(plan, reference(values));
+        for (let height = 435; height <= 470; height++) {
+            const sheet = buildModel(plan, results, { width: 450, height });
+            const points = marks(sheet);
+            assert.equal(points.length, values.length, `range ${range}, height ${height}`);
+            for (const row of sheet.rows.leaves) {
+                assert.ok(points.some(p => near(p.y, sheet.frame.top + row.offset, 1e-8)));
+            }
+        }
+    }
+});
+
+test('labels use the projected tick spacing even when the output extends past the pane', async () => {
+    for (const range of [[-50, 250], [250, -50]] as [number, number][]) {
+        const plan = compileWorksheet(options('x', { range }));
+        const sheet = buildModel(plan, await executePlan(plan, reference(data)), undefined, { tick: n => 'value ' + n.toFixed(2) });
+        const axis = sheet.columns.leaves[0].scale!;
+        assert.deepEqual(axis.ticks, [5, 10, 15]);
+        assert.deepEqual(axis.labels, ['value 5.00', 'value 10.00', 'value 15.00']);
+    }
+});

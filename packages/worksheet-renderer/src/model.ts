@@ -523,7 +523,9 @@ function assignScales(layout: AxisLayout, axis: 'x' | 'y', panes: Pane[], plan: 
             scale.labels = mode === 'normalize' ? scale.ticks.map(format.share) : format.ticks(scale.ticks);
             return scale;
         };
-        const at = (scale: { domain: [number, number] }, tick: number) => position(scale.domain, tick, type) * pixels;
+        // The work budget is capped at the slot size. Actual label spacing
+        // still depends on the full output span before clipping.
+        const at = (scale: { domain: [number, number] }, tick: number) => position(scale.domain, tick, type) * span;
         let gap = axis === 'x' ? (time ? 62 : 46) : 30;
         // The range the data asks for, and in its place the one the viewer zoomed or panned to.
         const id = `${axis}|${key}`;
