@@ -341,7 +341,7 @@ const YourApp = props => {
 
 ### Customize I18n
 
-If you need i18n support to cover languages not supported currently, or to totally rewrite the content of any built-in resource(s), you can also provide your resource(s) as [`props.i18nResources`](#propsi18nresources) to Graphic Walker like this.
+If you need i18n support to cover languages not supported currently, or to totally rewrite the content of any built-in resource(s), you can also provide your resource(s) as [`props.i18nResources`](#i18nresources-optional---lang-string-recordstring-string--any--) to Graphic Walker like this.
 
 ```typescript
 const yourResources = {
@@ -410,7 +410,7 @@ Array of fields(columns) of the data. Provide this prop with `data` prop togethe
 
 #### ~~`spec`: optional _{ [`Specification`](./packages/graphic-walker/src/interfaces.ts) }_~~
 
-Visualization specification. This is an internal prop, you should not provide this prop directly. If you want to control the visualization specification, you can use [`storeRef`](#storeref) prop. To describe charts programmatically, prefer [TerseSpec + `normalize()`](#tersespec-write-charts-by-hand-) with the `chart` prop.
+Visualization specification. This is an internal prop, you should not provide this prop directly. If you want to control the visualization specification, you can use [`storeRef`](#storeref-optional--reactrefobjectiglobalstore--null-) prop. To describe charts programmatically, prefer [TerseSpec + `normalize()`](#tersespec-write-charts-by-hand-) with the `chart` prop.
 
 #### `chart`: optional _{ `IChart[] | IVisSpec[]` }_
 
@@ -428,7 +428,7 @@ function SavedChart({ data, fields, savedChart }: { data: IRow[]; fields: IMutFi
 
 #### `i18nLang`: optional _{ `string = 'en-US'` }_
 
-Graphic Walker support i18n, you can set the language of the component by this prop. Currently, we support `en-US`, `zh-CN`, `ja-JP` with built-in locale resources. If you want to use other languages, you can provide your own locale resources by [`i18nResources` prop](#i18nresources).
+Graphic Walker support i18n, you can set the language of the component by this prop. Currently, we support `en-US`, `zh-CN`, `ja-JP` with built-in locale resources. If you want to use other languages, you can provide your own locale resources by [`i18nResources` prop](#i18nresources-optional---lang-string-recordstring-string--any--).
 
 #### `i18nResources`: optional _{ `{ [lang: string]: Record<string, string | any> }` }_
 
