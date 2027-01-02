@@ -220,6 +220,20 @@ const YourChart: React.FC<IYourChartProps> = props => {
 export default YourChart;
 ```
 
+### Resetting charts for a new dataset
+
+`TableWalker` keeps its charts when the `data` or `fields` prop changes. To start with a fresh chart list after an upload or a new query, give the component a React `key` that identifies the dataset. Keep the key stable for updates to the same dataset.
+
+```tsx
+import { TableWalker, type ILocalTableProps } from '@kanaries/graphic-walker';
+
+function DatasetTable({ datasetId, ...tableProps }: ILocalTableProps & { datasetId: string }) {
+    return <TableWalker {...tableProps} key={datasetId} keepAlive={false} />;
+}
+```
+
+A changed key mounts a new table and chart store. `keepAlive={false}` ensures the new component starts without charts from a previous mount. Use a new identifier for each replacement dataset, even if two uploads have the same filename.
+
 ### Large datasets
 
 Graphic Walker keeps large data in columns in a single web worker, which answers all queries on it. Past 256 MB of memory, the worker moves part of the data to IndexedDB while the page is open. You don't have to turn this on. It applies to:
