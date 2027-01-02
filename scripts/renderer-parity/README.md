@@ -1,6 +1,6 @@
 # 复现 Worksheet 与 Vega-Lite 的对照
 
-结论、优先级和逐项验收方法见[对齐清单](../../docs/worksheet-vega-parity.md)。这些脚本独立运行，未接入默认构建或 CI。请在包含此目录的仓库根目录执行。审计使用 `v0.7.0` 源码、Node.js 22.20、Yarn Classic 1.22.22 和仓库的 `yarn.lock`。
+结论、优先级和逐项验收方法见[对齐清单](../../docs/worksheet-vega-parity.md)。这些脚本独立运行，未接入默认构建或 CI。请在包含此目录的仓库根目录执行。初始审计使用 `v0.7.0` 源码。复测时请在待验收的提交上执行，使用 Node.js 22.20、Yarn Classic 1.22.22 和该提交的 `yarn.lock`。
 
 ## 先验证一张图
 
@@ -48,11 +48,11 @@ node_modules/.bin/vite build --config scripts/renderer-parity/vite.config.ts
 node_modules/.bin/vite preview --config scripts/renderer-parity/vite.config.ts
 ```
 
-- [两份查询有不同的月份](http://127.0.0.1:4197/?id=sort-limit-date)、[度量名称和度量值](http://127.0.0.1:4197/?id=fold/color/agg)、[箱线图分组](http://127.0.0.1:4197/?id=box-groups)、[中文暗色模式](http://127.0.0.1:4197/?id=date-raw-exact&lang=zh-CN&dark=1)、[Auto Viz](http://127.0.0.1:4197/?auto=1) 和[列式计算](http://127.0.0.1:4197/?id=details/agg&columnar=1)。
+- [销售额最低的两个月](http://127.0.0.1:4197/?id=sort-limit-date)、[度量名称和度量值](http://127.0.0.1:4197/?id=fold/color/agg)、[箱线图分组](http://127.0.0.1:4197/?id=box-groups)、[中文暗色模式](http://127.0.0.1:4197/?id=date-raw-exact&lang=zh-CN&dark=1)、[Auto Viz](http://127.0.0.1:4197/?auto=1) 和[列式计算](http://127.0.0.1:4197/?id=details/agg&columnar=1)。
 - 两侧都是生产构建的 `GraphicRenderer`。展开 `Queries and SVG` 检查实际查询和导出的 SVG，展开 `Input chart and rows` 查看输入。下拉框切换用例会更新 URL。左右共享输入，只有各自的 `layout.renderer` 不同。
 - 底部链接进入当前版本完整编辑器。例如打开[旧渲染器](http://127.0.0.1:4197/?id=details/agg&editor=vega-lite)和[新渲染器](http://127.0.0.1:4197/?id=details/agg&editor=native)，在 A/East 悬停、点击、查看原始记录并从工具栏下载 CSV。点击 `Inspect selection and exports` 可以查看选中对象、最近一次 Vega 规格长度和两种图像返回的行列数、图像数量及前缀。
 - 复现一次真实切换时，打开[度量折叠的编辑器](http://127.0.0.1:4197/?id=fold/color/agg&editor=vega-lite)，在图表设置中将 Renderer 从 VegaLite 改为 Worksheet，应用后再切回。两次均应保留字段。
-- [仅设置宿主默认值](http://127.0.0.1:4197/?host-default=1&id=fold/color/agg)会去掉两侧存档的 `layout.renderer` 并改用各自的 `defaultRenderer`。此时两侧可能都走 Worksheet。对照工具等候 12 秒后会显示仍未结束的宿主状态。
+- [仅设置宿主默认值](http://127.0.0.1:4197/?host-default=1&id=fold/color/agg)会去掉两侧存档的 `layout.renderer` 并改用各自的 `defaultRenderer`。未指定渲染器的存档应分别采用两侧宿主的默认值。对照工具等候 12 秒后会显示仍未结束的宿主状态。
 
 ## 采集浏览器结果
 
@@ -60,8 +60,8 @@ node_modules/.bin/vite preview --config scripts/renderer-parity/vite.config.ts
 
 ```sh
 node scripts/renderer-parity/scan.mjs chrome --queries
-node scripts/renderer-parity/scan.mjs firefox
-node scripts/renderer-parity/scan.mjs webkit
+node scripts/renderer-parity/scan.mjs firefox --queries
+node scripts/renderer-parity/scan.mjs webkit --queries
 node scripts/renderer-parity/scan.mjs chrome --columnar --queries
 node scripts/renderer-parity/scan.mjs chrome --pixels
 node scripts/renderer-parity/scan.mjs chrome --no-image --failures legend matrix/raw action-svg
@@ -73,7 +73,15 @@ node scripts/renderer-parity/report.mjs
 
 - `--pixels` 复核旧图的数据是否真正可见。默认覆盖旧版源代码分析中有图元但新版未正常画出数据的样例，另加定向失败项。可在 Firefox、WebKit 和历史构建上独立运行。它只测量旧 SVG 隐藏数据图元前后的变化，不比较两套布局的像素相似度。
 - `node scripts/renderer-parity/report.mjs --check` 需要 Chrome 完整扫描和像素记录。发现旧图有可见数据而新版无导出、未复核的零图像候选或定向验收未通过时返回 1。报告仍会生成。`review.csv` 合并了有可见基线的零图像候选和所有定向失败用例。`review.json` 分别列出这些候选、排除项、仍有 SVG 的失败项及未复核项。
-- `node scripts/renderer-parity/run.mjs --verify-host chrome columnar-chrome` 用当前源代码重新计算，并逐条核对 `--queries` 保存的工作流、限制条数和返回行，忽略额外查询和返回顺序。先完成下文的历史版本扫描后还可追加 `default-chrome`。逐例不一致会写入 `host-verification.json`，需检查其原因。
+- `node scripts/renderer-parity/run.mjs --verify-host chrome firefox webkit columnar-chrome` 用当前源代码重新计算，并逐条核对 `--queries` 保存的工作流、限制条数和返回行，忽略额外查询和返回顺序。先完成下文的历史版本扫描后还可追加 `default-chrome`。逐例不一致会写入 `host-verification.json`，需检查其原因。
+
+### 复放修复前的 141 个问题输入
+
+每次运行 `report.mjs` 时，如果已经有像素记录，脚本会用当前结果重写 `review.json`。修复完成后，当前复查表可以为空。此时直接运行 `--replay` 会显示 `No review inputs`，没有实际测试历史输入。
+
+1. 在独立目录检出 [`9ed71e8f`](https://github.com/Kanaries/graphic-walker/commit/9ed71e8f09e17fe72ffa0309cd97e2612319187c)。这个提交为 `v0.7.0` 增加了对照工具。运行主矩阵，构建并启动常规预览，完成 Chrome 全量扫描与 `--pixels`，再依次运行 `node scripts/renderer-parity/report.mjs` 和 `node scripts/renderer-parity/run.mjs --inputs`。保留该目录中的 `output/renderer-parity/review.json` 和 `inputs/`，关闭该预览。
+2. 在待验收版本使用新的输出目录，运行主矩阵并启动该版本的常规预览。完成三个浏览器的全量扫描后，把历史目录中的 `review.json` 和 `inputs/` 复制进当前 `output/renderer-parity/`。如当前目录已有复查记录，先另行保存。
+3. 在重新生成报告前，分别执行 `node scripts/renderer-parity/scan.mjs chrome --replay`、`node scripts/renderer-parity/scan.mjs firefox --replay` 和 `node scripts/renderer-parity/scan.mjs webkit --replay`。检查每个 `*-replay.json` 都有 141 条记录。最后在待验收版本上做 Chrome 像素检查并执行 `node scripts/renderer-parity/report.mjs --check`。
 
 ## 仓库里的九个示例数据集
 
